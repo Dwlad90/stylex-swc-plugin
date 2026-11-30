@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795561868779,
+  "lastUpdate": 1796073189636,
   "repoUrl": "https://github.com/Dwlad90/stylex-swc-plugin",
   "entries": {
     "Benchmark": [
@@ -15100,6 +15100,498 @@ window.BENCHMARK_DATA = {
           "previousVersion": "0.20.1",
           "target": "x86_64-apple-darwin",
           "nativeSha256": "1ef7eb37eaf407a8faef5cdb79a0def728002bdc1ae646e11ed6c91671032e45"
+        }
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Dwlad90",
+            "email": "22377836+Dwlad90@users.noreply.github.com",
+            "username": "Dwlad90"
+          },
+          "committer": {
+            "name": "Dwlad90",
+            "email": "22377836+Dwlad90@users.noreply.github.com",
+            "username": "Dwlad90"
+          },
+          "id": "b17c7dd758fc0ff018c49fccccf432969bc385f9",
+          "message": "Bump version to 0.20.2",
+          "timestamp": "2026-11-30T18:55:50Z",
+          "tree_id": "037a56ab19da07df2d747b8a8e5260247c772be4",
+          "url": "https://github.com/Dwlad90/stylex-swc-plugin/commit/b17c7dd758fc0ff018c49fccccf432969bc385f9"
+        },
+        "date": 1796073189636,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "buttons-demo",
+            "value": 0.415896,
+            "unit": "ms",
+            "range": "±0.84%",
+            "extra": "p95 597.75 µs | 2,328.21 ops/sec | 2270 samples"
+          },
+          {
+            "name": "card",
+            "value": 0.214833,
+            "unit": "ms",
+            "range": "±1.28%",
+            "extra": "p95 364.13 µs | 4,475.3 ops/sec | 4180 samples"
+          },
+          {
+            "name": "consts",
+            "value": 0.133875,
+            "unit": "ms",
+            "range": "±0.69%",
+            "extra": "p95 191.58 µs | 7,199.94 ops/sec | 6937 samples"
+          },
+          {
+            "name": "counter",
+            "value": 0.630834,
+            "unit": "ms",
+            "range": "±1.38%",
+            "extra": "p95 1.07 ms | 1,517.59 ops/sec | 1451 samples"
+          },
+          {
+            "name": "counter-with-dynamic-styles",
+            "value": 0.844292,
+            "unit": "ms",
+            "range": "±1.45%",
+            "extra": "p95 1.25 ms | 1,156.46 ops/sec | 1113 samples"
+          },
+          {
+            "name": "global-tokens",
+            "value": 2.101333,
+            "unit": "ms",
+            "range": "±1.63%",
+            "extra": "p95 2.9 ms | 467.75 ops/sec | 457 samples"
+          },
+          {
+            "name": "global-tokens-xs",
+            "value": 0.387958,
+            "unit": "ms",
+            "range": "±0.99%",
+            "extra": "p95 591.46 µs | 2,452.33 ops/sec | 2364 samples"
+          },
+          {
+            "name": "namespace-cleaning",
+            "value": 0.68698,
+            "unit": "ms",
+            "range": "±1.13%",
+            "extra": "p95 1.01 ms | 1,396.01 ops/sec | 1356 samples"
+          },
+          {
+            "name": "namespace-cleaning-no-unused",
+            "value": 0.621208,
+            "unit": "ms",
+            "range": "±0.76%",
+            "extra": "p95 840.04 µs | 1,558.53 ops/sec | 1532 samples"
+          },
+          {
+            "name": "page",
+            "value": 0.21175,
+            "unit": "ms",
+            "range": "±0.57%",
+            "extra": "p95 282.54 µs | 4,525.5 ops/sec | 4431 samples"
+          },
+          {
+            "name": "page-tsx",
+            "value": 1.60325,
+            "unit": "ms",
+            "range": "±1.19%",
+            "extra": "p95 2.14 ms | 613.38 ops/sec | 602 samples"
+          },
+          {
+            "name": "page-with-keyframes",
+            "value": 1.48677,
+            "unit": "ms",
+            "range": "±0.93%",
+            "extra": "p95 1.9 ms | 655.59 ops/sec | 648 samples"
+          },
+          {
+            "name": "spot-loader",
+            "value": 0.518875,
+            "unit": "ms",
+            "range": "±0.69%",
+            "extra": "p95 712.87 µs | 1,854.29 ops/sec | 1821 samples"
+          },
+          {
+            "name": "typography",
+            "value": 1.084438,
+            "unit": "ms",
+            "range": "±2.13%",
+            "extra": "p95 1.9 ms | 868.78 ops/sec | 818 samples"
+          },
+          {
+            "name": "use-memo",
+            "value": 0.264083,
+            "unit": "ms",
+            "range": "±1.10%",
+            "extra": "p95 432.58 µs | 3,644.81 ops/sec | 3474 samples"
+          },
+          {
+            "name": "Performance - Colors StyleX transformation",
+            "value": 0.2915,
+            "unit": "ms",
+            "range": "±0.68%",
+            "extra": "p95 408.54 µs | 3,347.34 ops/sec | 3272 samples"
+          },
+          {
+            "name": "Performance - Basic theme transformation",
+            "value": 0.237916,
+            "unit": "ms",
+            "range": "±0.62%",
+            "extra": "p95 321.96 µs | 4,031.55 ops/sec | 3946 samples"
+          },
+          {
+            "name": "Performance - Complex theme transformation",
+            "value": 3.923896,
+            "unit": "ms",
+            "range": "±1.41%",
+            "extra": "p95 4.76 ms | 254.92 ops/sec | 252 samples"
+          },
+          {
+            "name": "Performance - Basic create transformation",
+            "value": 0.228125,
+            "unit": "ms",
+            "range": "±1.32%",
+            "extra": "p95 337.96 µs | 4,251.1 ops/sec | 4043 samples"
+          },
+          {
+            "name": "Performance - Complex create transformation",
+            "value": 1.597125,
+            "unit": "ms",
+            "range": "±1.21%",
+            "extra": "p95 2.19 ms | 613 ops/sec | 601 samples"
+          },
+          {
+            "name": "Debug data - lotsOfStyles.js (100 creates, dev)",
+            "value": 18.42475,
+            "unit": "ms",
+            "range": "±1.51%",
+            "extra": "p95 20.14 ms | 54.3 ops/sec | 64 samples"
+          },
+          {
+            "name": "Rollup plugin - lotsOfStyles.js",
+            "value": 2115.872188,
+            "unit": "ms",
+            "range": "±4.03%",
+            "extra": "p95 2.4 s | 0.46 ops/sec | 10 samples"
+          },
+          {
+            "name": "Rollup plugin - lotsOfStylesDynamic.js",
+            "value": 8.34298,
+            "unit": "ms",
+            "range": "±1.37%",
+            "extra": "p95 9.41 ms | 119.11 ops/sec | 60 samples"
+          },
+          {
+            "name": "Feature - dynamic styles",
+            "value": 1.064479,
+            "unit": "ms",
+            "range": "±2.88%",
+            "extra": "p95 2.19 ms | 897.58 ops/sec | 824 samples"
+          },
+          {
+            "name": "Feature - dynamic styles (dev)",
+            "value": 1.300792,
+            "unit": "ms",
+            "range": "±0.98%",
+            "extra": "p95 1.72 ms | 749.62 ops/sec | 739 samples"
+          },
+          {
+            "name": "Feature - nested conditions",
+            "value": 0.506583,
+            "unit": "ms",
+            "range": "±0.97%",
+            "extra": "p95 694 µs | 1,897.55 ops/sec | 1859 samples"
+          },
+          {
+            "name": "Feature - nested conditions (dev)",
+            "value": 0.805041,
+            "unit": "ms",
+            "range": "±0.83%",
+            "extra": "p95 1.1 ms | 1,195.88 ops/sec | 1178 samples"
+          },
+          {
+            "name": "Feature - media queries",
+            "value": 0.6615,
+            "unit": "ms",
+            "range": "±0.75%",
+            "extra": "p95 859.42 µs | 1,487.49 ops/sec | 1461 samples"
+          },
+          {
+            "name": "Feature - media queries (dev)",
+            "value": 1.1925,
+            "unit": "ms",
+            "range": "±2.08%",
+            "extra": "p95 1.77 ms | 821.13 ops/sec | 782 samples"
+          },
+          {
+            "name": "Feature - media query order",
+            "value": 1.925542,
+            "unit": "ms",
+            "range": "±1.40%",
+            "extra": "p95 2.55 ms | 509.53 ops/sec | 499 samples"
+          },
+          {
+            "name": "Feature - media query order off",
+            "value": 0.697041,
+            "unit": "ms",
+            "range": "±1.73%",
+            "extra": "p95 969.71 µs | 1,399.89 ops/sec | 1342 samples"
+          },
+          {
+            "name": "Feature - keyframes and animations",
+            "value": 0.35602,
+            "unit": "ms",
+            "range": "±1.06%",
+            "extra": "p95 501.79 µs | 2,719.47 ops/sec | 2622 samples"
+          },
+          {
+            "name": "Feature - keyframes and animations (dev)",
+            "value": 0.848479,
+            "unit": "ms",
+            "range": "±3.82%",
+            "extra": "p95 2.54 ms | 1,112.23 ops/sec | 936 samples"
+          },
+          {
+            "name": "Feature - theme tokens",
+            "value": 0.274791,
+            "unit": "ms",
+            "range": "±0.80%",
+            "extra": "p95 385.79 µs | 3,549.72 ops/sec | 3441 samples"
+          },
+          {
+            "name": "Feature - theme tokens (dev)",
+            "value": 0.562209,
+            "unit": "ms",
+            "range": "±1.10%",
+            "extra": "p95 811.63 µs | 1,743.97 ops/sec | 1683 samples"
+          },
+          {
+            "name": "Feature - logical and RTL",
+            "value": 0.387084,
+            "unit": "ms",
+            "range": "±0.87%",
+            "extra": "p95 552.37 µs | 2,506.04 ops/sec | 2439 samples"
+          },
+          {
+            "name": "Feature - logical and RTL (dev)",
+            "value": 0.76275,
+            "unit": "ms",
+            "range": "±3.20%",
+            "extra": "p95 1.74 ms | 1,232.39 ops/sec | 1094 samples"
+          },
+          {
+            "name": "Feature - CSS value normalization",
+            "value": 0.6,
+            "unit": "ms",
+            "range": "±2.88%",
+            "extra": "p95 1.59 ms | 1,582.66 ops/sec | 1380 samples"
+          },
+          {
+            "name": "Feature - CSS value normalization (dev)",
+            "value": 0.779,
+            "unit": "ms",
+            "range": "±1.77%",
+            "extra": "p95 1.25 ms | 1,237.07 ops/sec | 1175 samples"
+          },
+          {
+            "name": "Feature - view transitions",
+            "value": 0.266417,
+            "unit": "ms",
+            "range": "±1.11%",
+            "extra": "p95 417.46 µs | 3,636.92 ops/sec | 3477 samples"
+          },
+          {
+            "name": "Feature - view transitions (dev)",
+            "value": 0.566875,
+            "unit": "ms",
+            "range": "±0.95%",
+            "extra": "p95 802.5 µs | 1,726.17 ops/sec | 1677 samples"
+          },
+          {
+            "name": "Feature - token definitions",
+            "value": 0.187542,
+            "unit": "ms",
+            "range": "±0.86%",
+            "extra": "p95 254.67 µs | 5,198.92 ops/sec | 4990 samples"
+          },
+          {
+            "name": "Feature - debug mode over many namespaces",
+            "value": 0.88925,
+            "unit": "ms",
+            "range": "±1.13%",
+            "extra": "p95 1.21 ms | 1,106.99 ops/sec | 1082 samples"
+          },
+          {
+            "name": "Feature - unminified debug keys",
+            "value": 0.491,
+            "unit": "ms",
+            "range": "±0.88%",
+            "extra": "p95 636.5 µs | 1,983.57 ops/sec | 1943 samples"
+          },
+          {
+            "name": "Feature - source text read from disk",
+            "value": 0.768125,
+            "unit": "ms",
+            "range": "±1.65%",
+            "extra": "p95 1.12 ms | 1,270.88 ops/sec | 1223 samples"
+          },
+          {
+            "name": "Feature - legacy shorthand expansion",
+            "value": 0.586563,
+            "unit": "ms",
+            "range": "±2.15%",
+            "extra": "p95 1.11 ms | 1,616.3 ops/sec | 1490 samples"
+          },
+          {
+            "name": "Feature - legacy value flipping",
+            "value": 0.461833,
+            "unit": "ms",
+            "range": "±1.48%",
+            "extra": "p95 671.58 µs | 2,179.35 ops/sec | 2061 samples"
+          },
+          {
+            "name": "Feature - font size px to rem",
+            "value": 0.409229,
+            "unit": "ms",
+            "range": "±0.91%",
+            "extra": "p95 562.04 µs | 2,371.95 ops/sec | 2310 samples"
+          },
+          {
+            "name": "Feature - props and attrs",
+            "value": 0.420354,
+            "unit": "ms",
+            "range": "±0.97%",
+            "extra": "p95 639.46 µs | 2,306.66 ops/sec | 2222 samples"
+          },
+          {
+            "name": "Feature - props and attrs (dev)",
+            "value": 0.888417,
+            "unit": "ms",
+            "range": "±2.19%",
+            "extra": "p95 1.37 ms | 1,092.12 ops/sec | 1031 samples"
+          },
+          {
+            "name": "Feature - debug data prop",
+            "value": 1.037375,
+            "unit": "ms",
+            "range": "±1.26%",
+            "extra": "p95 1.4 ms | 981.62 ops/sec | 949 samples"
+          },
+          {
+            "name": "Feature - debug without the data prop",
+            "value": 0.457708,
+            "unit": "ms",
+            "range": "±0.88%",
+            "extra": "p95 672.5 µs | 2,158.08 ops/sec | 2089 samples"
+          },
+          {
+            "name": "Feature - debug mode and dev class names",
+            "value": 0.922667,
+            "unit": "ms",
+            "range": "±1.39%",
+            "extra": "p95 1.31 ms | 1,078.54 ops/sec | 1037 samples"
+          },
+          {
+            "name": "Feature - inlined conditional merge off",
+            "value": 0.394417,
+            "unit": "ms",
+            "range": "±0.64%",
+            "extra": "p95 513.29 µs | 2,488.67 ops/sec | 2443 samples"
+          },
+          {
+            "name": "Feature - runtime injection",
+            "value": 0.479021,
+            "unit": "ms",
+            "range": "±0.79%",
+            "extra": "p95 639.71 µs | 2,072.49 ops/sec | 2026 samples"
+          },
+          {
+            "name": "Feature - runtime injection at scale",
+            "value": 13.279375,
+            "unit": "ms",
+            "range": "±4.84%",
+            "extra": "p95 17.75 ms | 75.02 ops/sec | 73 samples"
+          },
+          {
+            "name": "Feature - readable test class names",
+            "value": 0.551375,
+            "unit": "ms",
+            "range": "±0.80%",
+            "extra": "p95 711.33 µs | 1,786.99 ops/sec | 1753 samples"
+          },
+          {
+            "name": "Feature - stylex side effects injected",
+            "value": 0.282917,
+            "unit": "ms",
+            "range": "±0.71%",
+            "extra": "p95 435.54 µs | 3,458.79 ops/sec | 3351 samples"
+          },
+          {
+            "name": "Feature - source maps inline",
+            "value": 0.431021,
+            "unit": "ms",
+            "range": "±0.80%",
+            "extra": "p95 604.42 µs | 2,316.91 ops/sec | 2256 samples"
+          },
+          {
+            "name": "Feature - source maps without columns",
+            "value": 0.435209,
+            "unit": "ms",
+            "range": "±2.50%",
+            "extra": "p95 721.29 µs | 2,252.85 ops/sec | 2087 samples"
+          },
+          {
+            "name": "Feature - source maps without source text",
+            "value": 0.412063,
+            "unit": "ms",
+            "range": "±0.72%",
+            "extra": "p95 585.92 µs | 2,413.3 ops/sec | 2356 samples"
+          },
+          {
+            "name": "Feature - engine fold",
+            "value": 0.512709,
+            "unit": "ms",
+            "range": "±1.07%",
+            "extra": "p95 713.92 µs | 1,921.64 ops/sec | 1865 samples"
+          },
+          {
+            "name": "Feature - engine fold (dev)",
+            "value": 0.928625,
+            "unit": "ms",
+            "range": "±2.13%",
+            "extra": "p95 1.55 ms | 1,053.91 ops/sec | 990 samples"
+          },
+          {
+            "name": "Feature - calls that do not fold",
+            "value": 4.026166,
+            "unit": "ms",
+            "range": "±2.95%",
+            "extra": "p95 6.02 ms | 246.89 ops/sec | 238 samples"
+          },
+          {
+            "name": "Feature - calls that do not fold (dev)",
+            "value": 4.77073,
+            "unit": "ms",
+            "range": "±2.88%",
+            "extra": "p95 6.09 ms | 210.05 ops/sec | 204 samples"
+          },
+          {
+            "name": "Feature - class name prefix",
+            "value": 0.516667,
+            "unit": "ms",
+            "range": "±0.65%",
+            "extra": "p95 682.67 µs | 1,878 ops/sec | 1851 samples"
+          }
+        ],
+        "release": {
+          "ref": "0.20.2",
+          "candidateVersion": "0.20.2",
+          "previousVersion": "0.20.1",
+          "target": "x86_64-apple-darwin",
+          "nativeSha256": "226173033acf9b68b1a0d7fe20da79ef165df6eff0a66f7483b59b5f174e1e55"
         }
       }
     ]

@@ -2125,7 +2125,7 @@ impl StateManager {
 
       return format!(
         "{}:{}",
-        package_name.unwrap_or_else(|| "_unknown_name_".to_string()),
+        package_name.unwrap_or_else(|| "undefined".to_string()),
         normalized_path
       );
     }

@@ -31,7 +31,7 @@ mod get_canonical_file_path {
     let canonical_path = stage_manager
       .get_canonical_file_path(fixture_path.to_str().unwrap(), &mut FxHashMap::default());
 
-    assert_eq!(canonical_path, "_unknown_name_:vars.stylex.js");
+    assert_eq!(canonical_path, "undefined:vars.stylex.js");
   }
 
   /// A folder is read as an entry of its parent, so its own `package.json`

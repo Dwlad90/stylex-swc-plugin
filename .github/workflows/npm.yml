@@ -73,7 +73,8 @@ concurrency:
 #   build                40 min   slowest 18.3 (aarch64-pc-windows-msvc)
 #   test macOS/Windows   15 min   slowest  6.0 (x86_64-apple-darwin)
 #   test linux gnu       15 min   slowest  2.0 for one run (x86_64-unknown-linux-gnu)
-#   test linux x64 musl  10 min   slowest  2.5
+#   test linux musl      10 min   slowest  2.5 (x86_64-unknown-linux-musl;
+#                                 aarch64-unknown-linux-musl is not yet measured)
 #   benchmark            50 min   slowest 27.6 (x86_64-apple-darwin)
 #   aggregate            10 min   slowest  0.2
 #   publish              15 min   slowest  3.6
@@ -123,6 +124,16 @@ jobs:
             build: |
               corepack prepare pnpm@11.20.0 --activate
               pnpm run build --filter @stylexswc/rs-compiler -- --target x86_64-unknown-linux-musl
+          # This leg runs on an arm64 runner. The Alpine image is then arm64,
+          # and the build is native, as for x86_64 musl. The image sets the
+          # native linker, so `napi build` does not ask for a cross linker.
+          - host: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            docker: stylex-alpine-builder
+            dockerfile: .github/docker/alpine.Dockerfile
+            build: |
+              corepack prepare pnpm@11.20.0 --activate
+              pnpm run build --filter @stylexswc/rs-compiler -- --target aarch64-unknown-linux-musl
           - host: macos-latest
             target: aarch64-apple-darwin
             build: pnpm run build --filter @stylexswc/rs-compiler -- --target aarch64-apple-darwin
@@ -351,19 +362,24 @@ jobs:
                 corepack install &&
                 $TEST_BINDINGS
             '
-  test-linux-x64-musl-binding:
-    name: 🧪 Test bindings on x86_64-unknown-linux-musl - node@${{ matrix.node }}
+  # Each musl binding is tested in Alpine on a runner of its own CPU, so the
+  # Node in the container runs the binding natively.
+  test-linux-musl-binding:
+    name: 🧪 Test bindings on ${{ matrix.settings.target }} - node@${{ matrix.node }}
     needs:
       - build
     strategy:
       fail-fast: false
       matrix:
         settings:
-          - target: x86_64-unknown-linux-musl
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - host: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
         node:
           - '22.22.1'
           - '24.18.0'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.settings.host }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
@@ -439,6 +455,10 @@ jobs:
             architecture: x64
             label: 'x86_64-unknown-linux-musl'
             container: 'node:24.18.0-alpine'
+          # No leg for aarch64-unknown-linux-musl yet. The paired gate compares
+          # with the previous npm release, and the first release of this target
+          # has no previous package to compare with. Add the leg after that
+          # release.
         node:
           - '24.18.0'
     runs-on: ${{ matrix.settings.host }}
@@ -790,7 +810,7 @@ jobs:
       - benchmark-aggregate
       - test-macOS-windows-binding
       - test-linux-gnu-binding
-      - test-linux-x64-musl-binding
+      - test-linux-musl-binding
     steps:
       - uses: actions/checkout@v7.0.1
         with:

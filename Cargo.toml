@@ -102,16 +102,26 @@ icu_collator = { version = "2.3.1", features = ["unstable"] }
 indexmap = { version = "2.14.0", features = ["serde"] }
 insta = { version = "1.47.2" }
 log = "0.4.32"
-# The allocator for the one published target `swc_malloc` leaves on the system
-# one: `x86_64-unknown-linux-musl`. This entry is where the reason is written
-# down; `crates/stylex-rs-compiler/src/lib.rs` declares it and points here.
+# The allocator for the two published targets `swc_malloc` leaves on the system
+# one: `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`. This entry
+# is where the reason is written down; `crates/stylex-rs-compiler/src/lib.rs`
+# declares it and points here.
 #
 # Named per target rather than through `swc_malloc`, which declines *every* musl
-# target at once: mimalloc segfaults on ARM64 musl (microsoft/mimalloc#556) and
+# target at once: mimalloc segfaulted on ARM64 musl (microsoft/mimalloc#556) and
 # some cross toolchains carry no C11 headers to build it with. Neither reason
-# reaches this target. It is x86_64, and `.github/docker/alpine.Dockerfile`
-# builds it natively with clang and musl-dev -- the same C build that already
-# produces mimalloc for the cross-compiled `aarch64-unknown-linux-gnu` leg.
+# reaches these targets. mimalloc v2.0.5 fixed #556 (the reporter confirmed it
+# in that issue), and on Linux the version below resolves to mimalloc v3.
+# `.github/docker/alpine.Dockerfile` builds each target natively, on a runner
+# of its own CPU, with clang and musl-dev. So no cross toolchain compiles
+# mimalloc.
+#
+# Each new musl target is a decision, not a copied line. Measure it, and add its
+# `target_arch` to the `cfg` in `lib.rs` and in the crate manifest.
+#
+# For `aarch64-unknown-linux-musl`, the issue that asked for the target (#1410)
+# measured musl's own allocator 1.36x slower than mimalloc on one thread, and
+# about 17x slower with four worker threads.
 #
 # What it answers. The paired release gate reads the musl candidate 1.13-1.53x
 # slower than the published baseline while every glibc target reads 0.33-0.82x
@@ -124,7 +134,7 @@ log = "0.4.32"
 # uniformly slower.
 #
 # What it does not answer: where the churn came from. This gives the target the
-# allocator the other six already had, and in doing so it takes away the one leg
+# allocator the other targets already had, and in doing so it takes away the one leg
 # that priced the churn highly enough to see it. Locating the churn stays open.
 #
 # `local_dynamic_tls` because the addon is a `cdylib` that Node opens with
@@ -158,8 +168,8 @@ swc_config = { version = "6.0.0" }
 swc_core = { version = "82.0.1" }
 swc_ecma_parser = { version = "46.1.2" }
 url = "2.5.8"
-# The global allocator for the shipped `.node` on the other six published
-# targets. It selects mimalloc on all of them; it keeps the system allocator on
+# The global allocator for the shipped `.node` on the published targets that are
+# not musl. It selects mimalloc on all of them; it keeps the system allocator on
 # musl, which is what the `mimalloc` entry above answers. It also takes jemalloc
 # rather than mimalloc on `armv7-unknown-linux-gnueabihf`, which this repo does
 # not publish today: adding that target changes the allocator without a change

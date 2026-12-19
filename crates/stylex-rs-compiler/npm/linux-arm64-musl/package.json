@@ -1,0 +1,41 @@
+{
+  "name": "@stylexswc/rs-compiler-linux-arm64-musl",
+  "description": "NAPI-RS compiler for transform StyleX code",
+  "version": "0.20.2",
+  "private": false,
+  "license": "MIT",
+  "files": [
+    "LICENSE",
+    "rs-compiler.linux-arm64-musl.node"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "cpu": [
+    "arm64"
+  ],
+  "engines": {
+    "node": ">= 10"
+  },
+  "keywords": [
+    "N-API",
+    "NAPI",
+    "napi-rs",
+    "node-addon",
+    "node-addon-api",
+    "Rust"
+  ],
+  "libc": [
+    "musl"
+  ],
+  "main": "rs-compiler.linux-arm64-musl.node",
+  "os": [
+    "linux"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dwlad90/stylex-swc-plugin.git",
+    "directory": "crates/stylex-rs-compiler"
+  }
+}

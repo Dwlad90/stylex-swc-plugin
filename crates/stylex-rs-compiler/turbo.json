@@ -5,6 +5,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^do:nothing"],
+      "env": ["$TURBO_EXTENDS$", "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER"],
       "outputs": ["dist/**/*"]
     },
     "test": {

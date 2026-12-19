@@ -114,6 +114,40 @@ void test('hostPlatformPackage picks the one package whose os, cpu and libc name
   }
 });
 
+void test('every published target has its own platform package in the real npm directory', () => {
+  // `napi.targets` says what the release builds, and `npm/*` says what a host
+  // installs. A target with no package, or a package that two hosts match,
+  // ships a binary that no host loads. The arm64 libc pair is the case that
+  // matters: the gnu and the musl package differ only in `libc`.
+  const crateDir = fileURLToPath(new URL('../../crates/stylex-rs-compiler/', import.meta.url));
+  const manifest = JSON.parse(fs.readFileSync(path.join(crateDir, 'package.json'), 'utf8'));
+  // The npm name of each part of a Rust target triple.
+  const archOf = { x86_64: 'x64', aarch64: 'arm64' };
+  const platformOf = { apple: 'darwin', pc: 'win32', unknown: 'linux' };
+  const hostOf = target => {
+    const [arch, vendor] = target.split('-');
+    return {
+      platform: platformOf[vendor],
+      arch: archOf[arch],
+      libc: target.endsWith('-musl') ? 'musl' : 'glibc',
+    };
+  };
+
+  const targets = manifest.napi.targets;
+  assert.ok(targets.includes('aarch64-unknown-linux-musl'));
+  assert.ok(targets.includes('aarch64-unknown-linux-gnu'));
+
+  const picked = targets.map(target => {
+    const host = hostOf(target);
+    assert.ok(host.arch && host.platform, `${target}: no npm name for this triple`);
+    return path.basename(hostPlatformPackage(path.join(crateDir, 'npm'), host));
+  });
+
+  assert.equal(new Set(picked).size, targets.length, `two targets share a package: ${picked}`);
+  assert.equal(picked[targets.indexOf('aarch64-unknown-linux-musl')], 'linux-arm64-musl');
+  assert.equal(picked[targets.indexOf('aarch64-unknown-linux-gnu')], 'linux-arm64-gnu');
+});
+
 /** A plain JavaScript package: `main` requires a nested module and ships a declaration file. */
 function fixturePackage(dir) {
   fs.mkdirSync(path.join(dir, 'dist', 'nested'), { recursive: true });

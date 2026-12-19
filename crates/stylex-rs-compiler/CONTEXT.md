@@ -85,12 +85,12 @@ _Avoid_: tree shaking, dead import removal, pruning
 
 **Target allocator**:
 The `#[global_allocator]` a published `.node` links, which is a property of the
-target rather than of the code. `swc_malloc` chooses one for six of the seven
-targets `napi.targets` lists and declines every musl target, so
-`x86_64-unknown-linux-musl` names its own. `src/tests/allocator_tests.rs` holds
-the declaration to the published list, and the workspace manifest carries the
-measurement. Adding a musl target is a decision, not a copied line: mimalloc
-does not work on ARM64 musl.
+target rather than of the code. `swc_malloc` chooses one for six of the eight
+targets `napi.targets` lists and declines every musl target, so the addon names
+mimalloc itself for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`.
+`src/tests/allocator_tests.rs` holds the declaration to the published list, and
+the workspace manifest carries the measurement. Adding a musl target is a
+decision, not a copied line: mimalloc segfaulted on ARM64 musl before v2.0.5.
 _Avoid_: memory allocator setting, malloc flag, mimalloc feature
 
 **glibc floor**:

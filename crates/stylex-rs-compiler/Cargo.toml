@@ -58,10 +58,10 @@ stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
 
 
-# The allocator for the one published target `swc_malloc` leaves on the system
-# one. Target-gated rather than declared beside the others, so no musl target
-# but this one links it. The workspace manifest carries the reason.
-[target.'cfg(all(target_os = "linux", target_env = "musl", target_arch = "x86_64"))'.dependencies]
+# The allocator for the two published targets that `swc_malloc` leaves on the
+# system allocator. The table is gated to these targets, so only these two musl
+# targets link it. The workspace manifest gives the reason.
+[target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 mimalloc.workspace = true
 
 # mimalloc v2, not v3, on macOS. On macOS, `swc_malloc` sets the global

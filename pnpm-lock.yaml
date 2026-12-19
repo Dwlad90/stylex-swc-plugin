@@ -183,113 +183,113 @@ catalogs:
       version: 3.5.44
   internal:
     '@stylexswc/ast':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/atoms':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/constants':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/css':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/css-parser':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/design-system':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/diagnostics':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/enums':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/evaluator':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/jest':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/logs':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/macros':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/nested-config':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/nextjs-plugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/path-resolver':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/playwright':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/plugin-shared':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/postcss-plugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/postcss-value-parser':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/regex':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/rollup-plugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/rs-compiler':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/rspack-plugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/state':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/state-index':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/structures':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/stylesheet':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/stylex-js':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/stylex-styleq':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/transform':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/turbopack-plugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/types':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/typescript-config':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/unplugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/utils':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
     '@stylexswc/webpack-plugin':
-      specifier: 0.20.2
-      version: 0.20.2
+      specifier: 0.20.3-rc.1
+      version: 0.20.3-rc.1
   runtime:
     '@stylexjs/babel-plugin':
       specifier: 0.19.2
@@ -8596,6 +8596,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -9201,6 +9202,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@14.0.4:
     resolution: {integrity: sha512-mMiwNKoJZ4HAIRVJxotO6LsNRReA30gQwP9E2/p94tfLv+jygCNpKDjhhSL6OLY6LE371EZm5EAf7RpYuUqlsw==}
@@ -10214,6 +10216,7 @@ packages:
   marked-terminal@7.3.0:
     resolution: {integrity: sha512-t4rBvPsHc57uE/2nJOLmMbZCQ4tgAccAED3ngXQqW6g+TxA488JzJ+FK3lQkzBQOI1mRV/r/Kq+1ZlJ4D0owQw==}
     engines: {node: '>=16.0.0'}
+    deprecated: Contains a bug, please upgrade to 7.3.1
     peerDependencies:
       marked: '>=1 <16'
 
@@ -17723,12 +17726,12 @@ snapshots:
   css-tree@2.2.1:
     dependencies:
       mdn-data: 2.0.28
-      source-map-js: 1.2.2
+      source-map-js: 1.2.4
 
   css-tree@3.2.1:
     dependencies:
       mdn-data: 2.27.1
-      source-map-js: 1.2.2
+      source-map-js: 1.2.4
 
   css-what@6.2.2: {}
 

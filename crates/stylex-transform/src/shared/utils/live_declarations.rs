@@ -174,8 +174,7 @@ impl VisitMut for MarkStyleVarsVisitor<'_> {
         .state
         .jsx_spread_replacement(expr)
         .filter(|attrs| !attrs.is_empty())
-        .map(<[JSXAttrOrSpread]>::to_vec)
-      && let Some(object) = object_from_static_attrs(&attrs)
+      && let Some(object) = object_from_static_attrs(attrs)
     {
       *expr = object;
       return;

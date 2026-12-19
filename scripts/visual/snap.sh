@@ -145,11 +145,14 @@ build_mount_args() {
 
 container_exists()  { docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; }
 container_running() { [ "$(docker container inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null)" = "true" ]; }
-# Containers created before the rs-compiler dist/ volume do not have it.
+# Containers created before the rs-compiler dist/ volume do not have it. This
+# compares the command output and does not pipe it to `grep -q` (SC2337).
+# `grep -q` exits at the first match. Under pipefail, a later write of docker
+# then gets SIGPIPE, and the pipe fails.
 container_has_dist_volume() {
-  docker container inspect \
+  [[ $(docker container inspect \
     -f '{{range .Mounts}}{{if eq .Destination "'"$LINUX_BINARY_DIR"'"}}yes{{end}}{{end}}' \
-    "$CONTAINER_NAME" 2>/dev/null | grep -q yes
+    "$CONTAINER_NAME" 2>/dev/null) == *yes* ]]
 }
 
 expected_uname_for_platform() {

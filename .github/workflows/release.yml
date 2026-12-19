@@ -81,7 +81,10 @@ jobs:
           if [ -n "$STYLEX_VERSION" ]; then
             normalized_stylex_version="${STYLEX_VERSION#v}"
 
-            if ! echo "$normalized_stylex_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # The bash `=~` test anchors the whole value, as
+            # `scripts/git/start-release.sh` does. A pipe to `grep -q` anchors
+            # each line, and under pipefail it can fail on SIGPIPE.
+            if ! [[ $normalized_stylex_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "Error: stylex-version must be semver in the form 0.18.3 or v0.18.3"
               exit 1
             fi

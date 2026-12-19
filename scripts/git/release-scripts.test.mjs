@@ -130,6 +130,51 @@ void test(
   }
 );
 
+void test(
+  'start-release accepts a semver version and an alphanumeric pre id',
+  { skip: NEEDS_SHELL },
+  () => {
+    for (const args of [
+      ['--stylex-version', '0.18.3'],
+      ['--stylex-version', 'v0.18.3'],
+      ['--pre', 'rc'],
+      ['--pre', 'dev-1'],
+    ]) {
+      const result = run(
+        'scripts/git/start-release.sh',
+        ['--preview', '--no-fetch', '--ref', 'feature', ...args],
+        createHarness().env
+      );
+      assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+    }
+  }
+);
+
+void test(
+  'start-release refuses a version or a pre id of the wrong form',
+  { skip: NEEDS_SHELL },
+  () => {
+    for (const [args, message] of [
+      [['--stylex-version', '0.18'], /must be semver/],
+      [['--stylex-version', '0.18.3.1'], /must be semver/],
+      [['--stylex-version', 'vv0.18.3'], /must be semver/],
+      // grep tests each line on its own, so it accepted a valid first line.
+      [['--stylex-version', '0.18.3\nanything'], /must be semver/],
+      [['--pre', 'r c'], /must be alphanumeric/],
+      [['--pre', 'rc!'], /must be alphanumeric/],
+      [['--pre', 'rc\n!'], /must be alphanumeric/],
+    ]) {
+      const result = run(
+        'scripts/git/start-release.sh',
+        ['--preview', '--no-fetch', '--ref', 'feature', ...args],
+        createHarness().env
+      );
+      assert.notEqual(result.status, 0, `${JSON.stringify(args)} was accepted`);
+      assert.match(result.stdout + result.stderr, message, JSON.stringify(args));
+    }
+  }
+);
+
 void test('delete-draft-release refuses a published release', { skip: NEEDS_JQ }, () => {
   const harness = createHarness(
     '{"id":1,"tagName":"0.18.4","isDraft":false,"createdAt":"2026-01-01"}'

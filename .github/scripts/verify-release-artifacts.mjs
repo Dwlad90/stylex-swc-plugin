@@ -14,7 +14,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { parseReleaseBenchmarkIdentity, verifyArtifactFiles } from './lib/benchmark-artifacts.mjs';
+import {
+  parseReleaseBenchmarkIdentity,
+  unverifiedBindingTargets,
+  verifyArtifactFiles,
+} from './lib/benchmark-artifacts.mjs';
 import { fail, failWithErrors, requireEnv } from './lib/ci.mjs';
 
 const ARTIFACTS_DIR = requireEnv('ARTIFACTS_DIR');
@@ -72,3 +76,9 @@ if (errors.length > 0) {
 }
 
 console.log(`All ${summary.identities.length} target(s) verified against benchmark manifests.`);
+
+// A target with no benchmark leg is published without this check. Say so in
+// the run summary, so that a missing leg does not stay unseen.
+for (const target of unverifiedBindingTargets(fs.readdirSync(ARTIFACTS_DIR), actualTargets)) {
+  console.log(`::warning::bindings-${target} has no benchmark leg, so no hash check ran on it.`);
+}

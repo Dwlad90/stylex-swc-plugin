@@ -9,6 +9,7 @@ import {
   parseCandidateArtifactManifest,
   parseReleaseBenchmarkIdentity,
   parseReleaseVerdict,
+  unverifiedBindingTargets,
   verifyArtifactFiles,
 } from './lib/benchmark-artifacts.mjs';
 import {
@@ -195,4 +196,21 @@ void test('artifact verification detects changed and missing publication files',
   assert.match(errors[0], /Checksum mismatch/);
   assert.match(errors[1], /Missing artifact/);
   assert.match(errors[2], /Unmanifested artifact/);
+});
+
+void test('unverifiedBindingTargets names each binding that no identity hashes', () => {
+  const entries = [
+    'bindings-x86_64-unknown-linux-gnu',
+    'bindings-aarch64-unknown-linux-musl',
+    'bindings-aarch64-pc-windows-msvc',
+    'paired-release-aggregate',
+  ];
+  assert.deepEqual(unverifiedBindingTargets(entries, ['x86_64-unknown-linux-gnu']), [
+    'aarch64-pc-windows-msvc',
+    'aarch64-unknown-linux-musl',
+  ]);
+  assert.deepEqual(unverifiedBindingTargets(entries.slice(0, 1), ['x86_64-unknown-linux-gnu']), []);
+  assert.deepEqual(unverifiedBindingTargets([], []), []);
+  // A directory named only `bindings-` names no target.
+  assert.deepEqual(unverifiedBindingTargets(['bindings-'], []), []);
 });

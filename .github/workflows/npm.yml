@@ -458,7 +458,10 @@ jobs:
           # No leg for aarch64-unknown-linux-musl yet. The paired gate compares
           # with the previous npm release, and the first release of this target
           # has no previous package to compare with. Add the leg after that
-          # release.
+          # release. Until then, `verify-release-artifacts.mjs` does not hash
+          # this binding before publish, because it hashes only the bytes that a
+          # benchmark leg measured. It names this binding in a warning. The musl
+          # test job tests the same artifact.
         node:
           - '24.18.0'
     runs-on: ${{ matrix.settings.host }}

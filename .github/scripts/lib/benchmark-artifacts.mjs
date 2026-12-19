@@ -278,3 +278,18 @@ function subjectStats(input, context, expectedRounds, expectedLabel) {
   }
   return perRound;
 }
+
+/**
+ * The targets of the `bindings-<target>` entries that `verifiedTargets` (an
+ * iterable of target names) does not hold, sorted. Publish verification
+ * hashes only the bindings that a benchmark leg measured. This names the
+ * others, so that the gap is visible.
+ */
+export function unverifiedBindingTargets(entries, verifiedTargets) {
+  const verified = new Set(verifiedTargets);
+  return entries
+    .filter(entry => entry.startsWith('bindings-'))
+    .map(entry => entry.slice('bindings-'.length))
+    .filter(target => target.length > 0 && !verified.has(target))
+    .toSorted();
+}

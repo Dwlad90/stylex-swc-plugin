@@ -52,52 +52,72 @@ fn crate_file(relative: &str) -> String {
 /// list it could not see.
 fn musl_arches_declared_in(source: &str) -> BTreeSet<String> {
   let mut found = BTreeSet::new();
-  let mut predicate: Option<String> = None;
-  // A predicate still open at the end of a line, and how many of its
-  // parentheses are not yet closed.
-  let mut open: Option<(String, isize)> = None;
+  let mut state = ReaderState::Idle;
 
   for line in source.lines() {
     let line = line.trim();
 
-    if let Some((text, depth)) = open.as_mut() {
-      text.push_str(line);
-      *depth += paren_balance(line);
-      if *depth <= 0 {
-        predicate = open.take().map(|(text, _)| text);
-      }
-      continue;
-    }
-
-    if let Some(rest) = line.strip_prefix("#[cfg(") {
+    // The arms are in order of precedence: an open predicate takes each line,
+    // even a `#[cfg(` line.
+    state = match (state, line.strip_prefix("#[cfg(")) {
+      // Inside a split predicate, each line is a part of it.
+      (ReaderState::Open { mut text, depth }, _) => {
+        text.push_str(line);
+        ReaderState::from_depth(text, depth + paren_balance(line))
+      },
       // The `(` of `#[cfg(` is outside `rest`, so it counts as one.
-      let depth = 1 + paren_balance(rest);
-      if depth <= 0 {
-        predicate = Some(rest.to_string());
-      } else {
-        open = Some((rest.to_string(), depth));
-      }
-      continue;
-    }
-
-    if line == "#[global_allocator]" {
-      if let Some(cfg) = predicate.take()
-        && cfg.contains(r#"target_env = "musl""#)
-      {
-        found.extend(arches_in(&cfg));
-      }
-      continue;
-    }
-
-    // A comment or a blank line sits between attributes without separating
-    // them. Anything else ends the run, so a `cfg` on unrelated code cannot
-    // reach an allocator further down the file.
-    if !line.is_empty() && !line.starts_with("//") && !line.starts_with("#[") {
-      predicate = None;
-    }
+      (_, Some(rest)) => ReaderState::from_depth(rest.to_string(), 1 + paren_balance(rest)),
+      (ReaderState::Closed(cfg), None) if line == "#[global_allocator]" => {
+        // A negation reverses what it names, and this reader does not track
+        // which names sit inside one. So a predicate with any negation answers
+        // nothing, and the check that reads the real file then fails.
+        if cfg.contains(r#"target_env = "musl""#) && !has_negation(&cfg) {
+          found.extend(arches_in(&cfg));
+        }
+        ReaderState::Idle
+      },
+      // A comment, a blank line or another attribute sits between attributes
+      // without separating them.
+      (kept, None) if line.is_empty() || line.starts_with("//") || line.starts_with("#[") => kept,
+      // Anything else ends the run, so a `cfg` on unrelated code cannot reach
+      // an allocator further down the file.
+      _ => ReaderState::Idle,
+    };
   }
 
   found
+}
+
+/// Where the reader is in a run of attributes.
+enum ReaderState {
+  /// No `cfg` waits for an allocator.
+  Idle,
+  /// A `cfg` split over several lines: its text so far, and how many of its
+  /// parentheses are not yet closed.
+  Open { text: String, depth: isize },
+  /// A complete `cfg`, which the next `#[global_allocator]` can take.
+  Closed(String),
+}
+
+impl ReaderState {
+  /// The predicate `text`, closed when none of its parentheses stay open.
+  fn from_depth(text: String, depth: isize) -> Self {
+    if depth <= 0 {
+      Self::Closed(text)
+    } else {
+      Self::Open { text, depth }
+    }
+  }
+}
+
+/// Whether a `cfg` predicate holds a `not(...)`. Rust accepts white space
+/// between `not` and its parenthesis, so the check ignores white space.
+fn has_negation(predicate: &str) -> bool {
+  predicate
+    .chars()
+    .filter(|character| !character.is_whitespace())
+    .collect::<String>()
+    .contains("not(")
 }
 
 /// The opening parentheses of `text` less its closing ones.
@@ -335,6 +355,45 @@ mod reading_a_declaration {
   }
 
   #[test]
+  fn an_arch_inside_not_is_not_a_declared_arch() {
+    // `not(...)` names the arch that does *not* get the allocator. A reader
+    // that counted it would agree with a manifest that publishes the one
+    // target this declaration leaves out.
+    let source = r#"
+      #[cfg(all(target_env = "musl", not(target_arch = "aarch64")))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_negation_with_a_space_before_its_parenthesis_is_still_a_negation() {
+    // Rust accepts `not (...)`. A check for the text `not(` alone would miss
+    // this form and read the arch as declared.
+    let source = r#"
+      #[cfg(all(target_env = "musl", not (target_arch = "aarch64")))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_libc_inside_not_is_not_a_musl_declaration() {
+    // This `cfg` names every libc except musl, so it declares nothing for musl.
+    let source = r#"
+      #[cfg(all(not(target_env = "musl"), target_arch = "x86_64"))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
   fn a_split_cfg_on_unrelated_code_does_not_reach_a_later_allocator() {
     let source = r#"
       #[cfg(all(
@@ -346,6 +405,18 @@ mod reading_a_declaration {
       #[global_allocator]
       static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
     "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_cfg_line_inside_an_open_predicate_does_not_start_a_new_one() {
+    // The open predicate takes each line until its parentheses close. A
+    // reader that let a `#[cfg(` line start again would find an arch here.
+    let source = "#[cfg(all(\n\
+                  #[cfg(all(target_env = \"musl\", target_arch = \"x86_64\"))]\n\
+                  #[global_allocator]\n\
+                  static A: mimalloc::MiMalloc = mimalloc::MiMalloc;\n";
 
     assert!(musl_arches_declared_in(source).is_empty());
   }

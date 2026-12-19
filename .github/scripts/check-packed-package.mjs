@@ -116,20 +116,23 @@ function hostLibc() {
   return report?.header?.glibcVersionRuntime ? 'glibc' : 'musl';
 }
 
+/** Every directory of `npmDir` that holds a `package.json`. */
+export function platformPackageDirs(npmDir) {
+  return fs
+    .readdirSync(npmDir)
+    .map(name => path.join(npmDir, name))
+    .filter(dir => fs.existsSync(path.join(dir, 'package.json')));
+}
+
 /**
- * The platform package of `npmDir` whose `os`, `cpu` and `libc` name the
- * running host, as npm picks the one optional dependency it installs.
+ * Every platform package of `npmDir` whose `os`, `cpu` and `libc` name `host`.
+ * npm reads the same fields to pick the one optional dependency it installs.
+ * This function returns all matches. It does not stop the check.
  */
-export function hostPlatformPackage(
-  npmDir,
-  host = { platform: process.platform, arch: process.arch, libc: hostLibc() }
-) {
+export function platformPackages(npmDir, host) {
   const matches = [];
-  for (const name of fs.readdirSync(npmDir)) {
-    const dir = path.join(npmDir, name);
-    const manifestPath = path.join(dir, 'package.json');
-    if (!fs.existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  for (const dir of platformPackageDirs(npmDir)) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const platforms = manifest.os ?? [];
     const cpus = manifest.cpu ?? [];
     const libcs = manifest.libc ?? [];
@@ -137,6 +140,18 @@ export function hostPlatformPackage(
     if (libcs.length > 0 && !libcs.includes(host.libc)) continue;
     matches.push(dir);
   }
+  return matches;
+}
+
+/**
+ * The one platform package of `npmDir` for the running host. Stops the check
+ * when no package or more than one package matches.
+ */
+export function hostPlatformPackage(
+  npmDir,
+  host = { platform: process.platform, arch: process.arch, libc: hostLibc() }
+) {
+  const matches = platformPackages(npmDir, host);
   if (matches.length !== 1) {
     fail(
       `${npmDir}: expected one platform package for ${host.platform}-${host.arch}-${host.libc}, found ${matches.length}` +

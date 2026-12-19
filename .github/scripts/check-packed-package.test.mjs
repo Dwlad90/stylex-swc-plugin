@@ -11,6 +11,8 @@ import {
   exportSubpaths,
   filesPatternToRegExp,
   hostPlatformPackage,
+  platformPackageDirs,
+  platformPackages,
   unmatchedFilesEntries,
 } from './check-packed-package.mjs';
 
@@ -117,9 +119,11 @@ void test('hostPlatformPackage picks the one package whose os, cpu and libc name
 void test('every published target has its own platform package in the real npm directory', () => {
   // `napi.targets` says what the release builds, and `npm/*` says what a host
   // installs. A target with no package, or a package that two hosts match,
-  // ships a binary that no host loads. The arm64 libc pair is the case that
-  // matters: the gnu and the musl package differ only in `libc`.
+  // ships a binary that no host loads. A package with no target ships no
+  // binary at all. The arm64 libc pair is the case that matters: the gnu and
+  // the musl package differ only in `libc`.
   const crateDir = fileURLToPath(new URL('../../crates/stylex-rs-compiler/', import.meta.url));
+  const npmDir = path.join(crateDir, 'npm');
   const manifest = JSON.parse(fs.readFileSync(path.join(crateDir, 'package.json'), 'utf8'));
   // The npm name of each part of a Rust target triple.
   const archOf = { x86_64: 'x64', aarch64: 'arm64' };
@@ -140,10 +144,22 @@ void test('every published target has its own platform package in the real npm d
   const picked = targets.map(target => {
     const host = hostOf(target);
     assert.ok(host.arch && host.platform, `${target}: no npm name for this triple`);
-    return path.basename(hostPlatformPackage(path.join(crateDir, 'npm'), host));
+    // The matcher returns every match, so a miss fails this assertion and
+    // names the target, where `hostPlatformPackage` would stop the process.
+    const matches = platformPackages(npmDir, host).map(dir => path.basename(dir));
+    assert.equal(
+      matches.length,
+      1,
+      `${target}: expected one platform package, found ${matches.join(', ') || 'none'}`
+    );
+    return matches[0];
   });
 
   assert.equal(new Set(picked).size, targets.length, `two targets share a package: ${picked}`);
+  // The other direction: a package that no target picks never gets a binary,
+  // and the release publishes it empty.
+  const packages = platformPackageDirs(npmDir).map(dir => path.basename(dir));
+  assert.deepEqual(packages.toSorted(), picked.toSorted(), 'a platform package has no target');
   assert.equal(picked[targets.indexOf('aarch64-unknown-linux-musl')], 'linux-arm64-musl');
   assert.equal(picked[targets.indexOf('aarch64-unknown-linux-gnu')], 'linux-arm64-gnu');
 });

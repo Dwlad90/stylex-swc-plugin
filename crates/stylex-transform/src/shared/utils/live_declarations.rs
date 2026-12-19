@@ -243,8 +243,8 @@ fn is_stylex_consumer_call(call: &CallExpr, state: &StateManager) -> bool {
 
 /// The object a compiled consumer call returns, from the static JSX attributes
 /// recorded for it: each `name="value"` becomes `name: "value"`. `None` when an
-/// attribute is not a plain name with a string value. Then the call stays a
-/// runtime call.
+/// attribute is not a plain name with a string value, or when the value is not
+/// valid UTF-8. Then the call stays a runtime call.
 ///
 /// The compiler records only plain attributes with string values
 /// (`static_jsx_attr_from_prop`), so a build never refuses one. The state takes

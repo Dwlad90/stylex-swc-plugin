@@ -180,52 +180,38 @@ mod live_declarations {
   }
 }
 
+/// The JSX attribute `name` with no value.
+#[cfg(test)]
+fn valueless_attr(name: &str) -> swc_core::ecma::ast::JSXAttrOrSpread {
+  use stylex_ast::ast::factories::{create_ident_name, create_jsx_attr_or_spread};
+  use swc_core::{
+    common::DUMMY_SP,
+    ecma::ast::{JSXAttr, JSXAttrName},
+  };
+
+  create_jsx_attr_or_spread(JSXAttr {
+    span: DUMMY_SP,
+    name: JSXAttrName::Ident(create_ident_name(name)),
+    value: None,
+  })
+}
+
 /// The mark step of the finalize phase, and the JSX spread substitution that
 /// rides with it. The fixtures reach this walk, but no unit test did.
 #[cfg(test)]
 mod mark_style_vars_to_keep {
   use swc_core::{
-    common::{DUMMY_SP, SyntaxContext},
+    common::DUMMY_SP,
     ecma::ast::{
-      CallExpr, Callee, Expr, Ident, IdentName, JSXAttr, JSXAttrName, JSXAttrOrSpread, JSXElement,
-      JSXElementName, JSXOpeningElement, Module, ModuleItem, Stmt,
+      Expr, JSXAttrName, JSXAttrOrSpread, JSXElement, JSXElementName, JSXOpeningElement, Module,
+      ModuleItem, Stmt,
     },
   };
 
+  use super::valueless_attr;
   use crate::shared::utils::live_declarations::mark_style_vars_to_keep;
-  use stylex_ast::ast::factories::{create_jsx_attr_or_spread, create_jsx_spread_attr};
+  use stylex_ast::ast::factories::{create_ident, create_ident_call_expr, create_jsx_spread_attr};
   use stylex_state::state_manager::StateManager;
-
-  fn ident(name: &str) -> Ident {
-    Ident {
-      span: DUMMY_SP,
-      sym: name.into(),
-      optional: false,
-      ctxt: SyntaxContext::empty(),
-    }
-  }
-
-  /// A call the state can record a spread replacement against.
-  fn call(name: &str) -> CallExpr {
-    CallExpr {
-      span: DUMMY_SP,
-      ctxt: SyntaxContext::empty(),
-      callee: Callee::Expr(Box::new(Expr::Ident(ident(name)))),
-      args: vec![],
-      type_args: None,
-    }
-  }
-
-  fn attr(name: &str) -> JSXAttrOrSpread {
-    create_jsx_attr_or_spread(JSXAttr {
-      span: DUMMY_SP,
-      name: JSXAttrName::Ident(IdentName {
-        span: DUMMY_SP,
-        sym: name.into(),
-      }),
-      value: None,
-    })
-  }
 
   /// One JSX element holding `attrs`, as the only statement of a module.
   fn module_with_attrs(attrs: Vec<JSXAttrOrSpread>) -> Module {
@@ -233,7 +219,7 @@ mod mark_style_vars_to_keep {
       span: DUMMY_SP,
       opening: JSXOpeningElement {
         span: DUMMY_SP,
-        name: JSXElementName::Ident(ident("div")),
+        name: JSXElementName::Ident(create_ident("div")),
         attrs,
         self_closing: true,
         type_args: None,
@@ -281,8 +267,8 @@ mod mark_style_vars_to_keep {
   fn a_spread_the_state_never_recorded_stays_a_spread() {
     let mut state = StateManager::default();
     let mut module = module_with_attrs(vec![
-      attr("id"),
-      create_jsx_spread_attr(Expr::Call(call("unrecorded"))),
+      valueless_attr("id"),
+      create_jsx_spread_attr(Expr::Call(create_ident_call_expr("unrecorded", vec![]))),
     ]);
 
     mark_style_vars_to_keep(&mut module, &mut state);
@@ -293,13 +279,16 @@ mod mark_style_vars_to_keep {
   #[test]
   fn a_recorded_spread_becomes_the_attributes_recorded_for_it() {
     let mut state = StateManager::default();
-    let spread_call = call("props");
+    let spread_call = create_ident_call_expr("props", vec![]);
     let spread = Expr::Call(spread_call.clone());
 
     state.seed_jsx_spread_expr(&spread);
-    assert!(state.set_jsx_spread_replacement(&spread_call, vec![attr("className"), attr("style")]));
+    assert!(state.set_jsx_spread_replacement(
+      &spread_call,
+      vec![valueless_attr("className"), valueless_attr("style")]
+    ));
 
-    let mut module = module_with_attrs(vec![attr("id"), create_jsx_spread_attr(spread)]);
+    let mut module = module_with_attrs(vec![valueless_attr("id"), create_jsx_spread_attr(spread)]);
 
     mark_style_vars_to_keep(&mut module, &mut state);
 
@@ -311,7 +300,7 @@ mod mark_style_vars_to_keep {
   #[test]
   fn a_recorded_spread_with_no_attributes_keeps_the_spread() {
     let mut state = StateManager::default();
-    let spread = Expr::Call(call("props"));
+    let spread = Expr::Call(create_ident_call_expr("props", vec![]));
 
     state.seed_jsx_spread_expr(&spread);
 
@@ -338,25 +327,28 @@ mod mark_style_vars_to_keep {
   }
 }
 
-/// A consumer call that is not a JSX spread, but has attributes recorded for
-/// it because it reads like one. It becomes the object the call would return
-/// only when every attribute is a plain `name="value"`. Otherwise it stays a
-/// runtime call, because no object can say what the other attributes say.
+/// A consumer call that is not a JSX spread, but is equal to a JSX spread. The
+/// state holds the attributes of that spread for the call. The sweep changes
+/// the call into the object that the call returns only when each attribute is a
+/// plain `name="value"`. An object holds only names with string values, so for
+/// each other shape the call stays a runtime call.
 #[cfg(test)]
 mod consumer_call_outside_a_spread {
   use swc_core::{
+    atoms::{Wtf8Atom, wtf8::Wtf8Buf},
     common::DUMMY_SP,
     ecma::ast::{
-      Expr, ExprStmt, IdentName, JSXAttr, JSXAttrName, JSXAttrOrSpread, JSXAttrValue, JSXExpr,
+      Expr, ExprStmt, JSXAttr, JSXAttrName, JSXAttrOrSpread, JSXAttrValue, JSXExpr,
       JSXExprContainer, JSXNamespacedName, Lit, Module, ModuleItem, Prop, PropName, PropOrSpread,
-      Stmt,
+      Stmt, Str,
     },
   };
 
+  use super::valueless_attr;
   use crate::shared::utils::live_declarations::mark_style_vars_to_keep;
   use stylex_ast::ast::factories::{
-    create_ident, create_ident_call_expr, create_jsx_attr, create_jsx_attr_or_spread,
-    create_jsx_spread_attr,
+    create_ident, create_ident_call_expr, create_ident_name, create_jsx_attr,
+    create_jsx_attr_or_spread, create_jsx_spread_attr, create_string_lit,
   };
   use stylex_state::state_manager::{ImportKind, StateManager};
 
@@ -364,25 +356,9 @@ mod consumer_call_outside_a_spread {
   /// `None` when it is still a call.
   type Outcome = Option<Vec<(String, String)>>;
 
-  /// A state that knows `props` as the named `props` import of StyleX.
-  fn state_with_props_import() -> StateManager {
-    let mut state = StateManager::default();
-    state.insert_stylex_api_import(ImportKind::Props, "props".into());
-    state
-  }
-
   /// `name="value"`, the only attribute shape the compiler records.
   fn plain(name: &str, value: &str) -> JSXAttrOrSpread {
     create_jsx_attr_or_spread(create_jsx_attr(name, JSXAttrValue::Str(value.into())))
-  }
-
-  /// `name` with no value.
-  fn bare(name: &str) -> JSXAttrOrSpread {
-    create_jsx_attr_or_spread(JSXAttr {
-      span: DUMMY_SP,
-      name: JSXAttrName::Ident(IdentName::from(name)),
-      value: None,
-    })
   }
 
   /// `name={"value"}`: the same text, but in an expression container.
@@ -391,7 +367,7 @@ mod consumer_call_outside_a_spread {
       name,
       JSXAttrValue::JSXExprContainer(JSXExprContainer {
         span: DUMMY_SP,
-        expr: JSXExpr::Expr(Box::new(Expr::Lit(Lit::Str(value.into())))),
+        expr: JSXExpr::Expr(Box::new(Expr::Lit(create_string_lit(value)))),
       }),
     ))
   }
@@ -402,16 +378,44 @@ mod consumer_call_outside_a_spread {
       span: DUMMY_SP,
       name: JSXAttrName::JSXNamespacedName(JSXNamespacedName {
         span: DUMMY_SP,
-        ns: IdentName::from("xlink"),
-        name: IdentName::from("href"),
+        ns: create_ident_name("xlink"),
+        name: create_ident_name("href"),
       }),
       value: Some(JSXAttrValue::Str(value.into())),
     })
   }
 
+  /// `name="a\uD83Db"`: a string value with a lone surrogate. JavaScript can
+  /// hold it, but it has no UTF-8 form, so it cannot become a Rust string.
+  fn ill_formed(name: &str) -> JSXAttrOrSpread {
+    let value = Wtf8Atom::from(Wtf8Buf::from_ill_formed_utf16(&[0x0061, 0xD83D, 0x0062]));
+    assert!(
+      value.as_str().is_none(),
+      "the value must have no UTF-8 form"
+    );
+
+    create_jsx_attr_or_spread(create_jsx_attr(
+      name,
+      JSXAttrValue::Str(Str {
+        span: DUMMY_SP,
+        value,
+        raw: None,
+      }),
+    ))
+  }
+
+  /// `...rest`: a spread in place of an attribute.
+  fn rest_spread() -> JSXAttrOrSpread {
+    create_jsx_spread_attr(Expr::Ident(create_ident("rest")))
+  }
+
   /// Records `attrs` for `callee()`, puts that call alone in a module, runs
   /// the sweep, and reads back what the call became.
-  fn run(state: &mut StateManager, callee: &str, attrs: Vec<JSXAttrOrSpread>) -> Outcome {
+  fn run(callee: &str, attrs: Vec<JSXAttrOrSpread>) -> Outcome {
+    // `props` is the named StyleX import, so `props()` is a consumer call.
+    let mut state = StateManager::default();
+    state.insert_stylex_api_import(ImportKind::Props, "props".into());
+
     let consumer = create_ident_call_expr(callee, vec![]);
     state.seed_jsx_spread_expr(&Expr::Call(consumer.clone()));
     assert!(state.set_jsx_spread_replacement(&consumer, attrs));
@@ -425,7 +429,7 @@ mod consumer_call_outside_a_spread {
       }))],
     };
 
-    mark_style_vars_to_keep(&mut module, state);
+    mark_style_vars_to_keep(&mut module, &mut state);
 
     let ModuleItem::Stmt(Stmt::Expr(statement)) = &module.body[0] else {
       panic!("the sweep removed the statement");
@@ -437,6 +441,8 @@ mod consumer_call_outside_a_spread {
     }
   }
 
+  /// The key and the string value of one property of the object. Any other
+  /// shape fails the test, because the sweep must make only these.
   fn key_and_value(prop: &PropOrSpread) -> (String, String) {
     let Some(Prop::KeyValue(key_value)) = prop.as_prop().map(AsRef::as_ref) else {
       panic!("not a key-value property: {prop:?}");
@@ -452,6 +458,7 @@ mod consumer_call_outside_a_spread {
     (key, value.value.to_string_lossy().into_owned())
   }
 
+  /// The outcome for an object with these `(key, value)` pairs, in order.
   fn pairs(entries: &[(&str, &str)]) -> Outcome {
     Some(
       entries
@@ -463,10 +470,7 @@ mod consumer_call_outside_a_spread {
 
   #[test]
   fn plain_attributes_become_the_object_in_their_order() {
-    let mut state = state_with_props_import();
-
     let outcome = run(
-      &mut state,
       "props",
       vec![
         plain("className", "x1 x2"),
@@ -480,14 +484,11 @@ mod consumer_call_outside_a_spread {
     );
   }
 
-  /// The value is copied as text, so an empty value and characters that
-  /// mean something elsewhere (quotes, `$`, a brace) survive as they are.
+  /// The sweep copies each value as text. An empty value, quotes, `$` and a
+  /// brace do not change.
   #[test]
   fn plain_values_are_copied_as_written() {
-    let mut state = state_with_props_import();
-
     let outcome = run(
-      &mut state,
       "props",
       vec![
         plain("className", ""),
@@ -506,107 +507,101 @@ mod consumer_call_outside_a_spread {
     );
   }
 
+  /// A name that occurs two times stays two keys, in order. In JSX and in an
+  /// object literal the last value is the result, so the object gives the
+  /// same result.
   #[test]
-  fn an_attribute_with_no_value_keeps_the_call() {
-    let mut state = state_with_props_import();
-
-    assert_eq!(run(&mut state, "props", vec![bare("hidden")]), None);
-  }
-
-  /// Only a bare string is read. The same text in an expression container is
-  /// another shape, and is not guessed at.
-  #[test]
-  fn a_value_in_an_expression_container_keeps_the_call() {
-    let mut state = state_with_props_import();
-
+  fn a_repeated_name_keeps_each_value_in_order() {
     assert_eq!(
-      run(&mut state, "props", vec![in_container("className", "x1")]),
-      None
+      run(
+        "props",
+        vec![plain("className", "x1"), plain("className", "x2")]
+      ),
+      pairs(&[("className", "x1"), ("className", "x2")])
     );
   }
 
   #[test]
-  fn a_namespaced_attribute_keeps_the_call() {
-    let mut state = state_with_props_import();
+  fn an_attribute_with_no_value_keeps_the_call() {
+    assert_eq!(run("props", vec![valueless_attr("hidden")]), None);
+  }
 
-    assert_eq!(run(&mut state, "props", vec![namespaced("#a")]), None);
+  /// The sweep reads only a bare string. It does not read the same text in an
+  /// expression container.
+  #[test]
+  fn a_value_in_an_expression_container_keeps_the_call() {
+    assert_eq!(run("props", vec![in_container("className", "x1")]), None);
+  }
+
+  #[test]
+  fn a_namespaced_attribute_keeps_the_call() {
+    assert_eq!(run("props", vec![namespaced("#a")]), None);
+  }
+
+  /// The object needs a Rust string for each value. A plain name with a value
+  /// that has no UTF-8 form keeps the call. The compiler cannot record such a
+  /// value, because it makes each value from a Rust string.
+  #[test]
+  fn a_value_with_no_utf8_form_keeps_the_call() {
+    assert_eq!(run("props", vec![ill_formed("className")]), None);
   }
 
   /// A spread in the recorded attributes has no key to give the object.
   #[test]
   fn a_recorded_spread_keeps_the_call() {
-    let mut state = state_with_props_import();
-
-    assert_eq!(
-      run(
-        &mut state,
-        "props",
-        vec![create_jsx_spread_attr(Expr::Ident(create_ident("rest")))]
-      ),
-      None
-    );
+    assert_eq!(run("props", vec![rest_spread()]), None);
   }
 
-  /// One attribute the object cannot hold refuses all of them, wherever it
-  /// stands. Half an object would drop what the call returns.
+  /// One attribute that the object cannot hold refuses all the attributes, at
+  /// each position. An object with fewer properties does not give the same
+  /// result as the call.
   #[test]
   fn one_attribute_that_is_not_plain_keeps_the_call_wherever_it_stands() {
     let refusals = [
-      bare("hidden"),
+      valueless_attr("hidden"),
       in_container("style", "x"),
       namespaced("#a"),
-      create_jsx_spread_attr(Expr::Ident(create_ident("rest"))),
+      ill_formed("title"),
+      rest_spread(),
     ];
 
-    // The plain attributes alone compile, so a refusal below is the extra one.
-    let mut state = state_with_props_import();
-    assert!(
-      run(
-        &mut state,
-        "props",
-        vec![plain("className", "x1"), plain("style", "x2")]
-      )
-      .is_some()
+    let plain_attrs = vec![plain("className", "x1"), plain("style", "x2")];
+
+    // The plain attributes alone give the object, so each refusal below comes
+    // from the extra attribute.
+    assert_eq!(
+      run("props", plain_attrs.clone()),
+      pairs(&[("className", "x1"), ("style", "x2")])
     );
 
     for refusal in refusals {
-      for position in 0..3 {
-        let mut attrs = vec![plain("className", "x1"), plain("style", "x2")];
+      // A list of n attributes has n + 1 positions for one more attribute:
+      // before each attribute and after the last one.
+      for position in 0..=plain_attrs.len() {
+        let mut attrs = plain_attrs.clone();
         attrs.insert(position, refusal.clone());
 
-        let mut state = state_with_props_import();
-        assert_eq!(
-          run(&mut state, "props", attrs),
-          None,
-          "refusal at position {position}"
-        );
+        assert_eq!(run("props", attrs), None, "refusal at position {position}");
       }
     }
   }
 
-  /// No attributes means nothing was compiled for the call, not an empty
-  /// object.
+  /// An empty list means that the compiler made no attributes for the call.
+  /// It does not mean an empty object.
   #[test]
   fn no_recorded_attributes_keep_the_call() {
-    let mut state = state_with_props_import();
-
-    assert_eq!(run(&mut state, "props", vec![]), None);
+    assert_eq!(run("props", vec![]), None);
   }
 
-  /// Attributes recorded for a call that is not a StyleX consumer are never
-  /// applied, plain or not.
+  /// The sweep does not apply the attributes of a call that is not a StyleX
+  /// consumer, also when they are plain.
   #[test]
   fn a_call_that_is_not_a_consumer_is_left_alone() {
-    let mut state = state_with_props_import();
-
-    assert_eq!(
-      run(&mut state, "unrelated", vec![plain("className", "x1")]),
-      None
-    );
+    assert_eq!(run("unrelated", vec![plain("className", "x1")]), None);
   }
 
-  /// Many attributes, then the same list with one refusal at the very end, so
-  /// the refusal is read only after every plain one.
+  /// Many attributes, then the same list with one refusal at the end. The
+  /// sweep reads the refusal only after it reads each plain attribute.
   #[test]
   fn a_very_long_list_compiles_in_order_or_is_refused_whole() {
     const COUNT: usize = 10_000;
@@ -614,8 +609,7 @@ mod consumer_call_outside_a_spread {
       .map(|index| plain(&format!("data-a{index}"), &"x".repeat(index % 64)))
       .collect();
 
-    let mut state = state_with_props_import();
-    let Some(object) = run(&mut state, "props", plain_attrs.clone()) else {
+    let Some(object) = run("props", plain_attrs.clone()) else {
       panic!("a list of plain attributes was refused");
     };
     assert_eq!(object.len(), COUNT);
@@ -625,8 +619,7 @@ mod consumer_call_outside_a_spread {
     }
 
     let mut refused = plain_attrs;
-    refused.push(bare("hidden"));
-    let mut state = state_with_props_import();
-    assert_eq!(run(&mut state, "props", refused), None);
+    refused.push(valueless_attr("hidden"));
+    assert_eq!(run("props", refused), None);
   }
 }

@@ -337,3 +337,296 @@ mod mark_style_vars_to_keep {
     assert!(state.style_vars_to_keep.is_empty());
   }
 }
+
+/// A consumer call that is not a JSX spread, but has attributes recorded for
+/// it because it reads like one. It becomes the object the call would return
+/// only when every attribute is a plain `name="value"`. Otherwise it stays a
+/// runtime call, because no object can say what the other attributes say.
+#[cfg(test)]
+mod consumer_call_outside_a_spread {
+  use swc_core::{
+    common::DUMMY_SP,
+    ecma::ast::{
+      Expr, ExprStmt, IdentName, JSXAttr, JSXAttrName, JSXAttrOrSpread, JSXAttrValue, JSXExpr,
+      JSXExprContainer, JSXNamespacedName, Lit, Module, ModuleItem, Prop, PropName, PropOrSpread,
+      Stmt,
+    },
+  };
+
+  use crate::shared::utils::live_declarations::mark_style_vars_to_keep;
+  use stylex_ast::ast::factories::{
+    create_ident, create_ident_call_expr, create_jsx_attr, create_jsx_attr_or_spread,
+    create_jsx_spread_attr,
+  };
+  use stylex_state::state_manager::{ImportKind, StateManager};
+
+  /// What the call became: the object's `(key, value)` pairs in order, or
+  /// `None` when it is still a call.
+  type Outcome = Option<Vec<(String, String)>>;
+
+  /// A state that knows `props` as the named `props` import of StyleX.
+  fn state_with_props_import() -> StateManager {
+    let mut state = StateManager::default();
+    state.insert_stylex_api_import(ImportKind::Props, "props".into());
+    state
+  }
+
+  /// `name="value"`, the only attribute shape the compiler records.
+  fn plain(name: &str, value: &str) -> JSXAttrOrSpread {
+    create_jsx_attr_or_spread(create_jsx_attr(name, JSXAttrValue::Str(value.into())))
+  }
+
+  /// `name` with no value.
+  fn bare(name: &str) -> JSXAttrOrSpread {
+    create_jsx_attr_or_spread(JSXAttr {
+      span: DUMMY_SP,
+      name: JSXAttrName::Ident(IdentName::from(name)),
+      value: None,
+    })
+  }
+
+  /// `name={"value"}`: the same text, but in an expression container.
+  fn in_container(name: &str, value: &str) -> JSXAttrOrSpread {
+    create_jsx_attr_or_spread(create_jsx_attr(
+      name,
+      JSXAttrValue::JSXExprContainer(JSXExprContainer {
+        span: DUMMY_SP,
+        expr: JSXExpr::Expr(Box::new(Expr::Lit(Lit::Str(value.into())))),
+      }),
+    ))
+  }
+
+  /// `xlink:href="value"`: a string value under a namespaced name.
+  fn namespaced(value: &str) -> JSXAttrOrSpread {
+    create_jsx_attr_or_spread(JSXAttr {
+      span: DUMMY_SP,
+      name: JSXAttrName::JSXNamespacedName(JSXNamespacedName {
+        span: DUMMY_SP,
+        ns: IdentName::from("xlink"),
+        name: IdentName::from("href"),
+      }),
+      value: Some(JSXAttrValue::Str(value.into())),
+    })
+  }
+
+  /// Records `attrs` for `callee()`, puts that call alone in a module, runs
+  /// the sweep, and reads back what the call became.
+  fn run(state: &mut StateManager, callee: &str, attrs: Vec<JSXAttrOrSpread>) -> Outcome {
+    let consumer = create_ident_call_expr(callee, vec![]);
+    state.seed_jsx_spread_expr(&Expr::Call(consumer.clone()));
+    assert!(state.set_jsx_spread_replacement(&consumer, attrs));
+
+    let mut module = Module {
+      span: DUMMY_SP,
+      shebang: None,
+      body: vec![ModuleItem::Stmt(Stmt::Expr(ExprStmt {
+        span: DUMMY_SP,
+        expr: Box::new(Expr::Call(consumer)),
+      }))],
+    };
+
+    mark_style_vars_to_keep(&mut module, state);
+
+    let ModuleItem::Stmt(Stmt::Expr(statement)) = &module.body[0] else {
+      panic!("the sweep removed the statement");
+    };
+    match statement.expr.as_ref() {
+      Expr::Call(_) => None,
+      Expr::Object(object) => Some(object.props.iter().map(key_and_value).collect()),
+      other => panic!("unexpected expression: {other:?}"),
+    }
+  }
+
+  fn key_and_value(prop: &PropOrSpread) -> (String, String) {
+    let Some(Prop::KeyValue(key_value)) = prop.as_prop().map(AsRef::as_ref) else {
+      panic!("not a key-value property: {prop:?}");
+    };
+    let key = match &key_value.key {
+      PropName::Ident(name) => name.sym.to_string(),
+      PropName::Str(text) => text.value.to_string_lossy().into_owned(),
+      other => panic!("unexpected key: {other:?}"),
+    };
+    let Some(Lit::Str(value)) = key_value.value.as_lit() else {
+      panic!("not a string value: {:?}", key_value.value);
+    };
+    (key, value.value.to_string_lossy().into_owned())
+  }
+
+  fn pairs(entries: &[(&str, &str)]) -> Outcome {
+    Some(
+      entries
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect(),
+    )
+  }
+
+  #[test]
+  fn plain_attributes_become_the_object_in_their_order() {
+    let mut state = state_with_props_import();
+
+    let outcome = run(
+      &mut state,
+      "props",
+      vec![
+        plain("className", "x1 x2"),
+        plain("data-style-src", "a.js:3"),
+      ],
+    );
+
+    assert_eq!(
+      outcome,
+      pairs(&[("className", "x1 x2"), ("data-style-src", "a.js:3")])
+    );
+  }
+
+  /// The value is copied as text, so an empty value and characters that
+  /// mean something elsewhere (quotes, `$`, a brace) survive as they are.
+  #[test]
+  fn plain_values_are_copied_as_written() {
+    let mut state = state_with_props_import();
+
+    let outcome = run(
+      &mut state,
+      "props",
+      vec![
+        plain("className", ""),
+        plain("style", "a\"b'c $& ${x} }"),
+        plain("title", "é😀"),
+      ],
+    );
+
+    assert_eq!(
+      outcome,
+      pairs(&[
+        ("className", ""),
+        ("style", "a\"b'c $& ${x} }"),
+        ("title", "é😀"),
+      ])
+    );
+  }
+
+  #[test]
+  fn an_attribute_with_no_value_keeps_the_call() {
+    let mut state = state_with_props_import();
+
+    assert_eq!(run(&mut state, "props", vec![bare("hidden")]), None);
+  }
+
+  /// Only a bare string is read. The same text in an expression container is
+  /// another shape, and is not guessed at.
+  #[test]
+  fn a_value_in_an_expression_container_keeps_the_call() {
+    let mut state = state_with_props_import();
+
+    assert_eq!(
+      run(&mut state, "props", vec![in_container("className", "x1")]),
+      None
+    );
+  }
+
+  #[test]
+  fn a_namespaced_attribute_keeps_the_call() {
+    let mut state = state_with_props_import();
+
+    assert_eq!(run(&mut state, "props", vec![namespaced("#a")]), None);
+  }
+
+  /// A spread in the recorded attributes has no key to give the object.
+  #[test]
+  fn a_recorded_spread_keeps_the_call() {
+    let mut state = state_with_props_import();
+
+    assert_eq!(
+      run(
+        &mut state,
+        "props",
+        vec![create_jsx_spread_attr(Expr::Ident(create_ident("rest")))]
+      ),
+      None
+    );
+  }
+
+  /// One attribute the object cannot hold refuses all of them, wherever it
+  /// stands. Half an object would drop what the call returns.
+  #[test]
+  fn one_attribute_that_is_not_plain_keeps_the_call_wherever_it_stands() {
+    let refusals = [
+      bare("hidden"),
+      in_container("style", "x"),
+      namespaced("#a"),
+      create_jsx_spread_attr(Expr::Ident(create_ident("rest"))),
+    ];
+
+    // The plain attributes alone compile, so a refusal below is the extra one.
+    let mut state = state_with_props_import();
+    assert!(
+      run(
+        &mut state,
+        "props",
+        vec![plain("className", "x1"), plain("style", "x2")]
+      )
+      .is_some()
+    );
+
+    for refusal in refusals {
+      for position in 0..3 {
+        let mut attrs = vec![plain("className", "x1"), plain("style", "x2")];
+        attrs.insert(position, refusal.clone());
+
+        let mut state = state_with_props_import();
+        assert_eq!(
+          run(&mut state, "props", attrs),
+          None,
+          "refusal at position {position}"
+        );
+      }
+    }
+  }
+
+  /// No attributes means nothing was compiled for the call, not an empty
+  /// object.
+  #[test]
+  fn no_recorded_attributes_keep_the_call() {
+    let mut state = state_with_props_import();
+
+    assert_eq!(run(&mut state, "props", vec![]), None);
+  }
+
+  /// Attributes recorded for a call that is not a StyleX consumer are never
+  /// applied, plain or not.
+  #[test]
+  fn a_call_that_is_not_a_consumer_is_left_alone() {
+    let mut state = state_with_props_import();
+
+    assert_eq!(
+      run(&mut state, "unrelated", vec![plain("className", "x1")]),
+      None
+    );
+  }
+
+  /// Many attributes, then the same list with one refusal at the very end, so
+  /// the refusal is read only after every plain one.
+  #[test]
+  fn a_very_long_list_compiles_in_order_or_is_refused_whole() {
+    const COUNT: usize = 10_000;
+    let plain_attrs: Vec<_> = (0..COUNT)
+      .map(|index| plain(&format!("data-a{index}"), &"x".repeat(index % 64)))
+      .collect();
+
+    let mut state = state_with_props_import();
+    let Some(object) = run(&mut state, "props", plain_attrs.clone()) else {
+      panic!("a list of plain attributes was refused");
+    };
+    assert_eq!(object.len(), COUNT);
+    for (index, (key, value)) in object.iter().enumerate() {
+      assert_eq!(key, &format!("data-a{index}"));
+      assert_eq!(value.len(), index % 64);
+    }
+
+    let mut refused = plain_attrs;
+    refused.push(bare("hidden"));
+    let mut state = state_with_props_import();
+    assert_eq!(run(&mut state, "props", refused), None);
+  }
+}

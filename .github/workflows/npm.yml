@@ -872,6 +872,28 @@ jobs:
         if: ${{ inputs.dry-run }}
         run: |
           echo "::notice::Dry-run mode: skipping npm publish. All gates passed."
+      # This step has no npm token. npm accepts each package only from its
+      # trusted publisher, which is this workflow (OIDC). You set a trusted
+      # publisher in the settings of a package on npmjs.com, so the package
+      # must exist first.
+      #
+      # Before the first release of a new package, such as a new `npm/*`
+      # platform package, a maintainer does these steps by hand, with an npm
+      # login (OIDC cannot create a package):
+      #   1. Publish a placeholder version, such as `0.0.0-placeholder`, with
+      #      no binary and with `--tag placeholder`. Do not publish the release
+      #      version: this step must publish it, with provenance and after
+      #      every gate. Then run `npm dist-tag ls <package>`. If `latest`
+      #      points to the placeholder, the next stable release moves it.
+      #   2. In the package settings, set this workflow as trusted publisher.
+      #
+      # If you do not, the publish stops at the new package. pnpm publishes in
+      # dependency order. The `prepublishOnly` script of `@stylexswc/rs-compiler`
+      # runs `napi prepublish`, which publishes the `npm/*` packages one by one
+      # and stops at the first error. Then `@stylexswc/rs-compiler` and each
+      # package after it in that order do not publish. The packages that
+      # published before the error stay published. After the fix, run the
+      # release again: npm and napi skip a version that is already published.
       - name: Publish
         if: ${{ !inputs.dry-run }}
         run: |

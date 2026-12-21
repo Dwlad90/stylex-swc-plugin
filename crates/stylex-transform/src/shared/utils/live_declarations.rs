@@ -6,13 +6,16 @@
 //! afterwards, in the finalize phase.
 
 use rustc_hash::FxHashSet;
-use stylex_ast::ast::factories::{create_jsx_attr_or_spread, create_jsx_spread_attr};
+use stylex_ast::ast::factories::{
+  create_jsx_attr_or_spread, create_jsx_spread_attr, create_object_expression,
+  create_string_key_value_prop,
+};
 use stylex_enums::style_vars_to_keep::{NonNullProp, NonNullProps};
 use stylex_structures::style_vars_to_keep::StyleVarsToKeep;
 use swc_core::ecma::{
   ast::{
-    CallExpr, Decl, Expr, Ident, JSXAttrOrSpread, MemberExpr, MemberProp, Module, ModuleDecl,
-    ModuleItem, Pat, PropName, Stmt, VarDeclarator,
+    CallExpr, Decl, Expr, Ident, JSXAttr, JSXAttrName, JSXAttrOrSpread, JSXAttrValue, MemberExpr,
+    MemberProp, Module, ModuleDecl, ModuleItem, Pat, PropName, Stmt, VarDeclarator,
   },
   visit::{Visit, VisitMut, VisitMutWith, VisitWith},
 };
@@ -157,6 +160,29 @@ struct MarkStyleVarsVisitor<'a> {
 }
 
 impl VisitMut for MarkStyleVarsVisitor<'_> {
+  fn visit_mut_expr(&mut self, expr: &mut Expr) {
+    // JSX spreads are recorded by structure, so a consumer call that is not a
+    // JSX spread attribute but reads like one (`<a x={{ ...stylex.props(s.a) }}
+    // />` beside `<b {...stylex.props(s.a)} />`) also got a static replacement
+    // and was left in place for `visit_mut_jsx_attr_or_spreads`, which only
+    // reaches real JSX spreads. Left as a runtime call it read a namespace
+    // nothing kept. Give it the same static result, as the object the call
+    // would return.
+    if let Expr::Call(call) = expr
+      && is_stylex_consumer_call(call, self.state)
+      && let Some(attrs) = self
+        .state
+        .jsx_spread_replacement(expr)
+        .filter(|attrs| !attrs.is_empty())
+      && let Some(object) = object_from_static_attrs(attrs)
+    {
+      *expr = object;
+      return;
+    }
+
+    expr.visit_mut_children_with(self);
+  }
+
   fn visit_mut_call_expr(&mut self, call: &mut CallExpr) {
     if is_stylex_consumer_call(call, self.state) {
       return;
@@ -213,6 +239,33 @@ fn is_stylex_consumer_call(call: &CallExpr, state: &StateManager) -> bool {
       .as_expr()
       .and_then(|callee| callee.as_ident())
       .is_some_and(|ident| state.is_regular_stylex_import(&ident.sym))
+}
+
+/// The object a compiled consumer call returns, from the static JSX attributes
+/// recorded for it: each `name="value"` becomes `name: "value"`. `None` when an
+/// attribute is not a plain name with a string value, or when the value is not
+/// valid UTF-8. Then the call stays a runtime call.
+///
+/// The compiler records only plain attributes with string values
+/// (`static_jsx_attr_from_prop`), so a build never refuses one. The state takes
+/// any attribute, so this function still refuses the other shapes.
+fn object_from_static_attrs(attrs: &[JSXAttrOrSpread]) -> Option<Expr> {
+  let props = attrs
+    .iter()
+    .map(|attr| match attr {
+      JSXAttrOrSpread::JSXAttr(JSXAttr {
+        name: JSXAttrName::Ident(name),
+        value: Some(JSXAttrValue::Str(value)),
+        ..
+      }) => value
+        .value
+        .as_str()
+        .map(|text| create_string_key_value_prop(name.sym.as_str(), text)),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+
+  Some(create_object_expression(props))
 }
 
 fn member_namespace_name(member_prop: &MemberProp) -> Option<NonNullProp> {

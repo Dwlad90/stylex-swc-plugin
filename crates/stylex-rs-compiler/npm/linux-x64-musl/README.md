@@ -1,3 +1,3 @@
-# `@stylexswc/rs-compiler-linux-x64-gnu`
+# `@stylexswc/rs-compiler-linux-x64-musl`
 
-This is the **x86_64-unknown-linux-gnu** binary for `@stylexswc/rs-compiler`
+This is the **x86_64-unknown-linux-musl** binary for `@stylexswc/rs-compiler`

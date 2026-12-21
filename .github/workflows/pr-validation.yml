@@ -255,7 +255,7 @@ jobs:
 
       - name: Install nightly Rust toolchain
         if: matrix.check.id == 'tests-coverage'
-        uses: actions-rust-lang/setup-rust-toolchain@v2.0.0
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
         with:
           toolchain: nightly
 

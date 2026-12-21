@@ -81,7 +81,10 @@ jobs:
           if [ -n "$STYLEX_VERSION" ]; then
             normalized_stylex_version="${STYLEX_VERSION#v}"
 
-            if ! echo "$normalized_stylex_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # The bash `=~` test anchors the whole value, as
+            # `scripts/git/start-release.sh` does. A pipe to `grep -q` anchors
+            # each line, and under pipefail it can fail on SIGPIPE.
+            if ! [[ $normalized_stylex_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "Error: stylex-version must be semver in the form 0.18.3 or v0.18.3"
               exit 1
             fi
@@ -267,7 +270,7 @@ jobs:
           git checkout ${{ needs.calculate-version.outputs.new_version }}
 
       - name: 🚀 Create Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

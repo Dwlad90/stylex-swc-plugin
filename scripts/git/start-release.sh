@@ -112,16 +112,21 @@ parse_args() {
   done
 }
 
-# Mirrors the workflow's own input validation so a bad combination fails here
-# instead of one job into the run.
+# Mirrors the version check of the release workflow, so a bad value fails here
+# and not one job into the run. The workflow does not check the pre id format.
+#
+# The bash `=~` test, not a pipe to `grep -q` (SC2337). `grep -q` exits at the
+# first match. Under pipefail, a later write of the command before it then gets
+# SIGPIPE, and the pipe fails. Also, `^` and `$` here anchor the whole value.
+# grep anchors each line, so it accepted a value with a valid first line.
 validate_inputs() {
   if [ -n "$stylex_version" ]; then
-    echo "${stylex_version#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+    [[ ${stylex_version#v} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
       error "--stylex-version must be semver in the form 0.18.3 or v0.18.3."
   fi
 
   if [ -n "$prerelease_type" ]; then
-    echo "$prerelease_type" | grep -Eq '^[0-9A-Za-z-]+$' ||
+    [[ $prerelease_type =~ ^[0-9A-Za-z-]+$ ]] ||
       error "--pre must be alphanumeric, for example rc or dev."
   fi
 }

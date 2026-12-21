@@ -14,9 +14,10 @@ regression.
 
 ## The allocator a bench measures
 
-The published addon runs mimalloc on all seven targets. `swc_malloc` selects it
+The published addon runs mimalloc on all eight targets. `swc_malloc` selects it
 for the six targets that are not musl. The addon names mimalloc directly for
-`x86_64-unknown-linux-musl`, because `swc_malloc` declines every musl target.
+`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, because
+`swc_malloc` declines every musl target.
 
 A criterion bench measures the system allocator unless it links the same crate.
 A manifest entry is not enough. Add `use swc_malloc as _;` to the bench file.

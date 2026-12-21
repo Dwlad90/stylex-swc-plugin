@@ -1,7 +1,7 @@
 //! The allocator of every target this package publishes, checked against the
 //! manifests.
 //!
-//! `swc_malloc` chooses one for six of the seven targets `napi.targets` lists.
+//! `swc_malloc` chooses one for six of the eight targets `napi.targets` lists.
 //! It declines every musl target at once, so a musl target is the one that can
 //! ship the system allocator with nobody deciding that. The difference is not
 //! small: the paired release gate read the musl artifact 1.13-1.53x slower than
@@ -9,9 +9,9 @@
 //!
 //! So `lib.rs` names the musl targets it answers for, and this holds that list
 //! against the list the package publishes. A musl target in one and not the
-//! other fails here, which is the point: mimalloc segfaults on ARM64 musl
-//! (microsoft/mimalloc#556), so a new musl target is a decision to make rather
-//! than a line to copy.
+//! other fails here, which is the point: mimalloc once segfaulted on ARM64 musl
+//! (microsoft/mimalloc#556, fixed in v2.0.5), so a new musl target is a decision
+//! to make rather than a line to copy.
 //!
 //! The check lives in this crate because the allocator does: `lib.rs` declares
 //! it, this manifest depends on it, and this package's `napi.targets` says which
@@ -45,40 +45,88 @@ fn crate_file(relative: &str) -> String {
 /// Read off the attribute rather than from a list beside it. The attribute is
 /// what the compiler obeys, and a list beside it is a second place to forget.
 ///
-/// One `#[cfg(...)]` on one line is the form this reader understands, which is
-/// the form the source uses. A predicate split over several lines answers
-/// nothing here, and the check that reads the real file would then fail rather
-/// than pass on a list it could not see.
+/// A `#[cfg(...)]` may take one line or several, because rustfmt splits a
+/// predicate wider than its attribute limit. The reader joins the lines until
+/// the parentheses close. A predicate that never closes answers nothing, and
+/// the check that reads the real file would then fail rather than pass on a
+/// list it could not see.
 fn musl_arches_declared_in(source: &str) -> BTreeSet<String> {
   let mut found = BTreeSet::new();
-  let mut predicate: Option<&str> = None;
+  let mut state = ReaderState::Idle;
 
   for line in source.lines() {
     let line = line.trim();
 
-    if let Some(rest) = line.strip_prefix("#[cfg(") {
-      predicate = Some(rest);
-      continue;
-    }
-
-    if line == "#[global_allocator]" {
-      if let Some(cfg) = predicate.take()
-        && cfg.contains(r#"target_env = "musl""#)
-      {
-        found.extend(arches_in(cfg));
-      }
-      continue;
-    }
-
-    // A comment or a blank line sits between attributes without separating
-    // them. Anything else ends the run, so a `cfg` on unrelated code cannot
-    // reach an allocator further down the file.
-    if !line.is_empty() && !line.starts_with("//") && !line.starts_with("#[") {
-      predicate = None;
-    }
+    // The arms are in order of precedence: an open predicate takes each line,
+    // even a `#[cfg(` line.
+    state = match (state, line.strip_prefix("#[cfg(")) {
+      // Inside a split predicate, each line is a part of it.
+      (ReaderState::Open { mut text, depth }, _) => {
+        text.push_str(line);
+        ReaderState::from_depth(text, depth + paren_balance(line))
+      },
+      // The `(` of `#[cfg(` is outside `rest`, so it counts as one.
+      (_, Some(rest)) => ReaderState::from_depth(rest.to_string(), 1 + paren_balance(rest)),
+      (ReaderState::Closed(cfg), None) if line == "#[global_allocator]" => {
+        // A negation reverses what it names, and this reader does not track
+        // which names sit inside one. So a predicate with any negation answers
+        // nothing, and the check that reads the real file then fails.
+        if cfg.contains(r#"target_env = "musl""#) && !has_negation(&cfg) {
+          found.extend(arches_in(&cfg));
+        }
+        ReaderState::Idle
+      },
+      // A comment, a blank line or another attribute sits between attributes
+      // without separating them.
+      (kept, None) if line.is_empty() || line.starts_with("//") || line.starts_with("#[") => kept,
+      // Anything else ends the run, so a `cfg` on unrelated code cannot reach
+      // an allocator further down the file.
+      _ => ReaderState::Idle,
+    };
   }
 
   found
+}
+
+/// Where the reader is in a run of attributes.
+enum ReaderState {
+  /// No `cfg` waits for an allocator.
+  Idle,
+  /// A `cfg` split over several lines: its text so far, and how many of its
+  /// parentheses are not yet closed.
+  Open { text: String, depth: isize },
+  /// A complete `cfg`, which the next `#[global_allocator]` can take.
+  Closed(String),
+}
+
+impl ReaderState {
+  /// The predicate `text`, closed when none of its parentheses stay open.
+  fn from_depth(text: String, depth: isize) -> Self {
+    if depth <= 0 {
+      Self::Closed(text)
+    } else {
+      Self::Open { text, depth }
+    }
+  }
+}
+
+/// Whether a `cfg` predicate holds a `not(...)`. Rust accepts white space
+/// between `not` and its parenthesis, so the check ignores white space.
+fn has_negation(predicate: &str) -> bool {
+  predicate
+    .chars()
+    .filter(|character| !character.is_whitespace())
+    .collect::<String>()
+    .contains("not(")
+}
+
+/// The opening parentheses of `text` less its closing ones.
+fn paren_balance(text: &str) -> isize {
+  text.chars().fold(0, |balance, character| match character {
+    '(' => balance + 1,
+    ')' => balance - 1,
+    _ => balance,
+  })
 }
 
 /// Every `target_arch = "..."` value in one `cfg` predicate.
@@ -267,6 +315,135 @@ mod reading_a_declaration {
       musl_arches_declared_in(source),
       ["aarch64".to_string(), "x86_64".to_string()].into()
     );
+  }
+
+  #[test]
+  fn a_cfg_that_rustfmt_split_over_several_lines_is_read() {
+    // rustfmt splits a predicate that is wider than its attribute limit, so a
+    // second musl arch is enough to put the `cfg` on several lines.
+    let source = r#"
+      #[cfg(all(
+        target_env = "musl",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+      ))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert_eq!(
+      musl_arches_declared_in(source),
+      ["aarch64".to_string(), "x86_64".to_string()].into()
+    );
+  }
+
+  #[test]
+  fn a_cfg_whose_first_line_holds_only_the_opening_parenthesis_is_read() {
+    // The `(` of `#[cfg(` is the only open parenthesis on the first line. A
+    // reader that did not count it would close the predicate there, empty.
+    let source = r#"
+      #[cfg(
+        all(target_env = "musl", target_arch = "x86_64")
+      )]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert_eq!(
+      musl_arches_declared_in(source),
+      ["x86_64".to_string()].into()
+    );
+  }
+
+  #[test]
+  fn an_arch_inside_not_is_not_a_declared_arch() {
+    // `not(...)` names the arch that does *not* get the allocator. A reader
+    // that counted it would agree with a manifest that publishes the one
+    // target this declaration leaves out.
+    let source = r#"
+      #[cfg(all(target_env = "musl", not(target_arch = "aarch64")))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_negation_with_a_space_before_its_parenthesis_is_still_a_negation() {
+    // Rust accepts `not (...)`. A check for the text `not(` alone would miss
+    // this form and read the arch as declared.
+    let source = r#"
+      #[cfg(all(target_env = "musl", not (target_arch = "aarch64")))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_libc_inside_not_is_not_a_musl_declaration() {
+    // This `cfg` names every libc except musl, so it declares nothing for musl.
+    let source = r#"
+      #[cfg(all(not(target_env = "musl"), target_arch = "x86_64"))]
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_split_cfg_on_unrelated_code_does_not_reach_a_later_allocator() {
+    let source = r#"
+      #[cfg(all(
+        target_env = "musl",
+        target_arch = "aarch64"
+      ))]
+      fn only_on_musl() {}
+
+      #[global_allocator]
+      static A: mimalloc::MiMalloc = mimalloc::MiMalloc;
+    "#;
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_cfg_line_inside_an_open_predicate_does_not_start_a_new_one() {
+    // The open predicate takes each line until its parentheses close. A
+    // reader that let a `#[cfg(` line start again would find an arch here.
+    let source = "#[cfg(all(\n\
+                  #[cfg(all(target_env = \"musl\", target_arch = \"x86_64\"))]\n\
+                  #[global_allocator]\n\
+                  static A: mimalloc::MiMalloc = mimalloc::MiMalloc;\n";
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_split_cfg_that_never_closes_names_no_arch() {
+    // A source cut off inside the predicate. The reader must not read the
+    // rest of the file as the predicate and find an arch in it.
+    let source = "#[cfg(all(\n  target_env = \"musl\",\n#[global_allocator]\n\
+                  // target_arch = \"x86_64\"\n";
+
+    assert!(musl_arches_declared_in(source).is_empty());
+  }
+
+  #[test]
+  fn a_split_cfg_far_longer_than_any_real_one_is_still_read() {
+    let arches = ["x86_64", "aarch64", "riscv64", "powerpc64", "s390x"]
+      .iter()
+      .map(|arch| format!("    target_arch = \"{arch}\",\n"))
+      .collect::<String>()
+      .repeat(2_000);
+    let source = format!(
+      "#[cfg(all(\n  target_env = \"musl\",\n  any(\n{arches}  )\n))]\n\
+       #[global_allocator]\nstatic A: mimalloc::MiMalloc = mimalloc::MiMalloc;\n"
+    );
+
+    assert_eq!(musl_arches_declared_in(&source).len(), 5);
   }
 
   #[test]

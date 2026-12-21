@@ -307,7 +307,7 @@ export function loadedNativeBindings(): Set<string> {
  * nowhere, and `0.19.0-rc.1`, `0.19.0-rc.2` and the current build each hold
  * them six times. Every target this package publishes holds them, musl
  * included: `swc_malloc` leaves musl on the system allocator, and this package
- * names mimalloc for `x86_64-unknown-linux-musl` itself, in its own manifest.
+ * names mimalloc for both musl targets itself, in its own manifest.
  *
  * The rule holds for the two artifacts a paired run compares -- a build of this
  * package and a published release of it -- because `napi build` writes both and

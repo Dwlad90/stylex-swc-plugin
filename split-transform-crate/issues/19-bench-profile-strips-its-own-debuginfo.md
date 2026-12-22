@@ -26,7 +26,7 @@ contradiction is the separate thing the same check turned up.
 
 **Blocked by:** None.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] `[profile.bench]` no longer both generates and strips debuginfo.
       `strip = "none"` cancels what the profile inherits from `release`.
@@ -56,12 +56,26 @@ inherits from.
 
 Closing issue 24 added `a_position_before_its_own_base_clamps_to_zero` in
 `stylex-state-index`, which guards the saturating subtraction a release build
-ships. It is the only `cfg(not(debug_assertions))` case in `crates/`, and
-nothing in this repository selects it: the workspace test tasks and the
+ships. It was the only `cfg(not(debug_assertions))` case in `crates/`, and
+nothing in this repository selected it: the workspace test tasks and the
 coverage run are debug, deliberately, since the fixture suite only guards
-debug. So the case can rot without anyone hearing about it.
+debug. So the case could rot without anyone hearing about it.
 
-The two questions are the same one — which profiles the gate covers, and what
-each is for. Whatever this ticket settles for the bench profile should say
-whether a release test leg exists, and if it does, that it runs the crate
-suites rather than only the fixtures.
+**Settled without adding a release leg.** A second profile in the gate would
+double the cost of every run to reach one case, and the fixture suite still
+only guards debug, so a release leg would carry work nothing asks for.
+
+What made the case release-only was not the clamp. It was the assertion above
+the clamp: `FileOffset::of` asserts the position is at or after the base and
+then clamps, so a debug case that passed a position below the base panicked on
+the assertion and never reached the arithmetic.
+
+The arithmetic is now its own function, `FileOffset::clamped`, and `of` asserts
+and then calls it. A test reads the clamp directly, so **every profile runs the
+case**, and `crates/` holds no `cfg(not(debug_assertions))` at all. Two cases
+went with it, for the base itself and for the widest offset a file can state,
+so the range each side of the clamp is held as well as the clamp.
+
+The answer to "which profiles does the gate cover" is therefore unchanged --
+debug only, on purpose -- and nothing depends on a profile the gate does not
+run.

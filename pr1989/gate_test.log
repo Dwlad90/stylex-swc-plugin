@@ -1,0 +1,122 @@
+$ turbo run test --continue
+
+   • turbo 2.11.10
+   • Packages in scope: @stylexswc/ast, @stylexswc/atoms, @stylexswc/constants, @stylexswc/css, @stylexswc/css-parser, @stylexswc/design-system, @stylexswc/diagnostics, @stylexswc/enums, @stylexswc/esbuild-unplugin-example, @stylexswc/evaluator, @stylexswc/example-storybook, @stylexswc/farm-unplugin-example, @stylexswc/jest, @stylexswc/logs, @stylexswc/macros, @stylexswc/nested-config, @stylexswc/next-example, @stylexswc/next-postcss-example, @stylexswc/next-rspack-example, @stylexswc/next-turbopack-example, @stylexswc/nextjs-plugin, @stylexswc/path-resolver, @stylexswc/playwright, @stylexswc/plugin-shared, @stylexswc/postcss-plugin, @stylexswc/postcss-value-parser, @stylexswc/regex, @stylexswc/rollup-example, @stylexswc/rollup-large-example, @stylexswc/rollup-plugin, @stylexswc/rollup-unplugin-example, @stylexswc/rollup-unplugin-placeholder-css-example, @stylexswc/rs-compiler, @stylexswc/rsbuild-unplugin-example, @stylexswc/rsbuild-unplugin-placeholder-css-example, @stylexswc/rspack-plugin, @stylexswc/rspack-unplugin-example, @stylexswc/rspack-unplugin-placeholder-css-example, @stylexswc/solid-unplugin-example, @stylexswc/state, @stylexswc/state-index, @stylexswc/structures, @stylexswc/stylesheet, @stylexswc/stylex-js, @stylexswc/stylex-styleq, @stylexswc/test-parser, @stylexswc/transform, @stylexswc/turbopack-plugin, @stylexswc/types, @stylexswc/typescript-config, @stylexswc/unplugin, @stylexswc/utils, @stylexswc/vite-unplugin-example, @stylexswc/vite-unplugin-placeholder-css-example, @stylexswc/vue-unplugin-example, @stylexswc/vue-unplugin-placeholder-css-example, @stylexswc/webpack-example, @stylexswc/webpack-plugin, @stylexswc/webpack-unplugin-example, @stylexswc/webpack-unplugin-placeholder-css-example
+   • Running test in 60 packages
+   • Remote caching disabled (TURBO_TOKEN set without TURBO_TEAM), using shared worktree cache
+
+@stylexswc/regex:do:nothing: cache hit, replaying logs (no errors) 84a8aad1deb7039b
+@stylexswc/diagnostics:do:nothing: cache hit, replaying logs (no errors) 5af4652efaa76faa
+@stylexswc/css-parser:do:nothing: cache hit, replaying logs (no errors) 63fd2d40f09820a9
+@stylexswc/ast:do:nothing: cache hit, replaying logs (no errors) b75546f0b68887ba
+@stylexswc/atoms:do:nothing: cache hit, replaying logs (no errors) 2d59953a3a9f44bd
+@stylexswc/macros:do:nothing: cache hit, replaying logs (no errors) 63a93faca3967e1a
+@stylexswc/enums:do:nothing: cache hit, replaying logs (no errors) 6a6031c4b11ee05e
+@stylexswc/constants:do:nothing: cache hit, replaying logs (no errors) 679d0f2937ddc279
+@stylexswc/state-index:do:nothing: cache hit, replaying logs (no errors) e11dc859f1dcf9e0
+@stylexswc/state:do:nothing: cache hit, replaying logs (no errors) 186fe69b05fdb24a
+@stylexswc/evaluator:do:nothing: cache hit, replaying logs (no errors) d61e67e9c404042b
+@stylexswc/stylex-js:do:nothing: cache hit, replaying logs (no errors) e4722920f8101c48
+@stylexswc/stylesheet:do:nothing: cache hit, replaying logs (no errors) ffe1fa7a49c929f3
+@stylexswc/nested-config:do:nothing: cache hit, replaying logs (no errors) 6a820f862074923d
+@stylexswc/utils:do:nothing: cache hit, replaying logs (no errors) 7c8ab89b16ccde4f
+@stylexswc/transform:do:nothing: cache hit, replaying logs (no errors) 3ecc14f18e416a1c
+@stylexswc/path-resolver:do:nothing: cache hit, replaying logs (no errors) b723c45b15f2e872
+@stylexswc/css:do:nothing: cache hit, replaying logs (no errors) f7a29d56ed0e86fb
+@stylexswc/structures:do:nothing: cache hit, replaying logs (no errors) 7b85049350e08f70
+@stylexswc/stylex-styleq:do:nothing: cache hit, replaying logs (no errors) cd6717c21134b37b
+@stylexswc/logs:do:nothing: cache hit, replaying logs (no errors) 303354b2b4c23be9
+@stylexswc/postcss-value-parser:do:nothing: cache hit, replaying logs (no errors) 60b5797175e7d023
+@stylexswc/types:do:nothing: cache hit, replaying logs (no errors) 23e152977c589c95
+@stylexswc/postcss-value-parser:test: cache hit, replaying logs (no errors) ac6fbe8c8f86163c
+@stylexswc/utils:test: cache hit, replaying logs (no errors) 355ba573da54c669
+@stylexswc/path-resolver:test: cache hit, replaying logs (no errors) 619e7cda11f342ec
+@stylexswc/playwright:build: cache hit, replaying logs (no errors) e8e1e8638b1b68a1
+@stylexswc/stylex-styleq:test: cache hit, replaying logs (no errors) 20251772494da1c6
+@stylexswc/logs:test: cache hit, replaying logs (no errors) 44c52f0d07f9c2b6
+@stylexswc/atoms:test: cache hit, replaying logs (no errors) 7b5138390d7886fe
+@stylexswc/enums:test: cache hit, replaying logs (no errors) 330e53498c368af9
+@stylexswc/constants:test: cache hit, replaying logs (no errors) 76853f89c0b1fe02
+@stylexswc/macros:test: cache hit, replaying logs (no errors) f7dc95664a48ebf9
+@stylexswc/state-index:test: cache hit, replaying logs (no errors) 957ac8a5f1e5d139
+@stylexswc/diagnostics:test: cache hit, replaying logs (no errors) 02cdc6535675e98f
+@stylexswc/regex:test: cache hit, replaying logs (no errors) 4386752521d9dfad
+@stylexswc/css-parser:test: cache hit, replaying logs (no errors) 24906e6c81b0aab5
+@stylexswc/structures:test: cache hit, replaying logs (no errors) 1d2561b7805bbe6b
+@stylexswc/ast:test: cache hit, replaying logs (no errors) d76596979d1f6967
+@stylexswc/stylex-js:test: cache hit, replaying logs (no errors) 1dbe0522336ead4c
+@stylexswc/nested-config:test: cache hit, replaying logs (no errors) cab67e4670452477
+@stylexswc/rs-compiler:build: cache hit, replaying logs (no errors) d0b61a04e3ac0495
+@stylexswc/types:test: cache hit, replaying logs (no errors) 79aae9d3001a5a1c
+@stylexswc/state:test: cache hit, replaying logs (no errors) fc62c62e8b235181
+@stylexswc/playwright:test: cache hit, replaying logs (no errors) 38eb05f1211e7940
+@stylexswc/evaluator:test: cache hit, replaying logs (no errors) 54d4e0f3ec8d3687
+@stylexswc/jest:build: cache hit, replaying logs (no errors) 21522a0313fe5301
+@stylexswc/plugin-shared:build: cache hit, replaying logs (no errors) 0d19970e679159d0
+@stylexswc/design-system:build: cache hit, replaying logs (no errors) 2de6bfb17758c21b
+@stylexswc/webpack-plugin:build: cache hit, replaying logs (no errors) 18857498697326bc
+@stylexswc/postcss-plugin:build: cache hit, replaying logs (no errors) 39fa1dc28f4c4d11
+@stylexswc/rollup-plugin:build: cache hit, replaying logs (no errors) 086f6f94ff5e1fab
+@stylexswc/unplugin:build: cache hit, replaying logs (no errors) b1fa13ca84957f9d
+@stylexswc/rspack-plugin:build: cache hit, replaying logs (no errors) 09aed74f45122690
+@stylexswc/turbopack-plugin:build: cache hit, replaying logs (no errors) 5c102bf532d08e15
+@stylexswc/webpack-example:build: cache hit, replaying logs (no errors) 3bc14215d3b15b6b
+@stylexswc/transform:test: cache miss, executing 16ae084734c8325e (only logging errors)
+@stylexswc/test-parser:test: cache miss, executing d37ed7ffa188e0a6 (only logging errors)
+@stylexswc/css:test: cache miss, executing af5f02ac461ef1f8 (only logging errors)
+@stylexswc/rollup-large-example:build: cache hit, replaying logs (no errors) 4cd9d73d4c8c2c69
+@stylexswc/rollup-example:build: cache hit, replaying logs (no errors) 5d9ddc7bd5bcd1ef
+@stylexswc/rspack-unplugin-example:build: cache hit, replaying logs (no errors) ad1808618c7f5fb7
+@stylexswc/vue-unplugin-example:build: cache hit, replaying logs (no errors) 706acdb08f3d627b
+@stylexswc/example-storybook:build: cache hit, replaying logs (no errors) f10b76b74728ea73
+@stylexswc/rollup-unplugin-example:build: cache hit, replaying logs (no errors) fa1da3f677e807df
+@stylexswc/farm-unplugin-example:build: cache hit, replaying logs (no errors) b6273dd6bc586cf4
+@stylexswc/vue-unplugin-placeholder-css-example:build: cache hit, replaying logs (no errors) 1e6b18d7a2e17262
+@stylexswc/rsbuild-unplugin-example:build: cache hit, replaying logs (no errors) fc67529b7e5963cd
+@stylexswc/vite-unplugin-placeholder-css-example:build: cache hit, replaying logs (no errors) 119fc3adfba6a87f
+@stylexswc/rollup-unplugin-placeholder-css-example:build: cache hit, replaying logs (no errors) 8f28f92d338d0d3a
+@stylexswc/webpack-unplugin-placeholder-css-example:build: cache hit, replaying logs (no errors) 266925dcf8b9e358
+@stylexswc/solid-unplugin-example:build: cache hit, replaying logs (no errors) 666c6d7064cf8f37
+@stylexswc/esbuild-unplugin-example:build: cache hit, replaying logs (no errors) 23391f5ff59ef4df
+@stylexswc/rspack-unplugin-placeholder-css-example:build: cache hit, replaying logs (no errors) 40b634de2ffaec47
+@stylexswc/vite-unplugin-example:build: cache hit, replaying logs (no errors) df8d202ccda230f4
+@stylexswc/rsbuild-unplugin-placeholder-css-example:build: cache hit, replaying logs (no errors) 630f2fe8b5921437
+@stylexswc/webpack-unplugin-example:build: cache hit, replaying logs (no errors) 53862a26579951d3
+@stylexswc/design-system:test: cache miss, executing aa7adefec46091b8 (only logging errors)
+@stylexswc/nextjs-plugin:build: cache hit, replaying logs (no errors) cf71faee4e46274a
+@stylexswc/stylesheet:test: cache miss, executing aa6cc9bf402d6d52 (only logging errors)
+@stylexswc/plugin-shared:test: cache miss, executing 5f56db80da39dcd6 (only logging errors)
+@stylexswc/next-example:build: cache hit, replaying logs (no errors) 4db2972b3aff1386
+@stylexswc/next-postcss-example:build: cache hit, replaying logs (no errors) c686a9b453a800ac
+@stylexswc/postcss-plugin:test: cache miss, executing 224ea8f07eeaf063 (only logging errors)
+@stylexswc/next-turbopack-example:build: cache hit, replaying logs (no errors) 82deb2feb56719f9
+@stylexswc/next-rspack-example:build: cache hit, replaying logs (no errors) c6aa4efe0354d64f
+@stylexswc/turbopack-plugin:test: cache miss, executing ec7712978d3c39ba (only logging errors)
+@stylexswc/rollup-plugin:test: cache miss, executing 41c8c76b80a56f5b (only logging errors)
+@stylexswc/rspack-plugin:test: cache miss, executing 0fac7d47a03d0e71 (only logging errors)
+@stylexswc/nextjs-plugin:test: cache miss, executing c08a0e1679b12fce (only logging errors)
+@stylexswc/example-storybook:test: cache miss, executing 2c99cdf640fdbc2b (only logging errors)
+@stylexswc/next-postcss-example:test: cache miss, executing 65972d876fd28ecf (only logging errors)
+@stylexswc/next-example:test: cache miss, executing 54d0c01688cbf82f (only logging errors)
+@stylexswc/next-rspack-example:test: cache miss, executing f76d46b5c7919bf1 (only logging errors)
+@stylexswc/next-turbopack-example:test: cache miss, executing 6c4c1ef0a7abc977 (only logging errors)
+@stylexswc/webpack-plugin:test: cache miss, executing 6893b067323d4caf (only logging errors)
+@stylexswc/jest:test: cache miss, executing 49e271ddfce3b3f4 (only logging errors)
+@stylexswc/unplugin:test: cache miss, executing 6b8e600a7cd7357b (only logging errors)
+@stylexswc/rs-compiler:test: cache miss, executing f98805057938bac3 (only logging errors)
+
+ Tasks:    99 successful, 99 total
+Cached:    79 cached, 99 total
+  Time:    14.55s 
+
+ WARNING  no output files found for task @stylexswc/css#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/design-system#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/jest#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/nextjs-plugin#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/plugin-shared#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/rs-compiler#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/rspack-plugin#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/stylesheet#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/test-parser#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/turbopack-plugin#test. Please check your `outputs` key in `turbo.json`
+ WARNING  no output files found for task @stylexswc/webpack-plugin#test. Please check your `outputs` key in `turbo.json`

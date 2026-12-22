@@ -19,7 +19,7 @@ never on the evaluation path, so the indirection costs nothing measurable.
 
 **Blocked by:** 03 — Move the three exported macros; 04 — Extract the state-index crate.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] Code-frame building and declaration-span lookup live in the new crate.
 - [x] The crate reads state through its own trait and never names the state manager.

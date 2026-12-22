@@ -1,0 +1,20 @@
+import {execFileSync} from 'child_process';
+const fns=['acos','acosh','asin','asinh','atan','atan2','atanh','cbrt','cos','cosh','exp','expm1','log','log10','log1p','log2','sin','sinh','tan','tanh'];
+const dv=new DataView(new ArrayBuffer(8));
+const hex=x=>{dv.setFloat64(0,x);return dv.getBigUint64(0).toString(16).padStart(16,'0')};
+const fromBits=b=>{dv.setBigUint64(0,b);return dv.getFloat64(0)};
+const rbits=()=>BigInt(Math.floor(Math.random()*2**32))<<32n|BigInt(Math.floor(Math.random()*2**32));
+const specials=[0,-0,Infinity,-Infinity,NaN,5e-324,-5e-324,2.2250738585072014e-308,-2.2250738585072014e-308,1,-1,0.5,-0.5,2,22,709.78,710.47,-745.2,1e300,Number.MAX_VALUE,-Number.MAX_VALUE,1e22,Math.PI/4,Math.PI/2,Math.PI,3*Math.PI/4,2**19*Math.PI/2,2**-28,2**-27,2**-54,2**28,2**66];
+const rnd=()=>{const r=Math.random();
+ if(r<0.3) return fromBits(rbits());
+ if(r<0.4) return specials[Math.floor(Math.random()*specials.length)]*(1+ (Math.random()-0.5)*1e-15*Math.floor(Math.random()*3));
+ if(r<0.7) return (Math.random()*2-1)*2**(Math.floor(Math.random()*24)-12);
+ if(r<0.85) return (Math.random()*2-1)*2**(Math.floor(Math.random()*2100)-1075);
+ return (Math.random()*2-1)*800;};
+const N=+process.argv[2]||20000;
+const lines=[],exp=[];
+for(const f of fns) for(let i=0;i<N;i++){const a=rnd(),b=rnd(); if(f==='atan2'){lines.push(`${f} ${hex(a)} ${hex(b)}`);exp.push([f,a,b,Math.atan2(a,b)])} else {lines.push(`${f} ${hex(a)}`);exp.push([f,a,null,Math[f](a)])}}
+const out=execFileSync('./fz-after',{input:lines.join('\n')+'\n',maxBuffer:1<<30}).toString().trim().split('\n');
+const stats={};const samples={};
+out.forEach((h,i)=>{const [f,a,b,e]=exp[i];stats[f]??=[0,0];stats[f][0]++;const eh=Number.isNaN(e)?'7ff8000000000000':hex(e); if(h!==eh){stats[f][1]++;(samples[f]??=[]).length<4&&samples[f].push([a,b,e,fromBits(BigInt('0x'+h))])}});
+for(const f of fns) console.log(f,stats[f],JSON.stringify(samples[f]??[]));

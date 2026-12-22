@@ -1,0 +1,29 @@
+Unable to find image 'rust:1.97-bookworm' locally
+1.97-bookworm: Pulling from library/rust
+c6cbf97176c5: Pulling fs layer
+225a0a6c500b: Pulling fs layer
+2c9a098bd641: Pulling fs layer
+a75326012c0e: Pulling fs layer
+01580955e3a7: Pulling fs layer
+a75326012c0e: Waiting
+01580955e3a7: Waiting
+c6cbf97176c5: Verifying Checksum
+c6cbf97176c5: Download complete
+225a0a6c500b: Verifying Checksum
+225a0a6c500b: Download complete
+c6cbf97176c5: Pull complete
+225a0a6c500b: Pull complete
+2c9a098bd641: Verifying Checksum
+2c9a098bd641: Download complete
+a75326012c0e: Verifying Checksum
+a75326012c0e: Download complete
+2c9a098bd641: Pull complete
+01580955e3a7: Verifying Checksum
+01580955e3a7: Download complete
+a75326012c0e: Pull complete
+01580955e3a7: Pull complete
+Digest: sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
+Status: Downloaded newer image for rust:1.97-bookworm
+ldd (Debian GLIBC 2.36-9+deb12u14) 2.36
+bash: line 1: rm: command not found
+time="2026-10-05T12:46:17+03:00" level=error msg="Error waiting for container: driver \"overlay2\" failed to remove root filesystem: unlinkat /var/lib/docker/overlay2/35437ab2b46624e20d697720a176b02a431ceb421a50bce1e3ae355c5b4277a1/merged: input/output error"

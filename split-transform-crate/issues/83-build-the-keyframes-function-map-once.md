@@ -35,7 +35,7 @@ for an identifier it is a second binding lookup through
 `get_var_decl_by_ident`. Linear, not quadratic, and the function is
 deterministic in the text, so the texts can be kept from the first pass.
 
-**Status:** in-review
+**Status:** resolved
 
 - [x] The function map is built once per module, or the check above says why
       it cannot be, and the three call sites stop repeating the same block.

@@ -1,0 +1,41 @@
+$ oxfmt --check && turbo run format:check --continue
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 182ms on 889 files using 10 threads.
+
+   • turbo 2.11.10
+   • Packages in scope: @stylexswc/ast, @stylexswc/atoms, @stylexswc/constants, @stylexswc/css, @stylexswc/css-parser, @stylexswc/design-system, @stylexswc/diagnostics, @stylexswc/enums, @stylexswc/esbuild-unplugin-example, @stylexswc/evaluator, @stylexswc/example-storybook, @stylexswc/farm-unplugin-example, @stylexswc/jest, @stylexswc/logs, @stylexswc/macros, @stylexswc/nested-config, @stylexswc/next-example, @stylexswc/next-postcss-example, @stylexswc/next-rspack-example, @stylexswc/next-turbopack-example, @stylexswc/nextjs-plugin, @stylexswc/path-resolver, @stylexswc/playwright, @stylexswc/plugin-shared, @stylexswc/postcss-plugin, @stylexswc/postcss-value-parser, @stylexswc/regex, @stylexswc/rollup-example, @stylexswc/rollup-large-example, @stylexswc/rollup-plugin, @stylexswc/rollup-unplugin-example, @stylexswc/rollup-unplugin-placeholder-css-example, @stylexswc/rs-compiler, @stylexswc/rsbuild-unplugin-example, @stylexswc/rsbuild-unplugin-placeholder-css-example, @stylexswc/rspack-plugin, @stylexswc/rspack-unplugin-example, @stylexswc/rspack-unplugin-placeholder-css-example, @stylexswc/solid-unplugin-example, @stylexswc/state, @stylexswc/state-index, @stylexswc/structures, @stylexswc/stylesheet, @stylexswc/stylex-js, @stylexswc/stylex-styleq, @stylexswc/test-parser, @stylexswc/transform, @stylexswc/turbopack-plugin, @stylexswc/types, @stylexswc/typescript-config, @stylexswc/unplugin, @stylexswc/utils, @stylexswc/vite-unplugin-example, @stylexswc/vite-unplugin-placeholder-css-example, @stylexswc/vue-unplugin-example, @stylexswc/vue-unplugin-placeholder-css-example, @stylexswc/webpack-example, @stylexswc/webpack-plugin, @stylexswc/webpack-unplugin-example, @stylexswc/webpack-unplugin-placeholder-css-example
+   • Running format:check in 60 packages
+   • Remote caching disabled (TURBO_TOKEN set without TURBO_TEAM), using shared worktree cache
+
+@stylexswc/stylex-js:format:check: cache hit, replaying logs (no errors) 50b244abbc52f03c
+@stylexswc/stylex-styleq:format:check: cache hit, replaying logs (no errors) 8b52688a2df2602e
+@stylexswc/state:format:check: cache hit, replaying logs (no errors) d2a59fa492f4931f
+@stylexswc/logs:format:check: cache hit, replaying logs (no errors) 87bcb7c7308f4ef4
+@stylexswc/utils:format:check: cache hit, replaying logs (no errors) 331818bf5046a1f0
+@stylexswc/nested-config:format:check: cache hit, replaying logs (no errors) 6b816a7666ff16e6
+@stylexswc/evaluator:format:check: cache hit, replaying logs (no errors) 04ca80403dbe5d9f
+@stylexswc/types:format:check: cache hit, replaying logs (no errors) bea44fa13c541161
+@stylexswc/path-resolver:format:check: cache hit, replaying logs (no errors) 8da9612779bee7cb
+@stylexswc/structures:format:check: cache hit, replaying logs (no errors) 6641ecee41e3f02d
+@stylexswc/state-index:format:check: cache hit, replaying logs (no errors) f9d34c62868e1841
+@stylexswc/test-parser:format:check: cache hit, replaying logs (no errors) 9b85722de305fb13
+@stylexswc/diagnostics:format:check: cache hit, replaying logs (no errors) 7826e20eea438689
+@stylexswc/enums:format:check: cache hit, replaying logs (no errors) 1967689abf306054
+@stylexswc/constants:format:check: cache hit, replaying logs (no errors) a6221119c1d0a107
+@stylexswc/ast:format:check: cache hit, replaying logs (no errors) d0f870a62bf2e80a
+@stylexswc/atoms:format:check: cache hit, replaying logs (no errors) 5c2c4728499e4346
+@stylexswc/css-parser:format:check: cache hit, replaying logs (no errors) 0e89968564f9bb1f
+@stylexswc/postcss-value-parser:format:check: cache hit, replaying logs (no errors) 4f12062b033376f1
+@stylexswc/macros:format:check: cache hit, replaying logs (no errors) a7d8e88b48e82160
+@stylexswc/css:format:check: cache hit, replaying logs (no errors) da28dd0c2b9e8460
+@stylexswc/regex:format:check: cache hit, replaying logs (no errors) 85a702d94febff02
+@stylexswc/transform:format:check: cache hit, replaying logs (no errors) 48120c64449233f9
+@stylexswc/stylesheet:format:check: cache miss, executing d1bf3c5ce09afdd0 (only logging errors)
+@stylexswc/rs-compiler:format:check: cache miss, executing d0641ca4e5e85729 (only logging errors)
+
+ Tasks:    25 successful, 25 total
+Cached:    23 cached, 25 total
+  Time:    2.239s 
+

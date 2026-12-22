@@ -1,6 +1,6 @@
 # Split `stylex-transform` into smaller crates
 
-Status: ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 

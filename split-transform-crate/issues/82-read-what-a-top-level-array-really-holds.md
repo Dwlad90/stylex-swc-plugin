@@ -46,7 +46,7 @@ an object keeps the same bound per level.
 
 **Blocked by:** None.
 
-**Status:** in-review
+**Status:** resolved
 
 - [x] A call a top-level array holds only through an arrow, a conditional or
       another call is not read as program level. Answered by

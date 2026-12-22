@@ -25,7 +25,7 @@ isolated: a failure here stops the work early and cheaply.
 
 **Blocked by:** None — can start immediately.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] All three macros live in the macro crate.
 - [x] No macro body names a path in a layer above the macro crate.

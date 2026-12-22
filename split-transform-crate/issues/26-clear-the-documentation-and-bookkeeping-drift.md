@@ -63,10 +63,9 @@ someone saying so on purpose.
       not three -- `stylex-diagnostics` is the fourth, because the reference
       deopts on `binding.path`, so a refusal names the declaration's position
       and not the read's
-- [x] Written up in the spec under **For the pull request description**. No
-      pull request exists for this branch yet, so that section is the record;
-      whoever opens the pull request copies the paragraph across. Opening it is
-      not this ticket's work
+- [x] Written up in the spec under **For the pull request description**, and
+      carried across to the pull request that closes this effort:
+      [#1315](https://github.com/Dwlad90/stylex-swc-plugin/pull/1315)
 - [x] `crates/stylex-state/docs/adr/0001` states it, names the alias, and says
       what would unlock a split
 - [x] All three fixed: the transform now describes what it does in both

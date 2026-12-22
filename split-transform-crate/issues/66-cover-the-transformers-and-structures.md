@@ -45,7 +45,7 @@ are the empty and single-entry cases of a set that fixtures always build full.
 **Blocked by:** [62](./62-record-the-transform-coverage-baseline.md) — the
 baseline and the repeatable suite.
 
-**Status:** in-review
+**Status:** resolved
 
 - [x] `scripts/coverage-missing.sh -p stylex_transform` reports no unexercised
       region under `src/shared/transformers/`, `src/shared/structures/` or

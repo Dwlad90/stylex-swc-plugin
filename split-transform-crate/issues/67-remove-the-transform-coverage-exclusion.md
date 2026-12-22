@@ -48,7 +48,7 @@ holds a wall-clock assertion, and instrumentation moves it, so the gate would
 stand over a suite that can go red on a busy machine. The measurement is in
 the comment below.
 
-**Status:** in-review
+**Status:** resolved
 
 - [x] `stylex_transform` is removed from all five lists, and
       `scripts/git/coverage-exclusions.test.mjs` is green.
@@ -60,11 +60,10 @@ the comment below.
       how.
 - [x] `guidelines/STRUCTURE.md` keeps no `Temporary:` heading with no row under
       it, and its prose names this crate as the last temporary row.
-- [~] The cost the coverage CI job takes after the change is recorded in this
-  ticket. The local run with the gate on is in the last comment below; the CI
-  figure is read off the first run of `pr-validation.yml` after this lands. It
-  stays `[~]` for that reason alone: a local figure cannot answer it, and the
-  run that can has not happened yet.
+- [x] The cost the coverage CI job takes after the change is recorded in this
+  ticket. The local run with the gate on is in the comment below; the CI
+  figure is in **The CI cost, measured** at the end of this file. The task
+  goes from a median of 277 s to 332 s, so the gate costs **+55 s**.
 - [x] The full workspace suite stays green, and so is the coverage gate, which
       [77](./77-restore-the-workspace-coverage-gate.md) repaired.
 
@@ -199,3 +198,36 @@ this branch:
   walk and into the state. Written at the walk it was one region no debug test
   could take; written in the state, `debug_build` is a parameter and both sides
   have a case.
+
+
+## The CI cost, measured
+
+The job is `Tests Rust coverage` in `pr-validation.yml`, which runs
+`turbo run test:coverage:workspace --filter="//"`.
+
+**Read only the runs that did the work.** Three of the first runs looked at
+report 75-79 s, which reads as the gate being almost free. They are turbo cache
+hits -- `1 cached, 1 total` and `>>> FULL TURBO`, 39-44 ms of task time -- so
+they measure the cache and not the coverage run. Only a run with `0 cached`
+says anything.
+
+| Run | Date | Transform on the gate | Task time |
+| --- | --- | --- | --- |
+| 34496947051 | 2026-09-10 | no | 4m38.1s |
+| 34688569190 | 2026-09-12 | no | 4m29.0s |
+| 34719395984 | 2026-09-12 | no | 4m36.9s |
+| 34929406011 | 2026-09-15 | no | 4m38.0s |
+| 35378532949 | 2026-09-18 | yes | 5m32.1s |
+| 35394134497 | 2026-09-18 | yes | 5m28.2s |
+| 35429695329 | 2026-09-19 | yes | 5m53.5s |
+
+Median task time goes from **277 s to 332 s**, so the gate costs **+55 s**, or
+about +20%. Job wall time, which carries the checkout and the toolchain
+install, goes from a median of 351 s to 412 s -- the same +60 s.
+
+That agrees with what the local run predicted. The local delta was 20 s on a
+faster machine, and the comment above says to expect more on a runner.
+
+The slowest of the three post-gate runs, 35429695329 at 5m53.5s, is still
+a job wall time of 7.3 min against the job's 25-minute limit, so no timeout wants
+re-pricing.

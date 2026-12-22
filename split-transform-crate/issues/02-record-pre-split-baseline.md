@@ -11,7 +11,7 @@ against them without re-deriving anything.
 
 **Blocked by:** None — can start immediately.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] Full suite recorded green, run directly — never piped into a pager or tail, or the exit code is the pager's.
 - [x] All seven criterion benches recorded with machine and profile noted.

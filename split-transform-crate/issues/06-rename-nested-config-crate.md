@@ -14,7 +14,7 @@ This is a pure rename: no logic changes, no files move between crates.
 
 **Blocked by:** None — can start immediately.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] The crate is renamed in its manifest and on disk.
 - [x] Every dependent manifest points at the new location.

@@ -41,21 +41,41 @@ reference again while writing the reader.
 - Port V8's TimSort (`stylex_js::array_sort::array_tim_sort`), so each
   comparison is the one V8 makes. The comparator answers a JavaScript number;
   the sort reads `NaN` as 0.
-- Read both arguments as a data-level JavaScript value
-  (`stylex_js::value::JsValue`) with `ToString`, `ToNumber`, `ToBoolean` and a
-  `SameValueZero` key, and read the rules and the config off it as the
-  reference's JavaScript does. Where the reference throws, throw with the
-  repo's own wording under `processStylexRules:`; the circular-constant message
-  keeps the reference's text.
-- The addon walks `Unknown` into `JsValue` itself
-  (`crates/stylex-rs-compiler/src/utils/js_value_reader.rs`): `undefined` and
-  `null` apart, a hole kept, numbers as `f64`. A function, symbol, big integer
-  or external value is refused, and so is a cycle and a nesting past 64 levels
-  (the same limit as `MAX_ENV_NESTING_DEPTH`).
-- A rule's `ltr`/`rtl` stay as values and are refused where they are read (the
-  comparator, the output), so a rule that is never read is never refused.
+- (2026-10-20, replaces "refuse with repo wording" and "walk Unknown
+  eagerly".) The export mirrors upstream for every input, errors included.
+  `src/process-stylex-rules/index.ts` runs a gate, a native fast path, and a
+  fallback:
+  - the gate (`fast-path-gate.ts`) reads the arguments through property
+    descriptors, accepts only plain values in the shapes a build emits, and
+    packs what the reference reads into one string and three typed arrays;
+  - the built-ins guard (`built-ins.ts`) compares every built-in the
+    reference can reach with a fresh `vm` realm on the first call, and by
+    identity after that;
+  - the collation guard (`collation.ts`) allows the native sort only under a
+    root-collation locale, and beyond printable ASCII only on the ICU data the
+    addon was built with;
+  - the native entry (`process_stylex_rules.rs`) answers `null` for every
+    `ProcessStylexRulesError`, and the vendored reference (`reference.ts`,
+    generated from the installed plugin) then runs.
+- The napi value reader (`js_value_reader.rs`) is gone, and with it the
+  refusals of functions, symbols, big integers, cycles and deep nesting. No
+  value the reference does not read crosses the boundary.
+- The Rust API (`process_stylex_rules`, `process_stylex_rule_values`) keeps
+  its typed errors. A text with no `{` that ends in an astral character is
+  now refused there (`CharacterCutInTwo`): JavaScript cuts it in two.
+- `stylex-js` has a `serde` feature for `JsValue` deserialization. Only tests
+  turn it on.
 - `LayerOptions` holds the spelled names (`Vec<String>`) and the prefix as
   `Option<String>`, read once.
+
+## Review of 2026-10-20 (folded in from review-plan.md)
+
+Nine reviews of `f9478e48d..a7541770d` found the lockfile gap, the reader's
+exponential walk and sparse-array cost, lone surrogates, Proxies, eager
+refusals, the error order, and a list of standards and performance items.
+The plan `~/.claude/plans/create-detailed-plan-with-snoopy-dusk.md` took each
+finding to a workstream; issues 09 to 14 record what landed. A second review
+of the gate found two soundness holes, both fixed (issue 10).
 
 ## Review (standards, spec, performance)
 
@@ -70,19 +90,12 @@ reference again while writing the reader.
   boxed primitive, a getter, an inherited or hidden property) reads as its
   enumerable properties. That is now a row of the README table.
 
-## Stays different (documented in the rs-compiler README)
+## Stays different
 
-- A function, symbol, `BigInt`, cycle or 64-level nesting anywhere in the
-  arguments is refused; the reference reads it only where it is used.
-- An object with an own `toString`/`valueOf` spells `[object Object]`, and an
-  object that is not plain reads as its enumerable properties.
-- One object used twice as a class name is two `Map` keys (no identity).
-- An array `ltr` that is the second operand of a comparison is refused there;
-  the reference reads it through the array methods.
-- Collation at the root locale, not the build host's; `slice(-1)` on an astral
-  character takes the whole character.
-- A shared-reference graph that grows exponentially when walked (`a = [b, b]`,
-  `b = [c, c]`, ...) is walked in full; the reference reads it only where used.
+Nothing. Two limits are in the rs-compiler README: a program that replaces a
+`vm` or `util` function before the addon loads can hide a changed built-in,
+and with a changed built-in the fallback parses media queries with the addon's
+parser.
 
 ## Verification
 
@@ -92,8 +105,9 @@ reference again while writing the reader.
   items), plus stability against `sort_by` up to 10 000 items and random
   comparators.
 - `processStylexRules.spec.ts`: every row compares the addon with the npm
-  plugin (sheet or refusal), including an 80-rule `NaN` case under three
-  configs.
+  plugin, the sheet or the error class and message, including an 80-rule
+  `NaN` case under three configs, getters, Proxies, lone surrogates, changed
+  built-ins and a Swedish locale.
 - Gates, all green on 2026-10-20: `pnpm test:crates:workspace`, `pnpm test`,
   `pnpm typecheck`, `pnpm format:check`, `pnpm lint:all`,
   `pnpm test:coverage:workspace` (0 uncovered regions), `parity:harvest:check`,
@@ -109,3 +123,9 @@ reference again while writing the reader.
 - [06 the plugins use the native export](issues/06-plugins-native-export.md)
 - [07 first rule at priority level -1](issues/07-negative-first-priority-level.md)
 - [08 holes and lazy text reads](issues/08-holes-and-lazy-text-reads.md)
+- [09 the vendored reference](issues/09-vendored-reference.md)
+- [10 the gate and the guards](issues/10-gate-and-guards.md)
+- [11 the README, spec and CONTEXT](issues/11-docs.md)
+- [12 standards and structure](issues/12-standards-and-structure.md)
+- [13 performance](issues/13-performance.md)
+- [14 release notes](issues/14-release-notes.md)

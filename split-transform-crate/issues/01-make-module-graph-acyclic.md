@@ -19,7 +19,7 @@ completely unchanged test suite.
 
 **Blocked by:** None — can start immediately.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] No module in the style-semantics layer imports anything from the visitor layer.
 - [x] No cycle remains between the structures and the style utilities.

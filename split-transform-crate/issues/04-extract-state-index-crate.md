@@ -21,7 +21,7 @@ covered while one instantiation is untested.
 
 **Blocked by:** 02 — Record the pre-split baseline.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] Both index structures live in the new crate.
 - [x] The state manager remains one struct with an unchanged method surface.

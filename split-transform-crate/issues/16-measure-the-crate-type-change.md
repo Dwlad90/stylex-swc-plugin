@@ -73,7 +73,7 @@ from scratch.
 
 **Blocked by:** None.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] Ticket 13's A/B is re-run against the branch as it stands, and
       `../bench/ticket-13.md` carries the result: **+0.37%** median, 48 of 52

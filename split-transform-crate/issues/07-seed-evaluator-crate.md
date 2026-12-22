@@ -14,7 +14,7 @@ builder, so it travels with the core in the next ticket.
 
 **Blocked by:** 05 — Extract the diagnostics crate; 06 — Rename the nested-config crate.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] The crate exists under the name freed by the rename and compiles.
 - [~] The growable stack, binding lookup, helpers and evaluation cache live in it. — only the growable stack can travel; see the first comment.

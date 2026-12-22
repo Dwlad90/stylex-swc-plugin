@@ -43,7 +43,7 @@ existing fixtures use least. Reading the pre-scan entry in the crate's
 **Blocked by:** [62](./62-record-the-transform-coverage-baseline.md) — the
 baseline and the repeatable suite.
 
-**Status:** in-review
+**Status:** resolved
 
 - [x] `scripts/coverage-missing.sh -p stylex_transform` reports no unexercised
       region under `src/transform/visit_mut/`, in `src/transform/visit_mut.rs`

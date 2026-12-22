@@ -30,9 +30,35 @@ is the fallback if the release notes have no home yet.
 
 **Blocked by:** None.
 
-**Status:** ready-for-human
+**Status:** resolved
 
-- [ ] The next `stylex_styleq` release note names `is_undefined` as a breaking
+- [x] The next `stylex_styleq` release note names `is_undefined` as a breaking
       change on a `pub trait`
-- [ ] The note says what the method answers and what an implementer writes
-- [ ] The method keeps no default body
+- [x] The note says what the method answers and what an implementer writes
+- [x] The method keeps no default body
+
+## Comments
+
+### Where it landed
+
+`crates/stylex-styleq/README.md`, under **Caveats a caller answers**, in
+`09a1c59aa docs(stylex-styleq): say what the merger costs and what a caller
+owes`. The bullet names the method, calls it a breaking change for any external
+`StyleqValue` implementation, says what the method answers -- a property that
+was not given, which an inline style skips completely -- and says what an
+implementer writes: `true` for the type's own "not given" state, `false` for a
+type that has none.
+
+### Why the README is the home
+
+The repo writes no changelog file. `release.yml` drafts the release with
+`generate_release_notes: true`, so the notes are built from the commits in the
+range and approved by a person at the `changlog-approval` gate; there is no
+checked-in file for a note to be added to ahead of time. That is the fallback
+the ticket named, and the README is where a reader of the crate looks.
+
+### The method
+
+Unchanged. `crates/stylex-styleq/src/types.rs` still declares
+`fn is_undefined(&self) -> bool;` with no body, and its rustdoc carries the
+same argument the README bullet does.

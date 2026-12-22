@@ -1,0 +1,14 @@
+$ turbo run test:crates:workspace:regular test:crates:workspace:doc --filter=// --continue
+
+   • turbo 2.11.10
+   • Packages in scope: //
+   • Running test:crates:workspace:regular, test:crates:workspace:doc in 1 package
+   • Remote caching disabled (TURBO_TOKEN set without TURBO_TEAM), using shared worktree cache
+
+//:test:crates:workspace:doc: cache miss, executing 6e8c2243b10fb9d0 (only logging errors)
+//:test:crates:workspace:regular: cache miss, executing e0cee3d094e97625 (only logging errors)
+
+ Tasks:    2 successful, 2 total
+Cached:    0 cached, 2 total
+  Time:    24.662s 
+

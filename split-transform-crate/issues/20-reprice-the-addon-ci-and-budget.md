@@ -20,7 +20,7 @@ rather than from a build that never had LTO.
 
 **Blocked by:** ticket 16, which is what makes this necessary.
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] The release workflow is observed end to end, and the per-target build
       times are recorded. Seven complete runs, 2026-09-04 to 2026-09-08, in

@@ -116,8 +116,13 @@ function checkFailure({ place }, built) {
   // The message shows that the build stopped for this reason and no other.
   const passed = isStopped && built.output.includes('probe: a data module failed');
 
+  const title = 'a data module that throws stops the build';
+
+  // A build that stopped for a different reason says nothing about this error.
+  if (!passed) return [check(title, false, buildFailure(built))];
+
   return [
-    check('a data module that throws stops the build', passed, passed ? '' : buildFailure(built)),
+    check(title, true),
     // Not a check: the loader makes the whole data module, so it can fail itself
     // or put the path in its own message.
     observe(
@@ -141,18 +146,17 @@ function checkControl(built) {
 
 function checkUnusedBinding(fixture, built) {
   const [carrier] = built.carriers;
-  const passed = carrier?.data.includes('flagged-used');
+  const title = 'an import with a used binding is kept in a package with no side effects';
+
+  // With no such data, a module that is not there was not necessarily removed.
+  if (!carrier?.data.includes('flagged-used')) return [check(title, false, buildFailure(built))];
 
   return [
-    check(
-      'an import with a used binding is kept in a package with no side effects',
-      passed,
-      passed ? '' : buildFailure(built)
-    ),
+    check(title, true),
     ...fixture.modules.map(name =>
       observe(
         `an import with no used binding, module "${name}"`,
-        carrier?.evaluated.includes(name) ? 'kept' : 'removed'
+        carrier.evaluated.includes(name) ? 'kept' : 'removed'
       )
     ),
   ];

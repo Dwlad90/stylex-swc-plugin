@@ -14,14 +14,23 @@ const BUILD_TIMEOUT_MS = 60_000;
 
 const READY_TIMEOUT_MS = 60_000;
 
-const nextEnv = () => ({ ...process.env, NEXT_TELEMETRY_DISABLED: '1', NO_COLOR: '1' });
+const nextEnv = env => ({
+  ...process.env,
+  NEXT_TELEMETRY_DISABLED: '1',
+  NO_COLOR: '1',
+  ...env,
+});
 
-/** Builds one project. Returns the exit code and the output. */
-export const buildProject = (install, dir) =>
-  run(process.execPath, [install.nextBin, 'build', dir], {
+/** Builds one project. Returns the exit code, the output and the process id. */
+export const buildProject = (
+  install,
+  dir,
+  { args = [], env = {}, timeoutMs = BUILD_TIMEOUT_MS } = {}
+) =>
+  run(process.execPath, [install.nextBin, 'build', dir, ...args], {
     cwd: dir,
-    env: nextEnv(),
-    timeoutMs: BUILD_TIMEOUT_MS,
+    env: nextEnv(env),
+    timeoutMs,
   });
 
 async function freePort() {
@@ -39,18 +48,25 @@ async function freePort() {
   return port;
 }
 
-/** Runs `use` with the URL of a dev server, and always stops the server. */
-export async function withDevServer(install, dir, use) {
+/**
+ * Runs `use` with the URL of a dev server, and always stops the server. `use`
+ * also gets the process id and the `performance.now()` time of the start.
+ */
+export async function withDevServer(install, dir, use, { args = [], env = {} } = {}) {
   const port = await freePort();
+  const startedAt = performance.now();
   const server = start(
     process.execPath,
-    [install.nextBin, 'dev', dir, '--port', String(port), '--hostname', '127.0.0.1'],
-    { cwd: dir, env: nextEnv() }
+    [install.nextBin, 'dev', dir, '--port', String(port), '--hostname', '127.0.0.1', ...args],
+    { cwd: dir, env: nextEnv(env) }
   );
 
   try {
     await waitUntilReady(server);
-    return await use(`http://127.0.0.1:${port}`);
+    return await use(`http://127.0.0.1:${port}`, {
+      pid: server.child.pid,
+      startedAt,
+    });
   } catch (error) {
     throw new Error(`${error.message}\n--- next dev ---\n${server.output()}`, { cause: error });
   } finally {

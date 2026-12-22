@@ -41,14 +41,18 @@ it into dash on Linux, where its bashisms fail.
   re-run the Rust suites. Widen this set when a run reads something new: a
   missing input gives a cached pass over untested code.
 
-- `pnpm test:scripts` -- `node --test` over `.github/scripts`, `scripts/git` and
-  `scripts/turbopack-probes`.
+- `pnpm test:scripts` -- `node --test` over `.github/scripts`, `scripts/git`,
+  `scripts/speed-fixture` and `scripts/turbopack-probes`.
   It runs outside Turbo: CI runs it as the `ci-script-tests` leg of
   `basic-checks`, and `pre-push` runs it when the push touches those
   directories.
 - `pnpm probe:turbopack --next <version>` -- tests the behaviour of Next.js that
   CSS extraction under Turbopack depends on. See
   [the README](../scripts/turbopack-probes/README.md).
+- `pnpm speed:fixture measure --next <version>` -- times a generated Next.js
+  application of 5,000 StyleX modules with the webpack plugin and with the
+  PostCSS setup. It needs `pnpm build` first and a quiet machine. See
+  [the README](../scripts/speed-fixture/README.md).
 - `pnpm lint:shell` -- shellchecks every tracked `*.sh`; the CI counterpart of
   the pre-commit `shell` job. Folded into `lint` and `lint:check` but
   deliberately not `lint:node` -- CI runs it as its own build-free

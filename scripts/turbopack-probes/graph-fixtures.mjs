@@ -10,14 +10,16 @@ const QUERY = '?probe-data';
 /** The gather module is in a dot directory, as in the design. */
 export const GATHER = '.probe/gather.js';
 
+// Each `name` below is a fixed word of this file, so plain quotes are sufficient.
+
 /** Reports itself to the carrier loader if it runs in the loader process. */
-const sideEffect = name => `globalThis.turbopackProbe?.evaluated.push(${JSON.stringify(name)});\n`;
+const sideEffect = name => `globalThis.turbopackProbe?.evaluated.push('${name}');\n`;
 
 /** The data of a fixture module, and the report that its real code must not make. */
 const marks = name => `// probe-data: ${name}\n${sideEffect(name)}`;
 
 const component = (name, imports = '') =>
-  `${imports}${marks(name)}export function C() { return ${JSON.stringify(name)}; }\n`;
+  `${imports}${marks(name)}export function C() { return '${name}'; }\n`;
 
 /** Modules that each route reaches. Together they hold every graph shape. */
 const SHARED_MODULES = {
@@ -34,7 +36,7 @@ const SHARED_MODULES = {
 const SHARED_DATA = ['cycle-a', 'cycle-b', 'shared', 'side-effect'];
 
 const page = (name, imports = '') =>
-  `${imports}${marks(name)}export default function Page() { return ${JSON.stringify(name)}; }\n`;
+  `${imports}${marks(name)}export default function Page() { return '${name}'; }\n`;
 
 const ROUTERS = {
   app: {

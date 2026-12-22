@@ -51,7 +51,9 @@ it into dash on Linux, where its bashisms fail.
   [the README](../scripts/turbopack-probes/README.md).
 - `pnpm speed:fixture measure --next <version>` -- times a generated Next.js
   application of 5,000 StyleX modules with the webpack plugin and with the
-  PostCSS setup. It needs `pnpm build` first and a quiet machine. See
+  PostCSS setup. It needs `pnpm build` first and a quiet machine.
+  `pnpm speed:fixture:all <directory>` does this on each Next.js version of the
+  speed gate. See
   [the README](../scripts/speed-fixture/README.md).
 - `pnpm lint:shell` -- shellchecks every tracked `*.sh`; the CI counterpart of
   the pre-commit `shell` job. Folded into `lint` and `lint:check` but

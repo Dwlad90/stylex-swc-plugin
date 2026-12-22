@@ -30,6 +30,14 @@ pnpm speed:fixture measure --next 16.5.3 --output result.json
 | `--keep`       | Keeps the temporary directory                   | off     |
 | `--allow-load` | Also accepts runs on a busy machine             | off     |
 
+To measure each leg on each Next.js version of the speed gate, give a directory
+for the results. A version that fails does not stop the next one. Other options
+go to `measure`, for example `--runs 3`.
+
+```sh
+pnpm speed:fixture:all ~/speed-results
+```
+
 To read the source of the application, write it to a new directory. The same
 seed gives the same files. Only `measure` installs it: to get an application that
 you can build, use `measure --keep`.
@@ -91,6 +99,7 @@ CPU time in full seconds, so the check of the load is less exact there.
 | Path                                   | Content                                            |
 | -------------------------------------- | -------------------------------------------------- |
 | `run.mjs`                              | The command                                        |
+| `measure-all.sh`                       | All legs on each version of the speed gate         |
 | `application.mjs`                      | The source text of the application, from a seed    |
 | `setup.mjs`                            | The legs and the config files of the application   |
 | `lib/install.mjs`                      | Packs our packages and installs the application    |

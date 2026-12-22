@@ -842,6 +842,11 @@ jobs:
             host: windows-latest
             options: '--probe graph --runtime childProcesses'
     steps:
+      # Some snapshot paths are longer than the limit of Windows.
+      - name: Enable long path support
+        if: ${{ matrix.host == 'windows-latest' }}
+        run: git config --system core.longpaths true
+
       # No `ref`, for the reason that `glibc-shim-x64` gives.
       - name: Checkout code
         uses: actions/checkout@v7.0.1

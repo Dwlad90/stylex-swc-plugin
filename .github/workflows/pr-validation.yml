@@ -55,6 +55,7 @@ permissions:
 #   playwright-image       10 min   slowest  0.1
 #   visual-tests           15 min   slowest  3.2
 #   benchmark              45 min   slowest 21.4
+#   turbopack-probes       25 min   not yet measured in CI
 #   pr-validation          10 min   slowest  0.1
 #   dependabot             10 min   slowest  0.2
 #
@@ -809,6 +810,66 @@ jobs:
       - name: Test the glibc shim
         run: cargo nextest run --all-features -p stylex_rs_compiler --lib glibc_compat
 
+  # The behaviour of Next.js that CSS extraction under Turbopack depends on. No
+  # document of Next.js promises it. A pull request tests the oldest version that
+  # the extraction supports and the current release, and each of the two blocks.
+  # The nightly run also tests the canary. A red canary shows on its own job and
+  # does not block. See `scripts/turbopack-probes/README.md`.
+  turbopack-probes:
+    name: Turbopack probes (next@${{ matrix.next }}, ${{ matrix.host }})
+    if: >-
+      (github.event_name != 'schedule' || github.ref_name == 'develop') &&
+      (github.event.pull_request.number == null || !github.event.pull_request.draft)
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    continue-on-error: ${{ matrix.next == 'canary' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        next: >-
+          ${{ fromJSON(github.event_name == 'schedule' && '["16.4.6", "latest", "canary"]' ||
+          '["16.4.6", "latest"]') }}
+        host:
+          - ubuntu-24.04-arm
+        include:
+          # An absolute path is not an import specifier on Windows, so the
+          # specifiers of the gather module are tested there. Only the graph
+          # probe in the default runtime reads them.
+          - next: '16.4.6'
+            host: windows-latest
+            options: '--probe graph --runtime childProcesses'
+          - next: latest
+            host: windows-latest
+            options: '--probe graph --runtime childProcesses'
+    steps:
+      # No `ref`, for the reason that `glibc-shim-x64` gives.
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # This job runs a Next.js version that no lockfile pins. With the shared
+      # cache, that code could write to the pnpm store that the release builds
+      # restore.
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          setup-rust: 'false'
+          cache: 'false'
+
+      - name: Install the browser
+        if: ${{ !matrix.options }}
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      # The limit of the step is lower than the limit of the job. A step that
+      # stops is a failure, and `continue-on-error` covers a failure.
+      - name: Run the probes
+        shell: bash
+        timeout-minutes: 15
+        run:
+          pnpm run probe:turbopack --next ${{ matrix.next }} ${{ matrix.options }} --summary
+          "$GITHUB_STEP_SUMMARY"
+
   pr-validation:
     name: PR Validation
     if:
@@ -827,6 +888,7 @@ jobs:
       # generated sweeps for that reason: one job to list rather than two.
       - parity-sweep
       - glibc-shim-x64
+      - turbopack-probes
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -838,6 +900,7 @@ jobs:
 
           jobs="basic-checks checks build-public-packages playwright-image"
           jobs="$jobs visual-tests benchmark parity-sweep glibc-shim-x64"
+          jobs="$jobs turbopack-probes"
 
           for job in $jobs; do
             result=$(echo "$NEEDS_JSON" | jq -r --arg job "$job" '.[$job].result')

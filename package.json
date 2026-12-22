@@ -36,6 +36,7 @@
     "lint:shell": "sh ./scripts/git/lint-shell.sh",
     "lint:type-aware": "turbo run build && turbo run lint:node:type-aware --filter=//",
     "prepare": "node scripts/git/install-hooks.mjs",
+    "probe:turbopack": "node scripts/turbopack-probes/run.mjs",
     "test": "turbo run test --continue",
     "test:coverage": "turbo run test:coverage --continue",
     "test:coverage:workspace": "cargo +nightly llvm-cov nextest --workspace --all-features --exclude stylex_logs --exclude stylex_rs_compiler --exclude stylex_test_parser --fail-uncovered-lines 0 --fail-uncovered-regions 0 --fail-under-functions 0 --ignore-filename-regex '(tests?|benches?|examples)/'",
@@ -43,7 +44,7 @@
     "test:crates:workspace:doc": "cargo test --doc --workspace --all-features",
     "test:crates:workspace:regular": "cargo nextest run --workspace --all-features --profile ci",
     "test:flamegraph": "turbo run test:flamegraph --continue",
-    "test:scripts": "node --test .github/scripts/*.test.mjs scripts/git/*.test.mjs",
+    "test:scripts": "node --test .github/scripts/*.test.mjs scripts/git/*.test.mjs scripts/turbopack-probes/*.test.mjs",
     "test:visual": "turbo run test:visual",
     "test:visual:update": "bash ./scripts/visual/snap.sh",
     "typecheck": "turbo run typecheck --continue"

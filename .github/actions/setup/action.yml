@@ -33,6 +33,10 @@ inputs:
     description: Lockfile mode (auto, true, false)
     required: false
     default: 'auto'
+  cache:
+    description: Whether to restore and save the pnpm store
+    required: false
+    default: 'true'
 runs:
   using: 'composite'
   steps:
@@ -51,3 +55,4 @@ runs:
         install-dependencies: ${{ inputs['install-dependencies'] }}
         install-recursive: ${{ inputs['install-recursive'] }}
         frozen-lockfile: ${{ inputs['frozen-lockfile'] }}
+        cache: ${{ inputs['cache'] }}

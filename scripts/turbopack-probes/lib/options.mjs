@@ -1,4 +1,4 @@
-/** Reads the command line of the probe runner. */
+/** Reads the command line of the probes. The speed fixture uses the shared checks. */
 
 import { parseArgs } from 'node:util';
 
@@ -10,12 +10,25 @@ import { RUNTIMES } from './runtimes.mjs';
  */
 const VERSION = /^[a-z0-9][a-z0-9.-]*$/i;
 
-const oneOf = (name, value, allowed) => {
+/** Returns the selected value in a list, or each allowed value if there is no selection. */
+export const selectFrom = (name, value, allowed) => {
   if (value === undefined) return allowed;
   if (allowed.includes(value)) return [value];
 
   throw new Error(`--${name} must be one of: ${allowed.join(', ')}. Got "${value}".`);
 };
+
+/** Reads the value of `--next`. */
+export function readVersion(value) {
+  if (value === undefined) {
+    throw new Error('--next is missing. Give a Next.js version, for example --next 16.4.6.');
+  }
+  if (!VERSION.test(value)) {
+    throw new Error(`--next must be a version or a dist-tag. Got "${value}".`);
+  }
+
+  return value;
+}
 
 /**
  * @param {string[]} args The arguments after the script name.
@@ -34,17 +47,10 @@ export function parseOptions(args, probes) {
     },
   });
 
-  if (values.next === undefined) {
-    throw new Error('--next is missing. Give a Next.js version, for example --next 16.4.6.');
-  }
-  if (!VERSION.test(values.next)) {
-    throw new Error(`--next must be a version or a dist-tag. Got "${values.next}".`);
-  }
-
   return {
-    version: values.next,
-    probes: oneOf('probe', values.probe, probes),
-    runtimes: oneOf('runtime', values.runtime, Object.keys(RUNTIMES)),
+    version: readVersion(values.next),
+    probes: selectFrom('probe', values.probe, probes),
+    runtimes: selectFrom('runtime', values.runtime, Object.keys(RUNTIMES)),
     summary: values.summary,
     keep: values.keep,
   };

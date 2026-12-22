@@ -13,12 +13,16 @@ const running = new Set();
 // Each child leads its own process group, so Ctrl+C does not reach it. The exit
 // is explicit, because Playwright also handles these signals and then a second
 // signal does not end the process.
-for (const signal of ['SIGINT', 'SIGTERM']) {
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
-    for (const child of running) killTree(child);
     process.exit(128 + constants.signals[signal]);
   });
 }
+
+// Also after an error that nothing handles.
+process.once('exit', () => {
+  for (const child of running) killTree(child);
+});
 
 /**
  * Starts a command and collects its output.
@@ -51,7 +55,10 @@ export function start(command, args, options = {}) {
   return { child, exited, output: () => Buffer.concat(chunks).toString('utf8') };
 }
 
-/** Runs a command to its end, or stops it after `timeoutMs`. */
+/**
+ * Runs a command to its end, or stops it after `timeoutMs`. The result has the
+ * process id, which is also the id of the process group on POSIX.
+ */
 export async function run(command, args, { timeoutMs, ...options }) {
   const { child, exited, output } = start(command, args, options);
   let timedOut = false;
@@ -64,7 +71,7 @@ export async function run(command, args, { timeoutMs, ...options }) {
     const code = await exited;
     const note = timedOut ? `The command was stopped after ${timeoutMs} ms.\n` : '';
 
-    return { code, timedOut, output: note + output() };
+    return { code, timedOut, pid: child.pid, output: note + output() };
   } finally {
     clearTimeout(timer);
   }

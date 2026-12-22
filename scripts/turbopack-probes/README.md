@@ -78,3 +78,5 @@ you need these numbers.
 | `loaders/`                               | The loaders and the config that run in Next.js     |
 | `lib/`                                   | Install, processes, dev server, browser and report |
 | `turbopack-probes.test.mjs`              | Tests that need no Next.js, in `pnpm test:scripts` |
+
+The [speed fixture](../speed-fixture/README.md) also uses the helpers in `lib/`.

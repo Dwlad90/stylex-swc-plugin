@@ -62,7 +62,8 @@ you need these numbers.
 - The graph probe is red on Windows, on each version that was tested. The code of
   Next.js that runs an `importModule` bundle does not find its own chunks there,
   so no form of the path works. Builds on Windows are thus not supported. The
-  nightly job shows when a canary corrects this.
+  nightly job shows when a canary corrects this. The report is
+  [vercel/next.js#103741](https://github.com/vercel/next.js/issues/103741).
 - While other programs write many files, `next dev` can lose an update, or show
   it much later. A failed edit check in the ledger probe can have this cause. Run
   the probe again on a quiet machine before you look for a change in Next.js.

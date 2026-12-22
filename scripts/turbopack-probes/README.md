@@ -59,6 +59,9 @@ you need these numbers.
 - A build that makes no progress and prints no error can be a carrier that waits
   for itself. This occurs if the carrier rule, and not the query rule, answers a
   request for the carrier with the query.
+- While other programs write many files, `next dev` can lose an update, or show
+  it much later. A failed edit check in the ledger probe can have this cause. Run
+  the probe again on a quiet machine before you look for a change in Next.js.
 
 ## Files
 

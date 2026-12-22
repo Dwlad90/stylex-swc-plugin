@@ -8,6 +8,31 @@ const UPDATE_TIMEOUT_MS = 10_000;
 const SETTLED_MS = 500;
 
 /**
+ * Reads the names and the stamp that the browser applied. It runs in the page.
+ * A page that loads again has no root element for a moment, and then it returns
+ * no names.
+ */
+function readSheet() {
+  if (!document.documentElement) return { names: [], stamp: '' };
+
+  const style = getComputedStyle(document.documentElement);
+  const read = name => style.getPropertyValue(name).trim().replaceAll('"', '');
+
+  return { names: read('--data').split('|'), stamp: read('--stamp') };
+}
+
+/** Runs `read` in the page, and runs it again if a page load stops it. */
+const readInPage = async read => {
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!error.message.includes('Execution context was destroyed')) throw error;
+    }
+  }
+};
+
+/**
  * Opens `url` and waits until its sheet has `names` and the page is ready.
  *
  * Next.js reloads a page one time if a module changes between the server render
@@ -17,6 +42,10 @@ const SETTLED_MS = 500;
  */
 export async function openPage(browser, url, names) {
   const page = await browser.newPage();
+
+  // Each condition in the page can then call it.
+  await page.addInitScript(`globalThis.readSheet = ${readSheet.toString()}`);
+
   let loads = 0;
   // `connected` is false from each document request to its HMR connection.
   const hmr = { connected: false, lastChange: Date.now() };
@@ -33,13 +62,18 @@ export async function openPage(browser, url, names) {
 
   /** Waits for a condition in the page. Returns `undefined` after the timeout. */
   const waitFor = async (condition, argument) => {
-    try {
-      const handle = await page.waitForFunction(condition, argument, {
-        polling: 'raf',
-        timeout: UPDATE_TIMEOUT_MS,
-      });
+    const deadline = Date.now() + UPDATE_TIMEOUT_MS;
 
-      return await handle.jsonValue();
+    try {
+      return await readInPage(async () => {
+        const handle = await page.waitForFunction(condition, argument, {
+          polling: 'raf',
+          // Zero means no limit to Playwright.
+          timeout: Math.max(1, deadline - Date.now()),
+        });
+
+        return handle.jsonValue();
+      });
     } catch (error) {
       if (error.name === 'TimeoutError') return undefined;
       throw error;
@@ -47,36 +81,21 @@ export async function openPage(browser, url, names) {
   };
 
   /**
-   * Waits until the sheet has each name. Returns the names that it does not
-   * have, the time at which the browser applied the sheet, and its stamp.
+   * Waits until the sheet has each name. Returns the sheet, the time at which
+   * the browser applied it, and the names that it does not have. After the
+   * timeout there is no time.
    */
   const waitForData = async expected => {
     const applied = await waitFor(wanted => {
-      // A page that loads again has no root element for a moment.
-      if (!document.documentElement) return false;
-
-      const style = getComputedStyle(document.documentElement);
-      const read = name => style.getPropertyValue(name).trim().replaceAll('"', '');
-      const present = new Set(read('--data').split('|'));
+      const sheet = globalThis.readSheet();
 
       return (
-        wanted.every(name => present.has(name)) && { appliedAt: Date.now(), stamp: read('--stamp') }
+        wanted.every(name => sheet.names.includes(name)) && { ...sheet, appliedAt: Date.now() }
       );
     }, expected);
+    const sheet = applied ?? (await readInPage(() => page.evaluate(() => globalThis.readSheet())));
 
-    if (applied) return { missing: [], ...applied };
-
-    const data = await readData();
-
-    return { missing: expected.filter(name => !data.includes(name)) };
-  };
-
-  const readData = async () => {
-    const data = await page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue('--data')
-    );
-
-    return data.replaceAll('"', '').split('|');
+    return { ...sheet, missing: expected.filter(name => !sheet.names.includes(name)) };
   };
 
   const settle = async () => {
@@ -97,7 +116,6 @@ export async function openPage(browser, url, names) {
   return {
     missing,
     loads: loadsWhenReady,
-    readData,
     waitForData,
     waitForLabel: label =>
       waitFor(text => document.querySelector('#label')?.textContent === text, label),

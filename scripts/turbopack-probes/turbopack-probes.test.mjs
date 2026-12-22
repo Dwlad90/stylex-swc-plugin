@@ -15,8 +15,9 @@ import { describeDifference } from './lib/checks.mjs';
 import { mapWithLimit } from './lib/concurrency.mjs';
 import { parseOptions } from './lib/options.mjs';
 import { run } from './lib/process.mjs';
-import { formatMarkdown, formatText } from './lib/report.mjs';
+import { buildFailure, firstLine, formatMarkdown, formatText } from './lib/report.mjs';
 import dataVariant from './loaders/data-variant.mjs';
+import graphCarrier from './loaders/graph-carrier.mjs';
 import ledgerCarrier from './loaders/ledger-carrier.mjs';
 import { ledgerConfig } from './loaders/ledger-config.mjs';
 import ledgerSource from './loaders/ledger-source.mjs';
@@ -25,6 +26,20 @@ const variant = (source, resourcePath = '/app/a.js') =>
   dataVariant.call({ resourcePath, resourceQuery: '?probe-data' }, source);
 
 const idOf = config => config.turbopack.rules['*.js'].loaders[0].options.ledgerId;
+
+/** Runs the graph carrier loader on a gather module that `importModule` returns. */
+const runGraphCarrier = importModule =>
+  promisify(callback => {
+    const context = {
+      async: () => callback,
+      getOptions: () => ({ entry: '/app/gather.js' }),
+      importModule,
+    };
+
+    void graphCarrier.call(context, '.own { color: red; }');
+  })();
+
+const causeOf = output => firstLine(buildFailure({ code: 1, output }));
 
 /** Signal 0 sends nothing. It only asks if the process exists. */
 const isAlive = pid => {
@@ -106,6 +121,35 @@ void describe('report', () => {
       '| info | seen | a \\| b |',
       '| FAIL | bad | first line |',
     ]);
+  });
+});
+
+void describe('buildFailure', () => {
+  void it('puts the cause first, and not a heading of Next.js', () => {
+    const output = [
+      '> Build error occurred',
+      'Error: Turbopack build failed with 2 errors:',
+      './carrier.css',
+      'Error: Error evaluating Node.js code',
+      'Error: importModule: unable to resolve ./a.js',
+      "Error: Module not found: Can't resolve './a.js'",
+    ].join('\r\n');
+
+    assert.equal(causeOf(output), 'Error: importModule: unable to resolve ./a.js');
+    assert.ok(buildFailure({ code: 1, output }).includes('Module not found'));
+  });
+
+  void it('names a build that was stopped, and a build with no known error', () => {
+    assert.match(causeOf('The command was stopped after 60 ms.\nError: late'), /was stopped/);
+    assert.equal(causeOf('no such text'), 'exit code 1');
+    assert.equal(causeOf('Error: Turbopack build failed with 1 error:'), 'exit code 1');
+  });
+
+  void it('says that a good build did not give the expected data', () => {
+    assert.equal(
+      buildFailure({ code: 0, output: '' }),
+      'the build passed, but the CSS does not have the expected data'
+    );
   });
 });
 
@@ -198,6 +242,31 @@ void describe('data variant loader', () => {
   void it('fails in the loader or in the data module, as the comment asks', () => {
     assert.throws(() => variant('// probe-throws: loader\n'), /loader of a data module failed/);
     assert.match(variant('// probe-throws: module\n'), /^throw new Error/m);
+  });
+});
+
+void describe('graph carrier loader', () => {
+  void it('writes the collected data, and the user code that ran, after the own rules', async () => {
+    const css = await runGraphCarrier(async entry => {
+      assert.equal(entry, '/app/gather.js');
+      globalThis.turbopackProbe.evaluated.push('leaked');
+
+      return { collect: (_seen, out) => out.push('a', 'b') };
+    });
+
+    assert.match(css, /^\.own \{ color: red; \}\n\.probe-graph \{/);
+    assert.match(css, /--data: "a\|b";/);
+    assert.match(css, /--evaluated: "leaked";/);
+  });
+
+  void it('reports a failed import, and leaves no global after it', async () => {
+    await assert.rejects(
+      runGraphCarrier(async () => {
+        throw new Error('no gather module');
+      }),
+      /no gather module/
+    );
+    assert.equal(globalThis.turbopackProbe, undefined);
   });
 });
 

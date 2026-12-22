@@ -41,7 +41,8 @@ Graph transport probe (gate 1):
 - [x] The same result holds for a fixture with App Router only, with Pages
       Router only, and with both routers
 - [x] Two data modules that import each other resolve, and the result has both
-- [~] A data module that throws gives a build error that names its source file
+- [x] A data module that throws gives a build error that names its source file
+      (accepted with a limit, see the decision in the result)
 - [x] A user module with a top-level side effect is in the graph, and the side
       effect is not seen in the loader process
 - [x] A data module that the gather module reaches only through an import with
@@ -97,16 +98,19 @@ React 19.3.1. Each version has 51 passed checks and no failed check.
 
 ### What a person must do
 
-1. **Push the branch**, so the CI job runs. No run of the job exists. The
-   Windows criterion is thus open, and the three criteria about the job are
-   configured but not proved.
-2. **Decide on the error text.** Next.js does not name the source file when a
-   data module throws in its own code. It names the file when the loader of the
-   data module fails. The proposal is to accept this: we make the whole data
-   module, so ticket 06 can throw in the loader, or put the path in the message.
+**Push the branch and open a pull request that is not a draft.** The workflow
+does not run for a push to a branch or for a draft. No run of the job exists. The
+Windows criterion is thus open, and the three criteria about the job are
+configured but not proved.
 
-No design check is red. If the proposal is accepted, tickets 06 and 10 do not
-wait for a fallback.
+### Decision: the error text (accepted on 2026-12-22)
+
+Next.js does not name the source file when a data module throws in its own code.
+It names the file when the loader of the data module fails. This is accepted: we
+make the whole data module, so ticket 06 throws in the loader, or puts the path
+in the message.
+
+No design check is red, so tickets 06 and 10 do not need the fallback.
 
 ### Graph transport
 

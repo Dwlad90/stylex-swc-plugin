@@ -39,7 +39,9 @@ skeleton is allowed to compile a module two times; the compile memo comes next.
 - [ ] A file that is not a transformable extension, requested with the rules
       query, gives an empty variant
 - [ ] An error in one module's compile fails the build with a message that names
-      that module
+      that module.
+      Throw it in the loader: Next.js does not name the file when a data module
+      throws in its own code (decision in ticket 01)
 - [ ] Loader tests cover the variant contract: own rules, followed imports, the
       seen-set
 - [ ] A project root that the plugin cannot write to gives a named error

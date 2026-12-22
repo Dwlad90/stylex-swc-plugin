@@ -159,11 +159,10 @@ async function checkEdit(project, page) {
 
   project.edit({ data: 'edit-1', label: 'label-1' });
 
-  const { missing } = await page.waitForData(['edit-1']);
-  const isOldDataLeft = (await page.readData()).includes(old);
+  const { missing, names } = await page.waitForData(['edit-1']);
   const problems = [
     ...(missing.length === 0 ? [] : ['the new data did not arrive']),
-    ...(isOldDataLeft ? ['the old data is still in the sheet'] : []),
+    ...(names.includes(old) ? ['the old data is still in the sheet'] : []),
     ...(page.wasReloaded() ? ['the page was reloaded'] : []),
   ];
 

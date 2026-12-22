@@ -15,6 +15,7 @@ import {
 import { check, describeDifference, observe } from './lib/checks.mjs';
 import { mapWithLimit } from './lib/concurrency.mjs';
 import { buildProject } from './lib/next.mjs';
+import { buildFailure, firstLine } from './lib/report.mjs';
 import { RUNTIMES } from './lib/runtimes.mjs';
 import { projectDir, writeProject } from './lib/workspace.mjs';
 
@@ -61,24 +62,12 @@ function readCarriers(dir) {
   });
 }
 
-/**
- * Says why a build has no carrier rule. The cause is on the first line, because
- * the CI summary shows only that line.
- */
-function failure({ code, output }) {
-  if (code === 0) return 'the CSS has no carrier rule';
-
-  const cause = output.split('\n').find(line => /error:|was stopped after/i.test(line));
-
-  return `${cause?.trim() ?? `exit code ${code}`}\n${output.trim()}`;
-}
-
 function checkRouters(fixture, runtime, built) {
   const { carriers } = built;
   const title = name => `${fixture.title}: ${name}`;
 
   if (carriers.length === 0) {
-    return [check(title('the CSS has the data of each route'), false, failure(built))];
+    return [check(title('the CSS has the data of each route'), false, buildFailure(built))];
   }
 
   const differences = carriers
@@ -119,7 +108,7 @@ function checkFailure({ place }, built) {
       check(
         'a data module whose loader fails stops the build and is named',
         passed,
-        passed ? '' : failure(built)
+        passed ? '' : buildFailure(built)
       ),
     ];
   }
@@ -128,7 +117,7 @@ function checkFailure({ place }, built) {
   const passed = isStopped && built.output.includes('probe: a data module failed');
 
   return [
-    check('a data module that throws stops the build', passed, passed ? '' : failure(built)),
+    check('a data module that throws stops the build', passed, passed ? '' : buildFailure(built)),
     // Not a check: the loader makes the whole data module, so it can fail itself
     // or put the path in its own message.
     observe(
@@ -145,7 +134,7 @@ function checkControl(built) {
     check(
       'control: a user module that runs in the loader process is seen',
       passed,
-      passed ? '' : failure(built)
+      passed ? '' : buildFailure(built)
     ),
   ];
 }
@@ -158,7 +147,7 @@ function checkUnusedBinding(fixture, built) {
     check(
       'an import with a used binding is kept in a package with no side effects',
       passed,
-      passed ? '' : failure(built)
+      passed ? '' : buildFailure(built)
     ),
     ...fixture.modules.map(name =>
       observe(
@@ -172,11 +161,9 @@ function checkUnusedBinding(fixture, built) {
 function checkSpecifier({ form, required }, built) {
   const works = built.carriers.some(({ data }) => data.includes('target'));
 
-  return [
-    required
-      ? check(form, works, works ? '' : failure(built))
-      : observe(form, works ? 'works' : 'does not work'),
-  ];
+  if (required) return [check(form, works, works ? '' : buildFailure(built))];
+
+  return [observe(form, works ? 'works' : `does not work: ${firstLine(buildFailure(built))}`)];
 }
 
 /** Runs the graph checks for one Next.js install and one loader runtime. */

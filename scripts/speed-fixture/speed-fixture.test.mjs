@@ -4,7 +4,11 @@
  */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after as afterAll, describe, it } from 'node:test';
 
 import { parseAsync } from '@babel/core';
 
@@ -305,4 +309,68 @@ void describe('missingMarkers', () => {
     assert.deepEqual(missingMarkers(css, [1_000_001]), [1_000_001]);
     assert.deepEqual(missingMarkers('', [1_000_001]), [1_000_001]);
   });
+});
+
+void describe('measure-all.sh', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'measure-all-'));
+
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Takes the place of Node.js, so that the test measures nothing. It prints its
+  // arguments, and it fails for the version in FAIL.
+  writeFileSync(
+    path.join(dir, 'node'),
+    '#!/bin/sh\nshift\necho "$@"\ncase "$*" in *"--next $FAIL "*) exit 1 ;; esac\n'
+  );
+  chmodSync(path.join(dir, 'node'), 0o755);
+
+  const measureAll = (args, fail = 'none') =>
+    spawnSync('bash', [path.join(import.meta.dirname, 'measure-all.sh'), ...args], {
+      encoding: 'utf8',
+      // Not a Turbo input: Turbo does not run this file.
+      // oxlint-disable-next-line turbo/no-undeclared-env-vars
+      env: { ...process.env, FAIL: fail, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+    });
+
+  void it('measures the floor and the current release, and passes the other options', () => {
+    const results = path.join(dir, 'with space');
+    const { status, stdout } = measureAll([results, '--runs', '3']);
+
+    assert.equal(status, 0);
+    assert.deepEqual(
+      stdout.split('\n').filter(line => line.startsWith('measure')),
+      ['16.4.6', '16.5.3'].map(
+        version => `measure --next ${version} --output ${results}/next-${version}.json --runs 3`
+      )
+    );
+    assert.match(readFileSync(path.join(results, 'next-16.5.3.log'), 'utf8'), /--next 16\.5\.3/);
+  });
+
+  void it('measures the second version after the first one fails, and then fails', () => {
+    const { status, stdout } = measureAll([path.join(dir, 'failed')], '16.4.6');
+
+    assert.equal(status, 1);
+    assert.match(stdout, /measure --next 16\.5\.3/);
+  });
+
+  void it('keeps the results of an earlier run', () => {
+    writeFileSync(path.join(dir, 'next-16.5.3.json'), 'old');
+
+    const { status, stderr } = measureAll([dir]);
+
+    assert.equal(status, 1);
+    assert.match(stderr, /has results of an earlier run/);
+    assert.equal(readFileSync(path.join(dir, 'next-16.5.3.json'), 'utf8'), 'old');
+  });
+
+  for (const args of [[], ['--runs', '3'], ['new', '--next', '16'], ['new', '--output=x']]) {
+    void it(`refuses the arguments "${args.join(' ')}" and measures nothing`, () => {
+      const { status, stdout, stderr } = measureAll(args);
+
+      assert.equal(status, 1);
+      assert.equal(stdout, '');
+      assert.match(stderr, /Give a directory|sets --/);
+      assert.ok(!existsSync('new'));
+    });
+  }
 });

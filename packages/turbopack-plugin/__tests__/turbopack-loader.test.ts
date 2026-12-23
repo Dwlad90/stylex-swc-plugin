@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import stylexTurbopackLoader from '../src/turbopack-loader';
 import type { StyleXTurbopackLoaderOptions } from '../src/types';
@@ -13,10 +13,16 @@ const CUSTOM_SOURCE_MODULE = [
 ].join('\n');
 
 /** Runs the loader once and returns the code it handed back. */
-async function runLoader(options: LoaderOptions, sourceCode: string): Promise<string> {
+async function runLoader(
+  options: LoaderOptions,
+  sourceCode: string,
+  carrierContext: object = {}
+): Promise<string> {
   let output: unknown;
 
   const context = {
+    ...carrierContext,
+    context: '/project/src',
     resourcePath: '/project/src/styles.js',
     getOptions: () => options,
     async:
@@ -64,5 +70,47 @@ describe('stylexTurbopackLoader', () => {
     const sourceCode = 'export const answer = 42;';
 
     await expect(runLoader({ rsOptions }, sourceCode)).resolves.toBe(sourceCode);
+  });
+
+  // Turbopack does not see the files that the compiler reads. This call tells it
+  // to run the loader again when an imported file moves.
+  test('resolves the relative imports in the carrier setup only', async () => {
+    const source = [
+      "import * as stylex from '@stylexjs/stylex';",
+      "import { a } from './a';",
+      "import './missing';",
+      "import 'package';",
+      "export const styles = stylex.create({ red: { color: 'red' } });",
+    ].join('\n');
+    const resolve = vi.fn((_directory: string, specifier: string) =>
+      specifier === './a' ? Promise.resolve('/project/src/a.js') : Promise.reject(new Error('no'))
+    );
+    const context = {
+      getLogger: () => ({ debug: () => undefined }),
+      getResolve: () => resolve,
+    };
+
+    const code = await runLoader({ rsOptions, transport: 'graph' }, source, context);
+
+    expect(resolve.mock.calls.map(([, specifier]) => specifier).sort()).toEqual([
+      './a',
+      './missing',
+    ]);
+    // The default setup has no such function, so a call would throw.
+    await expect(runLoader({ rsOptions }, source)).resolves.toBe(code);
+  });
+
+  test('gives a warning for an empty file to the logger of Turbopack', async () => {
+    const warn = vi.fn();
+    const getLogger = vi.fn(() => ({ warn }));
+
+    await runLoader({ rsOptions, transport: 'graph' }, '', { getLogger });
+
+    expect(getLogger).toHaveBeenCalledExactlyOnceWith('stylex');
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('styles.js'));
+
+    await runLoader({ rsOptions }, '', { getLogger });
+
+    expect(getLogger).toHaveBeenCalledOnce();
   });
 });

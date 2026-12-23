@@ -1,0 +1,9 @@
+/**
+ * What a Next.js config needs to register the loaders of the carrier setup. This
+ * entry point loads no compiler.
+ */
+
+export type { CarrierLoaderOptions } from './carrier-loader';
+export { RULES_QUERY } from './constants';
+export { writeGatherModule } from './gather-module';
+export type { GatherModuleOptions } from './gather-module';

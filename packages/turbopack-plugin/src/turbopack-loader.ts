@@ -6,6 +6,8 @@ import { PLUGIN_NAME } from './constants';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { generateStyleXOutput } from './utils';
 
+export type { RuleTransport, StyleXTurbopackLoaderOptions } from './types';
+
 const skipWarnRegex = /empty|client-only/;
 
 export default async function stylexTurbopackLoader(

@@ -1,6 +1,7 @@
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
-import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
+import { selectionPattern, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
+import { PHASE_PRODUCTION_SERVER } from 'next/constants';
 import type {
   NextConfig,
   TurbopackLoaderItem,
@@ -9,7 +10,19 @@ import type {
   TurbopackRuleConfigItem,
 } from 'next/dist/server/config-shared';
 
+import { PLUGIN_NAME, carrierLoaderOptions } from './turbopack-options';
+import type { StyleXTurbopackOptions } from './turbopack-options';
+
+export type { StyleXTurbopackOptions } from './turbopack-options';
+
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
+
+/**
+ * One glob for all extensions that the loader transforms. It has no `/`, so
+ * Turbopack compares it with the file name, in each directory. A glob with a `/`
+ * is compared with the path in the project.
+ */
+const TRANSFORMABLE_GLOB = `*.{${INCLUDE_EXTENSIONS.join(',')}}`;
 
 /** Tells whether a loader entry is the StyleX loader, in either of its forms. */
 const isStyleXLoader = (loader: TurbopackLoaderItem): boolean =>
@@ -37,7 +50,7 @@ const serializeLoaderOptions = (options: object): string => {
     // A circular reference and a BigInt are the two values that stop the write.
     throw new Error(
       [
-        '@stylexswc/nextjs-plugin/turbopack: the plugin options cannot be written as JSON,',
+        `${PLUGIN_NAME}: the plugin options cannot be written as JSON,`,
         'which Next.js needs in order to give them to the StyleX loader.',
         'Remove the value that cannot be written.',
       ].join(' '),
@@ -46,30 +59,39 @@ const serializeLoaderOptions = (options: object): string => {
   }
 };
 
-const withStyleX =
-  (
-    pluginOptions?: Omit<
-      StyleXPluginOption,
-      'useCSSLayers' | 'nextjsMode' | 'transformCss' | 'extractCSS'
-    >
-  ) =>
+/**
+ * Makes one loader entry from the options that `serializeLoaderOptions` wrote.
+ *
+ * The write succeeded, which proves that the options hold only what JSON can
+ * carry. The named type states that proof. It passes no check by.
+ */
+const createStyleXLoader = (serializedOptions: string): TurbopackLoaderItem => ({
+  loader: LOADER_PATH,
+  options: JSON.parse(serializedOptions) as TurbopackLoaderOptions,
+});
+
+/** The setup in which `@stylexswc/postcss-plugin` makes the stylesheet. */
+const withPostcssSetup =
+  (pluginOptions: StyleXTurbopackOptions) =>
   (nextConfig: NextConfig = {}): NextConfig => {
     // `loaderOrder` puts the loader in its place, so the loader itself does not
-    // need it. Next.js also refuses loader options that JSON cannot carry.
-    const { loaderOrder = 'first', ...loaderOptions } = pluginOptions ?? {};
+    // need it. Next.js also refuses loader options that JSON cannot carry. The
+    // other names that stay out belong to the carrier setup.
+    const {
+      loaderOrder = 'first',
+      cssExtraction: _cssExtraction,
+      extractionPackages: _extractionPackages,
+      extractionRoots: _extractionRoots,
+      cleanBeforeBuild: _cleanBeforeBuild,
+      ...loaderOptions
+    } = pluginOptions;
 
     const serializedOptions = serializeLoaderOptions(loaderOptions);
 
     // Build a new loader entry for each rule. Reading the text again gives each
     // rule its own deep copy, so a change to the options of one rule cannot
     // reach another. A shared entry, or a shallow copy, would let it through.
-    //
-    // The write above succeeded, which proves that the options hold only what
-    // JSON can carry. The named type states that proof. It passes no check by.
-    const stylexLoader = (): TurbopackLoaderItem => ({
-      loader: LOADER_PATH,
-      options: JSON.parse(serializedOptions) as TurbopackLoaderOptions,
-    });
+    const stylexLoader = (): TurbopackLoaderItem => createStyleXLoader(serializedOptions);
 
     const stylexRule = (): TurbopackRuleConfigItem => ({ loaders: [stylexLoader()] });
 
@@ -140,6 +162,106 @@ const withStyleX =
       },
     };
   };
+
+/** Tells whether a rule, or an item of a list of rules, has the StyleX loader. */
+const hasStyleXLoader = (rule: TurbopackRuleConfigCollection): boolean =>
+  [rule].flat().some(item => toRuleItem(item).loaders?.some(isStyleXLoader));
+
+/** The setup in which the loaders of this plugin make the stylesheet. */
+function withCarrierSetup(
+  pluginOptions: StyleXTurbopackOptions,
+  nextConfig: NextConfig,
+  phase: string
+): NextConfig {
+  // A spread of a function gives an empty object, with no error.
+  if (typeof nextConfig === 'function') {
+    throw new TypeError(
+      `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
+    );
+  }
+
+  const userRules = nextConfig.turbopack?.rules;
+  const sameGlob = userRules?.[TRANSFORMABLE_GLOB];
+
+  // The plugin can run two times over the same config.
+  if (sameGlob !== undefined && hasStyleXLoader(sameGlob)) {
+    return nextConfig;
+  }
+
+  const loaderOptions = carrierLoaderOptions(pluginOptions, nextConfig, phase);
+  const stylexRule: TurbopackRuleConfigItem = {
+    // Turbopack reads the pattern in its own process, so a module that the
+    // loader would only return costs no message to a loader process.
+    condition: {
+      content: selectionPattern(
+        withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
+      ),
+    },
+    loaders: [createStyleXLoader(serializeLoaderOptions(loaderOptions))],
+  };
+
+  return {
+    ...nextConfig,
+    turbopack: {
+      ...nextConfig.turbopack,
+      // Turbopack applies every rule that matches, in this order, and gives each
+      // rule the output of the one before it. StyleX must read the source that
+      // the user wrote, so its rule is the first one.
+      rules: {
+        [TRANSFORMABLE_GLOB]: stylexRule,
+        ...userRules,
+        ...(sameGlob && { [TRANSFORMABLE_GLOB]: [stylexRule, sameGlob].flat() }),
+      },
+    },
+  };
+}
+
+/** The form of a Next.js config that gets the phase, such as a build. */
+type NextConfigFunction = (phase: string) => NextConfig;
+
+/**
+ * Adds StyleX to a Next.js config for Turbopack.
+ *
+ * With `cssExtraction: 'carrier'` the result is a function, because a build and
+ * the dev server need different loader options, and Next.js gives the phase
+ * only to a function. Make this plugin the outermost one in that case: a plugin
+ * around it that expects an object loses the config.
+ */
+function withStyleX(
+  pluginOptions: StyleXTurbopackOptions & { cssExtraction: 'carrier' }
+): (nextConfig?: NextConfig) => NextConfigFunction;
+function withStyleX(
+  pluginOptions?: StyleXTurbopackOptions & { cssExtraction?: 'postcss' }
+): (nextConfig?: NextConfig) => NextConfig;
+// For a value that is known only when the config runs.
+function withStyleX(
+  pluginOptions?: StyleXTurbopackOptions
+): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction;
+function withStyleX(
+  pluginOptions?: StyleXTurbopackOptions
+): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {
+  const options = pluginOptions ?? {};
+  const { cssExtraction = 'postcss' } = options;
+
+  switch (cssExtraction) {
+    case 'postcss': {
+      return withPostcssSetup(options);
+    }
+    case 'carrier': {
+      return (nextConfig = {}) =>
+        phase =>
+          // `next start` compiles nothing, and the source files can be absent there.
+          phase === PHASE_PRODUCTION_SERVER
+            ? nextConfig
+            : withCarrierSetup(options, nextConfig, phase);
+    }
+    default: {
+      throw new Error(
+        `${PLUGIN_NAME}: cssExtraction must be 'postcss' or 'carrier', but it is '${String(cssExtraction)}'.`
+      );
+    }
+  }
+}
 
 export default withStyleX;
 

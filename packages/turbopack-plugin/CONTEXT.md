@@ -16,7 +16,11 @@ _Avoid_: plugin, transformer, hook
 
 **Import bail-out**:
 The substring check that returns the module untouched before the compiler is
-called. It reads the compiler options, with `stylexImports` folded into
+called. In the
+[carrier setup](../nextjs-plugin/CONTEXT.md) Turbopack drops most of these
+modules before, with the
+[selection pattern](../plugin-shared/CONTEXT.md), and the check stays for other
+configs. It reads the compiler options, with `stylexImports` folded into
 `rsOptions.importSources`, so the check and the compiler agree on the import
 sources. It runs after the empty-input check, tests both fields of a
 `{ from, as }` object, and is a plain `includes` rather than a parse, because it
@@ -27,3 +31,10 @@ _Avoid_: filter, include check, guard
 A resource whose empty input is expected rather than suspicious — anything
 matching `empty|client-only`. Everything else empty gets a warning.
 _Avoid_: ignored file, excluded module
+
+**Transport**:
+The loader option that names the
+[rule transport](../plugin-shared/CONTEXT.md) of the carrier setup: `graph` in a
+build, where rules arrive through the module graph, or `ledger` in dev, where
+they arrive through files on disk. It is absent in the PostCSS setup.
+_Avoid_: mode, strategy

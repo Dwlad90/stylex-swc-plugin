@@ -1,8 +1,11 @@
 /** The options of the Turbopack entry, and the checks of the carrier setup. */
 
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
+import { writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
+import type { CarrierLoaderOptions } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
@@ -20,8 +23,8 @@ export type StyleXTurbopackOptions = Omit<
    *
    * - `'postcss'`: `@stylexswc/postcss-plugin`, which you add to your PostCSS config.
    * - `'carrier'`: the loaders of this plugin, which write the CSS into the
-   *   carrier stylesheet. Needs Next.js 16.4 or later. Under development: the
-   *   loader that writes the CSS does not exist yet.
+   *   carrier stylesheet. Needs Next.js 16.4 or later. Under development: only
+   *   `next build` writes the CSS, not `next dev`.
    *
    * `useCSSLayers`, `carrierCss` and the options below have an effect only with
    * `'carrier'`.
@@ -60,8 +63,16 @@ function isSupportedNextVersion(version: string): boolean {
   return major === minimumMajor ? minor >= minimumMinor : major > minimumMajor;
 }
 
-/** Stops with an error if the carrier setup cannot work with these options. */
-function assertCarrierSetup({ loaderOrder = 'first', carrierCss }: StyleXTurbopackOptions): void {
+/** The stylesheet that gets the CSS if the user names no other one. */
+const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
+
+const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
+
+/** Stops with an error if the carrier setup cannot work here. */
+function assertCarrierSetup(
+  { loaderOrder = 'first' }: StyleXTurbopackOptions,
+  phase: string
+): void {
   if (!isSupportedNextVersion(nextPackage.version)) {
     throw new Error(
       `${PLUGIN_NAME}: cssExtraction: 'carrier' needs Next.js ${MINIMUM_NEXT_VERSION.join('.')} or later, but this project has ${nextPackage.version}. Update Next.js, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
@@ -76,38 +87,88 @@ function assertCarrierSetup({ loaderOrder = 'first', carrierCss }: StyleXTurbopa
     );
   }
 
-  if (carrierCss !== undefined) {
-    const carrierPath = path.resolve(carrierCss);
-
-    if (!statSync(carrierPath, { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(
-        `${PLUGIN_NAME}: the carrierCss file ${carrierPath} does not exist. A relative path starts at the directory where you run Next.js.`
-      );
-    }
+  // https://github.com/vercel/next.js/issues/103741
+  if (isBuild(phase) && process.platform === 'win32') {
+    throw new Error(
+      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not support next build on Windows, because of a defect in Next.js. Build on a different system, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
+    );
   }
 }
 
+/** The real path of the carrier stylesheet, which is the path that a loader gets. */
+function resolveCarrier(carrierCss: string | undefined): string {
+  // The application can have its own copy of the package. Its import then gives
+  // that copy, so the search starts in the project.
+  const carrierPath =
+    carrierCss === undefined
+      ? require.resolve(DEFAULT_CARRIER, { paths: [process.cwd(), __dirname] })
+      : path.resolve(carrierCss);
+
+  if (!statSync(carrierPath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(
+      `${PLUGIN_NAME}: the carrierCss file ${carrierPath} does not exist. A relative path starts at the directory where you run Next.js.`
+    );
+  }
+
+  return realpathSync(carrierPath);
+}
+
+/** Writes the gather module into the project, where Turbopack can import it. */
+function gather(projectDir: string, pageExtensions: string[] | undefined): string {
+  try {
+    return writeGatherModule({ projectDir, pageExtensions });
+  } catch (error) {
+    throw new Error(
+      `${PLUGIN_NAME}: cannot write to the project directory ${projectDir}. cssExtraction: 'carrier' keeps a generated file there.`,
+      { cause: error }
+    );
+  }
+}
+
+export interface CarrierSetup {
+  /** For the loader that compiles each module, and for the loader of the rules variants. */
+  moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
+  /** For the loader of the carrier stylesheet. Absent in dev, where it does not exist yet. */
+  carrierLoader?: CarrierLoaderOptions;
+}
+
 /**
- * Checks the options, and makes the options of the JavaScript loader.
+ * Checks the options, and makes the options of each loader.
  *
  * Turbopack keeps the result of a loader until its input or its options
  * change. The options thus have the versions, so that an upgrade runs each
- * loader again. They have no option that only the sheet needs, because a change
- * of such an option must not compile each module again.
+ * loader again. `useCSSLayers` and `carrierCss` are not in `moduleLoader`, so a
+ * change of one of them does not compile each module again.
  */
-export function carrierLoaderOptions(
+export function resolveCarrierSetup(
   options: StyleXTurbopackOptions,
   nextConfig: NextConfig,
   phase: string
-): Partial<StyleXTurbopackLoaderOptions> {
-  assertCarrierSetup(options);
+): CarrierSetup {
+  assertCarrierSetup(options, phase);
 
-  return {
-    rsOptions: options.rsOptions,
-    stylexImports: options.stylexImports,
-    transport: phase === PHASE_DEVELOPMENT_SERVER ? 'ledger' : 'graph',
-    distDir: path.resolve(nextConfig.distDir ?? '.next'),
+  const { rsOptions, stylexImports, carrierCss, useCSSLayers = false } = options;
+  const carrierPath = resolveCarrier(carrierCss);
+  const versions = {
     pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
     compilerVersion: versionOf('@stylexswc/rs-compiler'),
+  };
+
+  return {
+    moduleLoader: {
+      rsOptions,
+      stylexImports,
+      transport: isBuild(phase) ? 'graph' : 'ledger',
+      distDir: path.resolve(nextConfig.distDir ?? '.next'),
+      ...versions,
+    },
+    carrierLoader: isBuild(phase)
+      ? {
+          carrierPath,
+          gatherModule: gather(process.cwd(), nextConfig.pageExtensions),
+          sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
+          ...versions,
+        }
+      : undefined,
   };
 }

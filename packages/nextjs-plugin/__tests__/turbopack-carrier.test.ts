@@ -1,11 +1,23 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
   PHASE_DEVELOPMENT_SERVER,
+  PHASE_INFO,
   PHASE_PRODUCTION_BUILD,
   PHASE_PRODUCTION_SERVER,
+  PHASE_TEST,
 } from 'next/constants';
 import type {
   NextConfig,
@@ -19,6 +31,10 @@ import type { StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
 const GLOB = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+const ANY_FILE_GLOB = '{*}';
+const CARRIER_GLOB = '*.{css}';
+/** The globs of the plugin, in the order that a build applies them. */
+const BUILD_GLOBS = [ANY_FILE_GLOB, CARRIER_GLOB, GLOB];
 
 interface Manifest {
   version: string;
@@ -35,9 +51,12 @@ const versionOf = (name: string): string =>
 let projectDir: string;
 
 beforeEach(() => {
-  projectDir = mkdtempSync(path.join(tmpdir(), 'stylex-carrier-'));
+  // The temporary directory of macOS is a link, and the plugin gives real paths.
+  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-carrier-')));
   writeFileSync(path.join(projectDir, 'carrier.css'), '');
   vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
+  // A build with this setup stops on Windows, and these tests run there too.
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
   nextPackage.version = '16.4.0';
 });
 
@@ -60,11 +79,15 @@ const rulesOf = (config: NextConfig): Record<string, TurbopackRuleConfigCollecti
 const itemsAt = (config: NextConfig, glob: string): TurbopackRuleConfigItem[] =>
   [rulesOf(config)[glob]].flat() as TurbopackRuleConfigItem[];
 
-/** The options of the StyleX loader, which is in the first item. */
-function loaderOptions(config: NextConfig, glob = GLOB): Record<string, unknown> {
+/** The options of a loader of the plugin, which is in the first item. */
+function loaderOptions(
+  config: NextConfig,
+  glob = GLOB,
+  loaderPath = LOADER_PATH
+): Record<string, unknown> {
   const loader = itemsAt(config, glob)[0]?.loaders?.[0];
 
-  if (loader === undefined || typeof loader === 'string' || loader.loader !== LOADER_PATH) {
+  if (loader === undefined || typeof loader === 'string' || loader.loader !== loaderPath) {
     throw new Error(`No StyleX loader under the glob ${glob}`);
   }
 
@@ -178,14 +201,19 @@ describe('the checks of the carrier setup', () => {
     expect(select('postcss')).toBeTypeOf('object');
   });
 
-  // The server compiles nothing. Its container can have the build output only.
-  test('changes and checks nothing for the production server', () => {
-    const nextConfig = { reactStrictMode: true };
+  // Nothing is compiled in these phases. The container of a production server can
+  // have the build output only, and Jest can run on Windows.
+  test.each([PHASE_PRODUCTION_SERVER, PHASE_TEST, PHASE_INFO])(
+    'changes, checks and writes nothing in %s',
+    phase => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
 
-    expect(carrierConfig({ carrierCss: 'missing.css' }, nextConfig, PHASE_PRODUCTION_SERVER)).toBe(
-      nextConfig
-    );
-  });
+      const nextConfig = { reactStrictMode: true };
+
+      expect(carrierConfig({ carrierCss: 'missing.css' }, nextConfig, phase)).toBe(nextConfig);
+      expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+    }
+  );
 });
 
 describe('the loader options of the carrier setup', () => {
@@ -267,7 +295,7 @@ describe('the content condition of the carrier setup', () => {
     };
     const rules = rulesOf(carrierConfig({}, { turbopack: { rules: userRules } }));
 
-    expect(Object.keys(rules)).toEqual([GLOB, ...Object.keys(userRules)]);
+    expect(Object.keys(rules)).toEqual([...BUILD_GLOBS, ...Object.keys(userRules)]);
     expect(rules).toEqual({ ...rulesOf(carrierConfig()), ...userRules });
   });
 
@@ -277,7 +305,7 @@ describe('the content condition of the carrier setup', () => {
     const rules = rulesOf(carrierConfig({}, { turbopack: { rules: userRules } }));
 
     expect(rules[GLOB]).toEqual([stylexRule, 'short-form', { loaders: [] }]);
-    expect(Object.keys(rules)).toEqual([GLOB, '*']);
+    expect(Object.keys(rules)).toEqual([...BUILD_GLOBS, '*']);
   });
 
   test('does not change the config of the user', () => {
@@ -299,6 +327,120 @@ describe('the content condition of the carrier setup', () => {
 
     expect(config).toEqual(once);
   });
+});
+
+const VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
+const CARRIER_LOADER_PATH = '@stylexswc/turbopack-plugin/carrier-loader';
+
+describe('the rules that make the stylesheet in a build', () => {
+  const carrierOptions = (options?: CarrierOptions, nextConfig?: NextConfig) =>
+    loaderOptions(carrierConfig(options, nextConfig), CARRIER_GLOB, CARRIER_LOADER_PATH);
+
+  // If this rule had a different condition, no type or a later place, the code of
+  // the user could run in the loader process, or the build could never end.
+  test('answer each request for a rules variant, before all other rules', () => {
+    const config = carrierConfig({}, { turbopack: { rules: { '*': ['every-file'] } } });
+
+    expect(Object.keys(rulesOf(config))[0]).toBe(ANY_FILE_GLOB);
+    expect(itemsAt(config, ANY_FILE_GLOB)).toEqual([
+      {
+        condition: { query: '?stylexswc-rules' },
+        loaders: [{ loader: VARIANT_LOADER_PATH, options: loaderOptions(config) }],
+        type: 'ecmascript',
+      },
+    ]);
+  });
+
+  test('select the carrier by its full file name', () => {
+    writeFileSync(path.join(projectDir, 'my.(app)+.css'), '');
+
+    const config = carrierConfig({ carrierCss: 'my.(app)+.css' });
+    const condition = itemsAt(config, CARRIER_GLOB)[0]?.condition as { path: RegExp };
+
+    expect(condition.path.test('app/my.(app)+.css')).toBe(true);
+    expect(condition.path.test('my.(app)+.css')).toBe(true);
+    expect(condition.path.test('app/not-my.(app)+.css')).toBe(false);
+    expect(condition.path.test('app/myx(app)+.css')).toBe(false);
+  });
+
+  test('give the options of the sheet to the loader of the carrier only', () => {
+    expect(carrierOptions({ carrierCss: 'carrier.css', useCSSLayers: { prefix: 'app' } })).toEqual({
+      carrierPath: path.join(projectDir, 'carrier.css'),
+      gatherModule: path.join(projectDir, '.stylexswc', 'gather.js'),
+      sheetOptions: expect.objectContaining({ useLayers: { prefix: 'app' } }) as unknown,
+      pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
+      compilerVersion: versionOf('@stylexswc/rs-compiler'),
+    });
+  });
+
+  test('use the stylesheet of the plugin when the options name no other one', () => {
+    expect(carrierOptions().carrierPath).toBe(
+      realpathSync(require.resolve('@stylexswc/turbopack-plugin/stylex.css'))
+    );
+  });
+
+  // The import of the application gives this copy and not the one of the plugin.
+  test('prefer the copy of the default stylesheet that the project has', () => {
+    const copy = path.join(projectDir, 'node_modules', '@stylexswc', 'turbopack-plugin');
+
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(path.join(copy, 'stylex.css'), '');
+
+    expect(carrierOptions().carrierPath).toBe(path.join(copy, 'stylex.css'));
+  });
+
+  test('use the real path of a carrier that is a link', () => {
+    symlinkSync(path.join(projectDir, 'carrier.css'), path.join(projectDir, 'link.css'));
+
+    expect(carrierOptions({ carrierCss: 'link.css' }).carrierPath).toBe(
+      path.join(projectDir, 'carrier.css')
+    );
+  });
+
+  test('are absent in dev, and dev writes no file', () => {
+    const config = carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+
+    expect(Object.keys(rulesOf(config))).toEqual([GLOB]);
+    expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+  });
+});
+
+describe('the generated files', () => {
+  test('list the route files with the `pageExtensions` of the config', () => {
+    carrierConfig({}, { pageExtensions: ['page.tsx'] });
+
+    expect(readFileSync(path.join(projectDir, '.stylexswc', 'gather.js'), 'utf8')).toContain(
+      '.page.tsx"'
+    );
+  });
+
+  test('give an error that names the project when they cannot be written', () => {
+    // A file has the name of the directory, so the write fails for each user.
+    writeFileSync(path.join(projectDir, '.stylexswc'), '');
+
+    expect(() => carrierConfig()).toThrow(`cannot write to the project directory ${projectDir}`);
+  });
+
+  test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+    'give the same error for a project that is read-only',
+    () => {
+      chmodSync(projectDir, 0o555);
+
+      try {
+        expect(() => carrierConfig()).toThrow('cannot write to the project directory');
+      } finally {
+        chmodSync(projectDir, 0o755);
+      }
+    }
+  );
+});
+
+test('a build on Windows stops with an error, and dev does not', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+
+  expect(() => carrierConfig()).toThrow(/does not support next build on Windows/);
+  expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toThrow();
+  expect(readdirSync(projectDir)).toEqual(['carrier.css']);
 });
 
 test('the types refuse an unknown option', () => {

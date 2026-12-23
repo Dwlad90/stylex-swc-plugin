@@ -1,7 +1,11 @@
+import path from 'node:path';
+
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import { selectionPattern, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
-import { PHASE_PRODUCTION_SERVER } from 'next/constants';
+import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
+import { RULES_QUERY } from '@stylexswc/turbopack-plugin/carrier-setup';
+import { PHASE_INFO, PHASE_PRODUCTION_SERVER, PHASE_TEST } from 'next/constants';
 import type {
   NextConfig,
   TurbopackLoaderItem,
@@ -9,9 +13,15 @@ import type {
   TurbopackRuleConfigItem,
 } from 'next/dist/server/config-shared';
 
-import { PLUGIN_NAME, carrierLoaderOptions } from './turbopack-options';
+import { PLUGIN_NAME, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
-import { LOADER_PATH, addStyleXLoader, placeStyleXRule } from './turbopack-rules';
+import {
+  CARRIER_LOADER_PATH,
+  LOADER_PATH,
+  RULES_VARIANT_LOADER_PATH,
+  addStyleXLoader,
+  placeStyleXRule,
+} from './turbopack-rules';
 
 export type { StyleXTurbopackOptions } from './turbopack-options';
 
@@ -21,6 +31,18 @@ export type { StyleXTurbopackOptions } from './turbopack-options';
  * is compared with the path in the project.
  */
 const TRANSFORMABLE_GLOB = `*.{${INCLUDE_EXTENSIONS.join(',')}}`;
+
+/**
+ * `next start`, `next/jest` and `next info` read the config and compile nothing
+ * with Turbopack. The source files can be absent there.
+ */
+const PHASES_WITHOUT_COMPILE = new Set<string>([PHASE_PRODUCTION_SERVER, PHASE_TEST, PHASE_INFO]);
+
+/**
+ * One glob for every file. A user can have a rule for `*`, and that rule must stay
+ * in its place, so this glob has a different text.
+ */
+const ANY_FILE_GLOB = '{*}';
 
 /**
  * Writes the plugin options as JSON text.
@@ -51,8 +73,11 @@ const serializeLoaderOptions = (options: object): string => {
  * The write succeeded, which proves that the options hold only what JSON can
  * carry. The named type states that proof. It passes no check by.
  */
-const createStyleXLoader = (serializedOptions: string): TurbopackLoaderItem => ({
-  loader: LOADER_PATH,
+const createStyleXLoader = (
+  serializedOptions: string,
+  loader = LOADER_PATH
+): TurbopackLoaderItem => ({
+  loader,
   options: JSON.parse(serializedOptions) as TurbopackLoaderOptions,
 });
 
@@ -92,29 +117,61 @@ function withCarrierSetup(
     );
   }
 
-  const loaderOptions = carrierLoaderOptions(pluginOptions, nextConfig, phase);
-  const stylexRule: TurbopackRuleConfigItem = {
-    // Turbopack reads the pattern in its own process, so a module that the
-    // loader would only return costs no message to a loader process.
-    condition: {
-      content: selectionPattern(
-        withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
-      ),
-    },
-    loaders: [createStyleXLoader(serializeLoaderOptions(loaderOptions))],
-  };
+  const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
+  const moduleOptions = serializeLoaderOptions(moduleLoader);
+  const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
+    [
+      TRANSFORMABLE_GLOB,
+      {
+        // Turbopack reads the pattern in its own process, so a module that the
+        // loader would only return costs no message to a loader process.
+        condition: {
+          content: selectionPattern(
+            withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
+          ),
+        },
+        loaders: [createStyleXLoader(moduleOptions)],
+      },
+    ],
+  ];
+
+  if (carrierLoader !== undefined) {
+    const { base, ext } = path.parse(carrierLoader.carrierPath);
+
+    stylexRules.unshift(
+      // This rule must answer every request that has the query, and must be the
+      // first one. If no rule answered, the code of the user would run in the
+      // loader process. If the rule of the carrier answered, the carrier would
+      // wait for itself, and the build would never end. The `type` stops the
+      // rules after it.
+      [
+        ANY_FILE_GLOB,
+        {
+          condition: { query: RULES_QUERY },
+          loaders: [createStyleXLoader(moduleOptions, RULES_VARIANT_LOADER_PATH)],
+          type: 'ecmascript',
+        },
+      ],
+      [
+        `*.{${ext.slice(1)}}`,
+        {
+          condition: { path: new RegExp(`(?:^|/)${escapeRegExp(base)}$`) },
+          loaders: [createStyleXLoader(serializeLoaderOptions(carrierLoader), CARRIER_LOADER_PATH)],
+        },
+      ]
+    );
+  }
 
   return {
     ...nextConfig,
     turbopack: {
       ...nextConfig.turbopack,
-      // StyleX must read the source that the user wrote, so its rule is the
-      // first one.
-      rules: placeStyleXRule(
-        nextConfig.turbopack?.rules ?? {},
-        TRANSFORMABLE_GLOB,
-        stylexRule,
-        'first'
+      // StyleX must read the source that the user wrote, so its rules are before
+      // the rules of the user. Each one goes to the first place, so the last one
+      // that is placed is the first one that applies.
+      rules: stylexRules.reduceRight(
+        (rules, [glob, rule]) => placeStyleXRule(rules, glob, rule, 'first'),
+        nextConfig.turbopack?.rules ?? {}
       ),
     },
   };
@@ -154,8 +211,7 @@ function withStyleX(
     case 'carrier': {
       return (nextConfig = {}) =>
         phase =>
-          // `next start` compiles nothing, and the source files can be absent there.
-          phase === PHASE_PRODUCTION_SERVER
+          PHASES_WITHOUT_COMPILE.has(phase)
             ? nextConfig
             : withCarrierSetup(options, nextConfig, phase);
     }

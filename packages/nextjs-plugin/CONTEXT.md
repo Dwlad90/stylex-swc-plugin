@@ -31,7 +31,8 @@ The `carrierCss` option, naming which stylesheet the extracted CSS is appended
 to — the Next.js-side selection of
 [plugin-shared's carrier stylesheet](../plugin-shared/CONTEXT.md). Resolved to
 an absolute path once and shared by the CSS rule's `test` and the plugin, so the
-two cannot disagree. It defaults to the webpack plugin's copy.
+two cannot disagree. It defaults to the webpack plugin's copy, and on the
+Turbopack entry to the copy of the turbopack plugin.
 _Avoid_: output path, css entry
 
 **Turbopack entry**:
@@ -51,8 +52,8 @@ stylesheet. In the PostCSS setup, the default, it is
 [@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md). In the carrier setup
 it is the loaders of this plugin, which write into the
 [carrier stylesheet](../plugin-shared/CONTEXT.md). The carrier setup is not
-complete: its config is here, and the loader that writes the CSS is not. Its
-config wrapper returns a function, because only a function gets the Next.js
+complete: `next build` writes the CSS, and `next dev` does not. Its config
+wrapper returns a function, because only a function gets the Next.js
 phase, and the phase selects the
 [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
 `next build --debug-prerender` sets it to `development`. The StyleX rule of the

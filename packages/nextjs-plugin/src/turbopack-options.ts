@@ -5,7 +5,11 @@ import path from 'node:path';
 
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import { clearCompileMemo, writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
-import type { CarrierLoaderOptions } from '@stylexswc/turbopack-plugin/carrier-setup';
+import type {
+  CarrierLoaderOptions,
+  GatherModuleOptions,
+  RulesVariantLoaderOptions,
+} from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
@@ -32,11 +36,19 @@ export type StyleXTurbopackOptions = Omit<
    * @default 'postcss'
    */
   cssExtraction?: 'postcss' | 'carrier';
-  /** Packages whose StyleX goes into the sheet, in addition to `transpilePackages`. */
+  /**
+   * The names of packages whose StyleX goes into the sheet, in addition to
+   * `transpilePackages`. The packages that they import are not included.
+   */
   extractionPackages?: string[];
   /**
    * Globs of modules whose StyleX goes into the sheet, but that no route reaches
-   * through a static import.
+   * through an import with a constant path. Examples are a module that only a
+   * `require` call or `import(variable)` loads. A relative glob starts at the
+   * directory where you run Next.js. A `!` before a glob removes files.
+   *
+   * A glob does not go into a `node_modules` directory below its fixed part. For
+   * the directory `[id]`, write `*`, because `[id]` is a pattern for one character.
    */
   extractionRoots?: string[];
   /**
@@ -114,20 +126,22 @@ function resolveCarrier(carrierCss: string | undefined): string {
 }
 
 /** Writes the gather module into the project, where Turbopack can import it. */
-function gather(projectDir: string, pageExtensions: string[] | undefined): string {
+function gather(options: GatherModuleOptions): string {
   try {
-    return writeGatherModule({ projectDir, pageExtensions });
+    return writeGatherModule(options);
   } catch (error) {
     throw new Error(
-      `${PLUGIN_NAME}: cannot write to the project directory ${projectDir}. cssExtraction: 'carrier' keeps a generated file there.`,
+      `${PLUGIN_NAME}: cannot write to the project directory ${options.projectDir}. cssExtraction: 'carrier' keeps a generated file there.`,
       { cause: error }
     );
   }
 }
 
 export interface CarrierSetup {
-  /** For the loader that compiles each module, and for the loader of the rules variants. */
+  /** For the loader that compiles each module. */
   moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
+  /** For the loader of the rules variants. */
+  variantLoader: Partial<RulesVariantLoaderOptions>;
   /** For the loader of the carrier stylesheet. Absent in dev, where it does not exist yet. */
   carrierLoader?: CarrierLoaderOptions;
 }
@@ -137,7 +151,7 @@ export interface CarrierSetup {
  *
  * Turbopack keeps the result of a loader until its input or its options
  * change. The options thus have the versions, so that an upgrade runs each
- * loader again. `useCSSLayers` and `carrierCss` are not in `moduleLoader`, so a
+ * loader again. `moduleLoader` has no option that only the stylesheet needs, so a
  * change of one of them does not compile each module again.
  */
 export function resolveCarrierSetup(
@@ -153,6 +167,8 @@ export function resolveCarrierSetup(
     carrierCss,
     useCSSLayers = false,
     cleanBeforeBuild = false,
+    extractionPackages = [],
+    extractionRoots,
   } = options;
   const distDir = path.resolve(nextConfig.distDir ?? '.next');
   const carrierPath = resolveCarrier(carrierCss);
@@ -165,18 +181,28 @@ export function resolveCarrierSetup(
     clearCompileMemo(distDir);
   }
 
+  const moduleLoader: CarrierSetup['moduleLoader'] = {
+    rsOptions,
+    stylexImports,
+    transport: isBuild(phase) ? 'graph' : 'ledger',
+    distDir,
+    ...versions,
+  };
+
   return {
-    moduleLoader: {
-      rsOptions,
-      stylexImports,
-      transport: isBuild(phase) ? 'graph' : 'ledger',
-      distDir,
-      ...versions,
+    moduleLoader,
+    variantLoader: {
+      ...moduleLoader,
+      followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
     },
     carrierLoader: isBuild(phase)
       ? {
           carrierPath,
-          gatherModule: gather(process.cwd(), nextConfig.pageExtensions),
+          gatherModule: gather({
+            projectDir: process.cwd(),
+            pageExtensions: nextConfig.pageExtensions,
+            extractionRoots,
+          }),
           sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
           ...versions,
         }

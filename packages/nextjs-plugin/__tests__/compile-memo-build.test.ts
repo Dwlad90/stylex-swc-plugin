@@ -76,7 +76,13 @@ const ONE_RUN_EACH = {
   'skipped.js': 2,
 };
 /** The compiler reads the imports of these files in each build. */
-const NOT_SAVED = { 'plain.js': 1, 'route.js': 1, 'layout.js': 1 };
+const NOT_SAVED = {
+  'plain.js': 1,
+  'route.js': 1,
+  'layout.js': 1,
+  // The alias of the config makes this file a part of the application.
+  'stylex-runtime.js': 1,
+};
 
 describe('the compile memo', () => {
   test(

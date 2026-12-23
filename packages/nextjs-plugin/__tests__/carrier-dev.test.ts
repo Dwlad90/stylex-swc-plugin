@@ -20,7 +20,7 @@ import { BASE, PAGES_APP, marksIn, styled } from './carrier-project';
 import { LOG_ENVIRONMENT, compilerRuns, logFileOf, takeLogOf, threadsOf } from './compile-log';
 
 /** The first compile of a page is slow on a busy system. */
-const PAGE = { timeout: 20_000, interval: 100 };
+const PAGE = { timeout: 60_000, interval: 100 };
 
 /** The CSS that a page of the server gives to the browser. */
 async function cssOf({ address }: DevServer, route = '/'): Promise<string> {

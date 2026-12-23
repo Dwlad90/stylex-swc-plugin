@@ -103,6 +103,14 @@ carrier loader does not use it. If the same text comes back, Turbopack can use i
 cache and run no loader, and then the entry is correct again.
 _Avoid_: rule store, rule cache, manifest
 
+**Ledger id**:
+A random text in the rule ledger, which the config gives to each loader as an
+option. No loader uses it. A ledger that was deleted gets a new id, and Turbopack
+then runs each loader again, because its cache is only for the same options.
+Without the id, the cache would stay, no loader would write its entry, and the
+stylesheet would lose rules.
+_Avoid_: version, session id, hash
+
 **Change stamp**:
 The generated file `.stylexswc/stamp` in the root of the project, for dev. The
 loader gives it a new text when an entry of the rule ledger changes. Turbopack

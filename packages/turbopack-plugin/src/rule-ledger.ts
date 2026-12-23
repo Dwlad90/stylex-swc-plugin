@@ -21,6 +21,7 @@ import {
 } from './generated-files';
 
 const STAMP_NAME = 'stamp';
+const ID_NAME = 'id';
 
 /** What one module gives to the stylesheet. */
 export interface LedgerEntry {
@@ -57,6 +58,16 @@ export interface RuleLedger {
   changeStamp: string;
 }
 
+/** The ledger that a config gives to the loaders. */
+export interface OpenLedger extends RuleLedger {
+  /**
+   * A new text for each new ledger. No loader uses it. Turbopack keeps the result of a
+   * loader on the disk until its options change, and a ledger can be lost while that cache
+   * stays. The new id then runs each loader again, and each one writes its entry.
+   */
+  readonly ledgerId: string;
+}
+
 const ledgerDirectory = (distDir: string): string => stateDirectory(distDir, 'ledger');
 
 const isStoredEntry = (value: unknown): value is StoredEntry =>
@@ -89,13 +100,44 @@ function writeStamp(projectDir: string): string {
  * ledger is newer than the stamp. The stylesheet then does not have that entry, so the
  * stamp gets a new text.
  */
-export function createChangeStamp(projectDir: string, distDir: string): string {
+function createChangeStamp(projectDir: string, distDir: string): string {
   const changeStamp = path.join(createGeneratedDirectory(projectDir), STAMP_NAME);
   const stampTime = fileStateOf(changeStamp)?.changeTime;
   // The time of a directory changes when a file in it is written or removed.
   const ledgerTime = fileStateOf(ledgerDirectory(distDir))?.changeTime ?? 0;
 
   return stampTime === undefined || ledgerTime > stampTime ? writeStamp(projectDir) : changeStamp;
+}
+
+/**
+ * Reads the id of the ledger, or gives the ledger a new one. A loader makes the directory
+ * again if it was deleted, but not the id, so an incomplete ledger gets a new id too.
+ */
+function readOrCreateId(distDir: string): string {
+  const file = path.join(ledgerDirectory(distDir), ID_NAME);
+  const savedId = readIfPresent(file);
+
+  // The file can be empty if the system stopped during the write.
+  if (savedId) {
+    return savedId;
+  }
+
+  const id = randomUUID();
+
+  // Next.js can read the config in two processes together, for example when the server
+  // starts soon after a stop. One id is then not on the disk. The next start runs each
+  // loader one more time, and no style is lost.
+  writeGeneratedFile(file, id);
+
+  return id;
+}
+
+/** Opens the ledger of a project, or makes a new one if there is none. */
+export function openLedger(projectDir: string, distDir: string): OpenLedger {
+  // The id is first, because it makes the ledger newer than the stamp.
+  const ledgerId = readOrCreateId(distDir);
+
+  return { distDir, changeStamp: createChangeStamp(projectDir, distDir), ledgerId };
 }
 
 /**

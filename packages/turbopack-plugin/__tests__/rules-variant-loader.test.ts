@@ -2,8 +2,9 @@ import path from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
-import rulesVariantLoader from '../src/rules-variant-loader';
 import type { StyleXTurbopackLoaderOptions } from '../src/types';
+import { runRulesVariantLoader } from './run-rules-variant-loader';
+import type { Variant } from './run-rules-variant-loader';
 
 // The compiler compares `include` and `exclude` with the path from the directory
 // of the process.
@@ -13,15 +14,6 @@ const STYLES = [
   "export const styles = stylex.create({ root: { color: 'red' } });",
 ].join('\n');
 
-interface Variant {
-  /** The code of the variant. */
-  code: string;
-  /** The requests that it imports. */
-  requests: string[];
-  rules: unknown[];
-  warnings: string[];
-}
-
 interface Run {
   file?: string;
   options?: Partial<StyleXTurbopackLoaderOptions>;
@@ -29,44 +21,27 @@ interface Run {
   files?: Record<string, string>;
 }
 
-/** Runs the loader with a stand-in for the loader context of Turbopack. */
-async function runLoader(source: string | Buffer, run: Run = {}): Promise<Variant> {
-  const { file = 'module.js', options = {}, files = {} } = run;
-  const warnings: string[] = [];
-  const context = {
-    context: DIRECTORY,
+const runLoader = (
+  source: string | Buffer,
+  { file = 'module.js', options = {}, files = {} }: Run = {}
+): Promise<Variant> =>
+  runRulesVariantLoader(source, {
     resourcePath: path.join(DIRECTORY, file),
-    sourceMap: false,
-    getOptions: () => ({
+    options: {
       stylexImports: ['@stylexjs/stylex'],
       rsOptions: { dev: false, runtimeInjection: false },
       ...options,
-    }),
-    emitWarning: (warning: Error) => warnings.push(warning.message),
-    getResolve: () => (from: string, specifier: string) =>
-      specifier.includes('missing')
-        ? Promise.reject(new Error('not found'))
-        : Promise.resolve(
-            specifier.startsWith('.')
-              ? path.join(from, files[specifier] ?? `${specifier}.js`)
-              : path.join(DIRECTORY, 'node_modules', specifier, 'index.js')
-          ),
-  };
+    },
+    resolve: specifier => {
+      if (specifier.includes('missing')) {
+        return undefined;
+      }
 
-  const code = await rulesVariantLoader.call(
-    context as unknown as ThisParameterType<typeof rulesVariantLoader>,
-    source
-  );
-
-  return {
-    code,
-    warnings,
-    requests: Array.from(code.matchAll(/require\(("(?:[^"\\]|\\.)*")\)/g), match =>
-      String(JSON.parse(match[1] ?? ''))
-    ),
-    rules: JSON.parse(/^export const rules = ([^\n]*);$/m.exec(code)?.[1] ?? '') as unknown[],
-  };
-}
+      return specifier.startsWith('.')
+        ? path.join(DIRECTORY, files[specifier] ?? `${specifier}.js`)
+        : path.join(DIRECTORY, 'node_modules', specifier, 'index.js');
+    },
+  });
 
 describe('the rules variant of a module', () => {
   test('has the rules of the module and none of its code', async () => {

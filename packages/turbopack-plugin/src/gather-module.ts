@@ -157,6 +157,7 @@ export function writeGatherModule({
       `const modules = [${calls.map(call => call.modules).join(', ')}];`,
       `const unreadable = [${calls.map(call => call.unreadable).join(', ')}].flatMap(Object.keys);`,
       'export const rules = [];',
+      'export const warnings = [];',
       'export const imports = () => {',
       '  if (unreadable.length > 0) {',
       "    throw new Error(`StyleX cannot read ${unreadable[0].replace(/^\\.\\.\\//, '')}, because the path has a # or a ?. Change the name of the file or of the directory.`);",

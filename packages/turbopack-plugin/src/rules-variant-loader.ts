@@ -5,9 +5,12 @@ import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
+import { serverOnlyFileWarning, unlistedPackageWarning } from './absent-styles';
 import { compileModule } from './compile-module';
-import { isFollowed, isFollowedByName } from './followed-imports';
-import { resolveImports } from './resolve-imports';
+import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-imports';
+import { nearestPackageOf } from './package-of';
+import { resolveImports, serverResolveOptions } from './resolve-imports';
+import type { ResolvedImport } from './resolve-imports';
 import { printRulesVariant } from './rules-variant';
 import type { StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf, errorMessage, generateStyleXOutput, toRequest } from './utils';
@@ -19,7 +22,14 @@ export interface RulesVariantLoaderOptions extends StyleXTurbopackLoaderOptions 
 
 type Context = Pick<
   LoaderContext<RulesVariantLoaderOptions>,
-  'context' | 'emitWarning' | 'getOptions' | 'getResolve' | 'resourcePath' | 'sourceMap'
+  | 'addDependency'
+  | 'context'
+  | 'emitWarning'
+  | 'getOptions'
+  | 'getResolve'
+  | 'mode'
+  | 'resourcePath'
+  | 'sourceMap'
 >;
 
 /** What a rules variant needs from a compile. */
@@ -74,39 +84,113 @@ async function compile(
   }
 }
 
+/** Finds the files of the imports, for the browser and for the server. */
+async function findImportedFiles(
+  context: Context,
+  followedPackages: ReadonlySet<string>,
+  specifiers: readonly string[]
+): Promise<ResolvedImport[]> {
+  const forBrowser = await resolveImports(context, specifiers);
+  const serverSpecifiers = forBrowser
+    .filter(found => canHaveServerFile(context.resourcePath, found, followedPackages))
+    .map(({ specifier }) => specifier);
+
+  if (serverSpecifiers.length === 0) {
+    return forBrowser;
+  }
+
+  const forServer = await Promise.all(
+    serverResolveOptions(context.mode).map(options =>
+      resolveImports(context, serverSpecifiers, options)
+    )
+  );
+
+  return [...forBrowser, ...forServer.flat()];
+}
+
 /**
- * Makes the request for the rules variant of each import.
+ * Tells whether a rules variant can request a file. The request is always for the
+ * browser, so a `browser` map can replace the file, or remove it.
+ */
+async function canRequest(context: Context, file: string): Promise<boolean> {
+  if (!nearestPackageOf(file)?.hasBrowserMap) {
+    return true;
+  }
+
+  const [found] = await resolveImports(context, [toRequest(context.context, file)]);
+
+  return found?.file === file;
+}
+
+interface FollowedImports {
+  /** The requests for the rules variants of the imports. */
+  requests: string[];
+  /**
+   * The warnings about packages. Many modules can import one package, so the carrier
+   * loader gives each warning one time.
+   */
+  warnings: string[];
+}
+
+/**
+ * Makes the request for the rules variant of each import, and finds the imports whose
+ * styles the stylesheet does not get.
  *
  * It requests the file and not the specifier of the user. Turbopack loses the
  * query of a request that names a directory (it keeps it from Next.js 16.6), and
  * the real module would then run in the loader process.
  */
-async function variantRequests(
+async function followImports(
   context: Context,
+  loaderOptions: StyleXTurbopackLoaderOptions,
   followedPackages: ReadonlySet<string>,
   specifiers: readonly string[]
-): Promise<string[]> {
+): Promise<FollowedImports> {
   const requests: string[] = [];
+  const warnings = new Set<string>();
+  const missing = new Set(
+    // A different package can be absent, for example an optional one.
+    specifiers.filter(specifier => isFollowedByName(specifier, followedPackages))
+  );
 
-  for (const { specifier, file } of await resolveImports(context, specifiers)) {
-    if (file === undefined) {
-      // A different package can be absent, for example an optional one.
-      if (isFollowedByName(specifier, followedPackages)) {
-        context.emitWarning(
-          new Error(
-            `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet.`
-          )
-        );
-      }
-    } else if (
-      INCLUDE_REGEXP.test(file) &&
-      isFollowed(context.resourcePath, { specifier, file }, followedPackages)
-    ) {
+  for (const { specifier, file } of await findImportedFiles(
+    context,
+    followedPackages,
+    specifiers
+  )) {
+    if (file !== undefined) {
+      missing.delete(specifier);
+    }
+
+    if (file === undefined || !INCLUDE_REGEXP.test(file)) {
+      continue;
+    }
+
+    let warning: string | undefined;
+
+    // The process keeps the answers about a file, so there is little to wait for.
+    if (!isFollowed(context.resourcePath, { specifier, file }, followedPackages)) {
+      warning = await unlistedPackageWarning(context, loaderOptions, { specifier, file });
+    } else if (await canRequest(context, file)) {
       requests.push(toRequest(context.context, file));
+    } else {
+      warning = await serverOnlyFileWarning(context, loaderOptions, file);
+    }
+
+    if (warning !== undefined) {
+      warnings.add(warning);
     }
   }
 
-  return requests;
+  for (const specifier of missing) {
+    context.emitWarning(
+      new Error(
+        `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet.`
+      )
+    );
+  }
+
+  return { requests, warnings: Array.from(warnings) };
 }
 
 export default async function rulesVariantLoader(
@@ -130,8 +214,12 @@ export default async function rulesVariantLoader(
   const { followedPackages, ...loaderOptions } = this.getOptions();
   const { imports = [], metadata } = await compile(this, loaderOptions, source.toString());
 
-  return printRulesVariant(
-    metadata?.stylex,
-    await variantRequests(this, new Set(followedPackages), imports)
+  const { requests, warnings } = await followImports(
+    this,
+    loaderOptions,
+    new Set(followedPackages),
+    imports
   );
+
+  return printRulesVariant(metadata?.stylex, requests, warnings);
 }

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import rulesVariantLoader from '../src/rules-variant-loader';
+import { runRulesVariantLoader } from './run-rules-variant-loader';
 
 /** Has the application in `app` and other packages beside it. */
 let workspace: string;
@@ -16,8 +16,8 @@ const write = (name: string, text: string): void => {
   writeFileSync(file, text);
 };
 
-const writePackage = (directory: string, name?: unknown): void => {
-  write(`${directory}/package.json`, JSON.stringify({ name, type: 'module' }));
+const writePackage = (directory: string, name?: unknown, more: object = {}): void => {
+  write(`${directory}/package.json`, JSON.stringify({ name, type: 'module', ...more }));
 };
 
 beforeEach(() => {
@@ -38,42 +38,58 @@ interface Followed {
   warnings: string[];
 }
 
+const STYLED =
+  "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ root: { color: 'red' } });";
+
+/** The message for a package with styles that is in no list. */
+const notInList = (name: string): string =>
+  `The package "${name}" has styles that are not in the stylesheet. Add the package to extractionPackages.`;
+
+interface Options {
+  followedPackages?: string[];
+  /** The module that has the import. */
+  importer?: string;
+  /** What the import resolves to on the server, by the first condition that matches. */
+  serverFiles?: Record<string, string>;
+}
+
 /**
- * Runs the loader on a module with one import, with a stand-in for the loader
- * context of Turbopack.
+ * Runs the loader on a module with one import.
  *
  * @param file - What the import resolves to. Absent if there is no such file.
- * @param importer - The module that has the import.
  */
 async function follow(
   specifier: string,
   file?: string,
-  { followedPackages = ['ui', '@scope/theme'], importer = 'app/page.js' } = {}
+  {
+    followedPackages = ['ui', '@scope/theme'],
+    importer = 'app/page.js',
+    serverFiles = {},
+  }: Options = {}
 ): Promise<Followed> {
-  const warnings: string[] = [];
   const resourcePath = path.join(workspace, importer);
-  const context = {
-    context: path.dirname(resourcePath),
-    resourcePath,
-    sourceMap: false,
-    getOptions: () => ({ rsOptions: { dev: false }, followedPackages }),
-    emitWarning: (warning: Error) => warnings.push(warning.message),
-    getResolve: () => () =>
-      file === undefined
-        ? Promise.reject(new Error('not found'))
-        : Promise.resolve(path.join(workspace, file)),
-  };
-  const code = await rulesVariantLoader.call(
-    context as unknown as ThisParameterType<typeof rulesVariantLoader>,
-    `import ${JSON.stringify(specifier)};`
+  const { requests, warnings } = await runRulesVariantLoader(
+    `import ${JSON.stringify(specifier)};`,
+    {
+      resourcePath,
+      options: { rsOptions: { dev: false }, followedPackages },
+      resolve: (_specifier, conditionNames = []) => {
+        const condition = conditionNames.find(name => name in serverFiles);
+        const found = condition === undefined ? file : serverFiles[condition];
+
+        return found === undefined ? undefined : path.join(workspace, found);
+      },
+    }
   );
+  const directory = path.dirname(resourcePath);
 
   return {
     warnings,
-    files: Array.from(
-      code.matchAll(/require\("([^"?]+)\?stylexswc-rules"\)/g),
-      ([, request = '']) =>
-        path.relative(workspace, path.resolve(context.context, request)).split(path.sep).join('/')
+    files: requests.map(request =>
+      path
+        .relative(workspace, path.resolve(directory, request.replace('?stylexswc-rules', '')))
+        .split(path.sep)
+        .join('/')
     ),
   };
 }
@@ -141,6 +157,109 @@ describe('the imports whose rules are in the stylesheet', () => {
     expect((await follow('#own', 'node_modules/ui/own.js', { importer })).files).toEqual([
       'node_modules/ui/own.js',
     ]);
+  });
+
+  test('add each file that the server gets from a package', async () => {
+    writePackage('node_modules/ui', 'ui');
+
+    const serverFiles = {
+      'react-server': 'node_modules/ui/react-server.js',
+      node: 'node_modules/ui/node.js',
+    };
+
+    expect((await follow('ui', 'node_modules/ui/browser.js', { serverFiles })).files).toEqual([
+      'node_modules/ui/browser.js',
+      'node_modules/ui/node.js',
+      'node_modules/ui/react-server.js',
+    ]);
+    // The package has no file for the browser.
+    expect(await follow('ui', undefined, { serverFiles })).toEqual({
+      files: ['node_modules/ui/node.js', 'node_modules/ui/react-server.js'],
+      warnings: [],
+    });
+  });
+
+  test.each(['./a', '@/a'])(
+    'add one file for %s, which no package.json changes',
+    async specifier => {
+      const serverFiles = { node: 'app/server.js' };
+
+      expect((await follow(specifier, 'app/a.js', { serverFiles })).files).toEqual(['app/a.js']);
+    }
+  );
+
+  // For example a directory whose `package.json` has a `main` and a `browser` field.
+  test('add the server file of a relative import of a different package', async () => {
+    writePackage('app/button');
+
+    expect(
+      (
+        await follow('./button', 'app/button/browser.js', {
+          serverFiles: { node: 'app/button/main.js' },
+        })
+      ).files
+    ).toEqual(['app/button/browser.js', 'app/button/main.js']);
+  });
+
+  // Turbopack gives the browser file for each request from a stylesheet.
+  test.each([
+    ['has styles', STYLED, [expect.stringContaining('ui/a.js can be absent from the stylesheet')]],
+    ['has no styles', 'export const a = 1;', []],
+  ])('do not request a file that the `browser` field replaces and that %s', async (...row) => {
+    const [, source, warnings] = row;
+
+    writePackage('node_modules/ui', 'ui', { browser: { './a.js': './b.js' } });
+    write('node_modules/ui/a.js', source);
+
+    expect(
+      await follow('./a.js', 'node_modules/ui/b.js', {
+        importer: 'node_modules/ui/index.js',
+        serverFiles: { node: 'node_modules/ui/a.js' },
+      })
+    ).toEqual({ files: ['node_modules/ui/b.js'], warnings });
+  });
+
+  test('name a package that has no package.json by its directory', async () => {
+    const file = 'node_modules/legacy/index.js';
+
+    write(file, STYLED);
+
+    expect((await follow('legacy', file)).warnings).toEqual([notInList('legacy')]);
+  });
+
+  test.each([
+    ['a style', 'create({ root: { color: "red" } })'],
+    ['a token', 'defineVars({ ink: "red" })'],
+    ['a constant', 'defineConsts({ wide: "@media (min-width: 1px)" })'],
+  ])('give a warning for a package with %s that is in no list', async (_title, call) => {
+    const file = 'node_modules/other/dist/part.stylex.js';
+
+    writePackage('node_modules/other', 'other');
+    writePackage('node_modules/other/dist');
+    write(file, `import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.${call};`);
+
+    // An alias does not hide the name of the package.
+    for (const specifier of ['other/part.stylex', 'compat']) {
+      expect(await follow(specifier, file)).toEqual({ files: [], warnings: [notInList('other')] });
+    }
+  });
+
+  test.each([
+    [
+      'only uses class names',
+      "import * as s from '@stylexjs/stylex'; export const p = s.props({});",
+    ],
+    ['does not use StyleX', 'export const a = 1;'],
+    ['has code that StyleX cannot read', "import '@stylexjs/stylex'; this is not JavaScript"],
+    ['is empty', ''],
+  ])('give no warning for a package in no list that %s', async (_title, text) => {
+    writePackage('node_modules/other', 'other');
+    write('node_modules/other/index.js', text);
+
+    expect(await follow('other', 'node_modules/other/index.js')).toEqual({
+      files: [],
+      warnings: [],
+    });
   });
 
   // For example `{ "type": "module" }` beside the ES modules of a package.

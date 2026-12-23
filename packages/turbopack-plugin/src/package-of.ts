@@ -8,6 +8,8 @@ interface Package {
   readonly directory: string;
   /** Absent in a `package.json` that only has settings, such as `{ "type": "module" }`. */
   readonly name?: string;
+  /** Whether the `browser` field gives the browser a different file for some imports. */
+  readonly hasBrowserMap: boolean;
 }
 
 /** A process runs loaders for one build only, so an answer stays correct. */
@@ -25,11 +27,13 @@ function packageOfDirectory(directory: string): Package | undefined {
   try {
     const manifest = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8')) as {
       name?: unknown;
+      browser?: unknown;
     } | null;
 
     found = {
       directory,
       name: typeof manifest?.name === 'string' ? manifest.name : undefined,
+      hasBrowserMap: typeof manifest?.browser === 'object' && manifest.browser !== null,
     };
   } catch {
     found = parent === directory ? undefined : packageOfDirectory(parent);
@@ -40,16 +44,20 @@ function packageOfDirectory(directory: string): Package | undefined {
   return found;
 }
 
+/** The package with the nearest `package.json`, which can have no name. */
+export const nearestPackageOf = (file: string): Package | undefined =>
+  packageOfDirectory(path.dirname(file));
+
 /** A text that changes when the package of a file changes its name or its place. */
 export function packageOf(file: string): string {
-  const found = packageOfDirectory(path.dirname(file));
+  const found = nearestPackageOf(file);
 
   return found === undefined ? '' : JSON.stringify([found.directory, found.name]);
 }
 
 /** The nearest package of a file that has a name. */
 export function namedPackageOf(file: string): Package | undefined {
-  let found = packageOfDirectory(path.dirname(file));
+  let found = nearestPackageOf(file);
 
   while (found !== undefined && found.name === undefined) {
     const parent = path.dirname(found.directory);

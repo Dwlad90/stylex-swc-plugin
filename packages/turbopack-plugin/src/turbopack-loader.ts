@@ -4,6 +4,7 @@ import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
 import { PLUGIN_NAME } from './constants';
+import { recordEntry } from './rule-ledger';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
@@ -40,12 +41,22 @@ export default async function stylexTurbopackLoader(
       return callback(null, stringifiedInputCode, inputSourceMap);
     }
 
-    const { code, map, metadata } = await compileModule(
+    const { code, map, metadata, tokenFiles } = await compileModule(
       this,
       options,
       stringifiedInputCode,
       inputSourceMap
     );
+
+    const { distDir, changeStamp } = options;
+
+    // Only the ledger transport has a change stamp.
+    if (distDir !== undefined && changeStamp !== undefined) {
+      recordEntry(
+        { distDir, changeStamp },
+        { file: this.resourcePath, rules: metadata?.stylex ?? [], tokenFiles }
+      );
+    }
 
     // If metadata.stylex doesn't exist at all, we only need to return the transformed code
     if (

@@ -6,6 +6,7 @@ import type { LoaderContext } from 'webpack';
 import { memoizeCompile } from './compile-memo';
 import { packageOf } from './package-of';
 import { resolveImports } from './resolve-imports';
+import type { ResolvedImport } from './resolve-imports';
 import type { SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf, generateStyleXOutput } from './utils';
 
@@ -27,16 +28,19 @@ async function resolveTokenFiles(
   loader: Context,
   options: Partial<StyleXOptions>,
   imports: readonly string[] = []
-): Promise<Array<string | undefined>> {
+): Promise<ResolvedImport[]> {
   const extension = options.unstable_moduleResolution?.themeFileExtension ?? '.stylex';
-  // The compiler looks at the end of the specifier. Here, one more match only
-  // costs time.
+  // The compiler looks at the end of the specifier. One more match here only costs time,
+  // or adds rules to the sheet of dev that no element uses.
   const tokenImports = imports.filter(
     specifier => specifier.includes(extension) || specifier.includes('.transformed')
   );
 
-  return (await resolveImports(loader, tokenImports)).map(({ file }) => file);
+  return resolveImports(loader, tokenImports);
 }
+
+const filesOf = (imports: readonly ResolvedImport[]): string[] =>
+  imports.flatMap(({ file }) => file ?? []);
 
 /**
  * Tells whether the result depends only on what the compile memo knows.
@@ -47,35 +51,41 @@ async function resolveTokenFiles(
 const canBeSaved = ({ swcPlugins, propertyValidationMode }: Partial<StyleXOptions>): boolean =>
   !swcPlugins?.length && propertyValidationMode !== 'warn';
 
+/** The result of the compiler, and what the ledger transport needs to know. */
+export interface CompiledModule extends StyleXTransformResult {
+  /** The absolute path of each token file that the module imports. Empty in the PostCSS setup. */
+  tokenFiles: string[];
+}
+
 /**
- * Compiles a module. In a build with the carrier setup, all loaders share one result.
+ * Compiles a module. In the carrier setup, all loaders share one result.
  *
  * @param loaderOptions - Each loader must give the same options, because a saved
  *   result is only for the options that made it.
  */
 export async function compileModule(
   loader: Context,
-  loaderOptions: StyleXTurbopackLoaderOptions,
+  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
   source: string,
   inputSourceMap?: SourceMap
-): Promise<StyleXTransformResult> {
+): Promise<CompiledModule> {
   const { resourcePath, sourceMap } = loader;
   const { transport, distDir } = loaderOptions;
   const options = compilerOptionsOf(loaderOptions);
   const compile = (withSourceMap?: boolean): StyleXTransformResult =>
     generateStyleXOutput(resourcePath, source, options, inputSourceMap, withSourceMap);
 
-  if (transport !== 'graph' || distDir === undefined || !canBeSaved(options)) {
+  if (transport === undefined || distDir === undefined || !canBeSaved(options)) {
     const result = compile(sourceMap);
+    const tokenImports =
+      transport === undefined ? [] : await resolveTokenFiles(loader, options, result.imports);
 
-    if (transport !== undefined) {
-      await resolveTokenFiles(loader, options, result.imports);
-    }
-
-    return result;
+    return { ...result, tokenFiles: filesOf(tokenImports) };
   }
 
-  // In one build, the server can ask for a source map and the client not. The map
+  let tokenImports: ResolvedImport[] = [];
+
+  // In one run of Next.js, the server can ask for a source map and the client not. The map
   // changes no other field, so all contexts share one result that has it.
   const { map, ...result } = await memoizeCompile({
     distDir,
@@ -84,16 +94,19 @@ export async function compileModule(
     // the default of a source map option from NODE_ENV.
     inputs: [source, inputSourceMap, loaderOptions, process.cwd(), process.env.NODE_ENV],
     dependenciesOf: async ({ imports }) => {
-      const files = await resolveTokenFiles(loader, options, imports);
+      // The last call is for the result that `memoizeCompile` returns.
+      tokenImports = await resolveTokenFiles(loader, options, imports);
 
       return JSON.stringify([
         packageOf(resourcePath),
-        ...files.map(file => file !== undefined && [file, packageOf(file)]),
+        ...tokenImports.map(({ file }) => file !== undefined && [file, packageOf(file)]),
       ]);
     },
     compile,
   });
   const isMapWanted = sourceMap !== false || options.sourceMap !== undefined;
 
-  return isMapWanted ? { ...result, map } : result;
+  const compiled = { ...result, tokenFiles: filesOf(tokenImports) };
+
+  return isMapWanted ? { ...compiled, map } : compiled;
 }

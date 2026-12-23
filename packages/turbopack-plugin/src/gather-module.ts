@@ -15,14 +15,7 @@ import path from 'node:path';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 
 import { RULES_QUERY } from './constants';
-import { writeGeneratedFile } from './generated-files';
-
-/**
- * The directory of the generated files, in the root of the project.
- *
- * It cannot be in `.next`: Turbopack does not read modules from there.
- */
-const GENERATED_DIRECTORY = '.stylexswc';
+import { createGeneratedDirectory, writeGeneratedFile } from './generated-files';
 
 /**
  * The files of the App Router that can render an element, without extension.
@@ -118,17 +111,13 @@ function printGlobCalls(
   };
 }
 
-/**
- * Writes the gather module and returns its path.
- *
- * The directory ignores itself in git, so the user has nothing to add.
- */
+/** Writes the gather module and returns its path. */
 export function writeGatherModule({
   projectDir,
   pageExtensions = DEFAULT_PAGE_EXTENSIONS,
   extractionRoots = [],
 }: GatherModuleOptions): string {
-  const directory = path.join(projectDir, GENERATED_DIRECTORY);
+  const directory = createGeneratedDirectory(projectDir);
   const gatherModule = path.join(directory, 'gather.js');
 
   /** Turbopack needs a pattern that starts at the module, with `/` in it. */
@@ -157,7 +146,6 @@ export function writeGatherModule({
       return { glob, modules, unreadable };
     });
 
-  writeGeneratedFile(path.join(directory, '.gitignore'), '*\n');
   writeGeneratedFile(
     gatherModule,
     [

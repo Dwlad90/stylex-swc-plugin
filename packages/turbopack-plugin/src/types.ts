@@ -12,7 +12,16 @@ export type SourceMap = AsyncFnParams['2'];
  */
 export type RuleTransport = 'graph' | 'ledger';
 
-export type StyleXTurbopackLoaderOptions = {
+/**
+ * No loader reads these. A new version changes the options, so Turbopack runs
+ * each loader again.
+ */
+export interface LoaderVersions {
+  pluginVersion?: string;
+  compilerVersion?: string;
+}
+
+export type StyleXTurbopackLoaderOptions = LoaderVersions & {
   stylexImports: StyleXOptions['importSources'];
   rsOptions: Partial<StyleXOptions>;
   /** Absent if PostCSS extracts the CSS. */
@@ -22,8 +31,4 @@ export type StyleXTurbopackLoaderOptions = {
    * state. In dev, Next.js writes its own output to `dev` inside this directory.
    */
   distDir?: string;
-  /** Not read. A new version changes the options, so Turbopack runs each loader again. */
-  pluginVersion?: string;
-  /** Not read, for the same reason as `pluginVersion`. */
-  compilerVersion?: string;
 };

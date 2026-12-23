@@ -4,7 +4,9 @@
   "version": "0.20.3-rc.1",
   "private": false,
   "license": "MIT",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -16,6 +18,22 @@
       "import": "./dist/turbopack-loader.js",
       "require": "./dist/turbopack-loader.js"
     },
+    "./rules-variant-loader": {
+      "types": "./dist/rules-variant-loader.d.ts",
+      "import": "./dist/rules-variant-loader.js",
+      "require": "./dist/rules-variant-loader.js"
+    },
+    "./carrier-loader": {
+      "types": "./dist/carrier-loader.d.ts",
+      "import": "./dist/carrier-loader.js",
+      "require": "./dist/carrier-loader.js"
+    },
+    "./carrier-setup": {
+      "types": "./dist/carrier-setup.d.ts",
+      "import": "./dist/carrier-setup.js",
+      "require": "./dist/carrier-setup.js"
+    },
+    "./stylex.css": "./dist/stylex.css",
     "./package.json": "./package.json"
   },
   "files": [

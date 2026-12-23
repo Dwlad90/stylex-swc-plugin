@@ -1,0 +1,10 @@
+/*
+ * StyleX carrier stylesheet - @stylexswc/turbopack-plugin
+ *
+ * Import this file once at your application entrypoint:
+ *
+ *   import '@stylexswc/turbopack-plugin/stylex.css';
+ *
+ * With `cssExtraction: 'carrier'` in @stylexswc/nextjs-plugin/turbopack, the
+ * extracted StyleX CSS comes after the content of this file.
+ */

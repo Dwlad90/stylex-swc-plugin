@@ -1,16 +1,17 @@
 # @stylexswc/turbopack-plugin
 
-A Turbopack loader. Turbopack runs no plugin lifecycle, so nothing here emits
-CSS: the loader transforms the module and returns it, and the stylesheet is
-produced separately by
-[@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md).
+The Turbopack loaders. Turbopack runs no plugin lifecycle, so the loader of a
+module cannot emit CSS: it transforms the module and returns it. The stylesheet
+comes from [@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md), or, in a
+build with the [carrier setup](../nextjs-plugin/CONTEXT.md), from the carrier
+loader of this package.
 
 ## Language
 
 **Loader**:
 The function Turbopack calls per module, exported from its own entry point. It
-is the whole integration — there is nowhere to emit a stylesheet from, so
-extracted metadata is logged and dropped. The package's main export is a plugin
+has nowhere to emit a stylesheet from, so extracted metadata is logged and
+dropped. The package's main export is a plugin
 that throws, since Turbopack runs no webpack plugin.
 _Avoid_: plugin, transformer, hook
 
@@ -29,7 +30,8 @@ _Avoid_: filter, include check, guard
 
 **Skip-warn resource**:
 A resource whose empty input is expected rather than suspicious — anything
-matching `empty|client-only`. Everything else empty gets a warning.
+matching `empty|client-only`. Everything else empty gets a warning in the
+carrier setup. The PostCSS setup has no logger.
 _Avoid_: ignored file, excluded module
 
 **Transport**:
@@ -38,3 +40,23 @@ The loader option that names the
 build, where rules arrive through the module graph, or `ledger` in dev, where
 they arrive through files on disk. It is absent in the PostCSS setup.
 _Avoid_: mode, strategy
+
+**Rules variant**:
+The second form of a source module, which a request with the `?stylexswc-rules`
+query gets. It has the rules of the module and the rules variants of its
+imports, and no code of the user. Its loader requests the resolved file of each
+import and not the specifier of the user, because Turbopack before 16.6 loses
+the query of a request for a directory.
+_Avoid_: virtual module, rules module, shadow module
+
+**Gather module**:
+The generated file `.stylexswc/gather.js` in the root of the project. It lists
+the route files and requests the rules variant of each one, so it is the start
+of the rules graph. The directory ignores itself in git.
+_Avoid_: entry file, manifest, registry
+
+**Carrier loader**:
+The loader on the [carrier stylesheet](../plugin-shared/CONTEXT.md). It imports
+the gather module, collects the rules of each module that a route reaches, and
+puts the sheet after the content of the carrier.
+_Avoid_: CSS loader, sheet plugin

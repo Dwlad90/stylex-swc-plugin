@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { beforeAll, describe, expect, test } from 'vitest';
 
-import { BUILD_TEST_TIMEOUT, buildProject } from './build-project';
+import { BUILD_TEST_TIMEOUT, assertBuilt, buildProject } from './build-project';
 import type { BuildResult } from './build-project';
 import { BASE, LAYOUT, emittedCss, marksIn, styled } from './carrier-project';
 
@@ -74,9 +74,7 @@ describe('a build with the carrier setup', () => {
         'modules/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
       },
       result => {
-        if (!result.succeeded) {
-          throw new Error(result.output);
-        }
+        assertBuilt(result);
 
         css = emittedCss(result);
         sideEffects = readFileSync(path.join(result.projectDir, 'side-effects.log'), 'utf8');

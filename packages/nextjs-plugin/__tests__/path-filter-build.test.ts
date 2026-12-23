@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
-import { BUILD_TEST_TIMEOUT, buildProject } from './build-project';
+import { BUILD_TEST_TIMEOUT, assertBuilt, buildProject } from './build-project';
 import type { ProjectFiles } from './build-project';
 import { BASE, emittedCss, marksIn, styled } from './carrier-project';
 
@@ -63,9 +63,7 @@ describe.concurrent.each([
         'carrier',
         { ...FILES, 'next.config.ts': configOf(cssExtraction) },
         result => {
-          if (!result.succeeded) {
-            throw new Error(result.output);
-          }
+          assertBuilt(result);
 
           const page = path.join(result.projectDir, '.next', 'server', 'app', 'index.html');
           const skipped = readFileSync(page, 'utf8').match(/class="not-compiled-\d/g);

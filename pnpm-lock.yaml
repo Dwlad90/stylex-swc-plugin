@@ -2589,6 +2589,12 @@ importers:
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
+      autoprefixer:
+        specifier: catalog:runtime
+        version: 10.7.1(postcss@8.5.34)
+      lightningcss:
+        specifier: catalog:runtime
+        version: 1.33.0
       next:
         specifier: catalog:frameworks
         version: 16.4.6(@babel/core@8.1.0)(@playwright/test@1.66.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

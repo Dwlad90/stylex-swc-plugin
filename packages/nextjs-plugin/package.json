@@ -56,6 +56,8 @@
     "@babel/core": "catalog:bundlers",
     "@stylexswc/typescript-config": "catalog:internal",
     "@types/node": "catalog:types",
+    "autoprefixer": "catalog:runtime",
+    "lightningcss": "catalog:runtime",
     "next": "catalog:frameworks",
     "postcss": "catalog:runtime",
     "react": "catalog:frameworks",

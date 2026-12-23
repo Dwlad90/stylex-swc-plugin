@@ -25,6 +25,9 @@ export interface Link {
 /** The text or the link of each file of a project, by path with `/` separators. */
 export type ProjectFiles = Record<string, string | Link>;
 
+/** The bundler that `next build` uses. */
+export type Bundler = 'turbopack' | 'webpack';
+
 /** More environment variables of a build. */
 export type BuildEnvironment = Record<string, string>;
 
@@ -38,19 +41,40 @@ export interface BuildResult {
   rebuild: () => Promise<BuildResult>;
 }
 
+export interface BuildOptions {
+  environment?: BuildEnvironment;
+  /** The default is `turbopack`. */
+  bundler?: Bundler;
+}
+
+/** Writes the files into a project. A text file replaces the file that exists. */
+export function writeFiles(projectDir: string, files: ProjectFiles): void {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(projectDir, name);
+
+    mkdirSync(path.dirname(file), { recursive: true });
+
+    if (typeof content === 'string') {
+      writeFileSync(file, content);
+    } else {
+      symlinkSync(content.linkTo, file, 'dir');
+    }
+  }
+}
+
 /**
  * Runs `next build` on a new project, and always deletes the project.
  *
  * @param fixture - The directory in `__fixtures__` that the project starts from.
  * @param files - More files of the project.
  * @param inspect - Reads what the build made.
- * @param environment - More environment variables of the build.
+ * @param options - How the build runs.
  */
 export async function buildProject<T>(
   fixture: string,
   files: ProjectFiles,
   inspect: (result: BuildResult) => T | Promise<T>,
-  environment: BuildEnvironment = {}
+  options: BuildOptions = {}
 ): Promise<T> {
   // The project must be inside this package, so that Next.js is found from it.
   const projectDir = mkdtempSync(path.join(FIXTURES, '.build-'));
@@ -58,22 +82,12 @@ export async function buildProject<T>(
   try {
     cpSync(path.join(FIXTURES, fixture), projectDir, { recursive: true });
 
-    for (const [name, content] of Object.entries(files)) {
-      const file = path.join(projectDir, name);
-
-      mkdirSync(path.dirname(file), { recursive: true });
-
-      if (typeof content === 'string') {
-        writeFileSync(file, content);
-      } else {
-        symlinkSync(content.linkTo, file, 'dir');
-      }
-    }
+    writeFiles(projectDir, files);
 
     const build = async (): Promise<BuildResult> => ({
       projectDir,
       rebuild: build,
-      ...(await runBuild(projectDir, environment)),
+      ...(await runBuild(projectDir, options)),
     });
 
     return await inspect(await build());
@@ -83,15 +97,22 @@ export async function buildProject<T>(
   }
 }
 
+/** Stops the test with the output of the build if the build failed. */
+export function assertBuilt({ succeeded, output }: BuildResult): void {
+  if (!succeeded) {
+    throw new Error(output);
+  }
+}
+
 /** Runs `next build` one time in a project that exists. */
 async function runBuild(
   cwd: string,
-  environment: BuildEnvironment
+  { environment, bundler = 'turbopack' }: BuildOptions
 ): Promise<Pick<BuildResult, 'output' | 'succeeded'>> {
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
-      [require.resolve('next/dist/bin/next'), 'build', '--turbopack'],
+      [require.resolve('next/dist/bin/next'), 'build', `--${bundler}`],
       {
         cwd,
         timeout: BUILD_TEST_TIMEOUT - 10_000,
@@ -178,12 +199,10 @@ export async function buildAndCountRuns(
     ].join('\n'),
   };
 
-  return buildProject('loader-runs', files, ({ projectDir, output, succeeded }) => {
-    if (!succeeded) {
-      throw new Error(output);
-    }
+  return buildProject('loader-runs', files, result => {
+    assertBuilt(result);
 
-    return readFileSync(path.join(projectDir, 'runs.log'), 'utf8')
+    return readFileSync(path.join(result.projectDir, 'runs.log'), 'utf8')
       .split('\n')
       .map(line => {
         const [loader = '', module = ''] = line.split(' ');

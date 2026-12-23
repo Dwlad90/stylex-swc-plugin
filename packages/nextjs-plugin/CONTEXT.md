@@ -59,6 +59,7 @@ phase, and the phase selects the
 `next build --debug-prerender` sets it to `development`. The StyleX rule of the
 carrier setup is always separate and comes first, so it reads the source that
 the user wrote. The carrier setup gives the same sheet as the webpack plugin, so
-`enableFontSizePxToRem` is on by default, as it is there. In the PostCSS setup it
-is off by default.
+`enableFontSizePxToRem` is on by default, and `dev` comes from the Next.js
+phase, not from the user. In the PostCSS setup, `enableFontSizePxToRem` is off
+by default, and `dev` comes from the user.
 _Avoid_: carrier mode, extraction mode

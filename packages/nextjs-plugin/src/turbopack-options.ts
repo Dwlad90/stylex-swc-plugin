@@ -30,7 +30,8 @@ export type StyleXTurbopackOptions = Omit<
    * - `'carrier'`: the loaders of this plugin, which write the CSS into the
    *   carrier stylesheet. Needs Next.js 16.4 or later. Under development: only
    *   `next build` writes the CSS, not `next dev`. The sheet is the same as with the
-   *   webpack plugin, so `rsOptions.enableFontSizePxToRem` is `true` by default.
+   *   webpack plugin, so `rsOptions.enableFontSizePxToRem` is `true` by default, and
+   *   `rsOptions.dev` comes from Next.js: `true` in `next dev` and `false` in a build.
    *
    * `useCSSLayers`, `carrierCss` and the options below have an effect only with
    * `'carrier'`.
@@ -178,6 +179,7 @@ export function resolveCarrierSetup(
     ...options.rsOptions,
     enableFontSizePxToRem:
       options.rsOptions?.enableFontSizePxToRem ?? DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
+    dev: !isBuild(phase),
   };
   const distDir = path.resolve(nextConfig.distDir ?? '.next');
   const carrierPath = resolveCarrier(carrierCss);

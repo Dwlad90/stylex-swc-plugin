@@ -97,14 +97,19 @@ _Avoid_: compile cache, store, registry
 The rules of each module that is compiled in dev, in `cache/stylexswc/ledger` of
 the Next.js output directory. It has one entry for each module. The loader
 writes the entry after a compile, and the carrier loader reads all entries. An
-entry also names the **token files** that the module imports.
+entry also names the **token files** that the module imports. The entry of a
+module that is deleted, or that has no StyleX now, stays on the disk, but the
+carrier loader does not use it. If the same text comes back, Turbopack can use its
+cache and run no loader, and then the entry is correct again.
 _Avoid_: rule store, rule cache, manifest
 
 **Change stamp**:
 The generated file `.stylexswc/stamp` in the root of the project, for dev. The
 loader gives it a new text when an entry of the rule ledger changes. Turbopack
 watches this file and not the ledger, so a new text makes the stylesheet again.
-An edit that changes no rule writes no stamp.
+An edit that changes no rule writes no stamp. The start of the dev server writes
+a new one if the ledger is newer, because the last process then stopped between
+the two writes.
 _Avoid_: version file, timestamp, trigger
 
 **Token file**:

@@ -44,21 +44,31 @@ interface Run {
   /** The file that the resolver gives for each specifier. */
   tokens?: string;
   pluginVersion?: string;
+  isPackageReadable?: boolean;
 }
 
-/** Compiles the source with a stand-in for the loader context of Turbopack. */
-const run = ({
+/** Starts a compile of the source with a stand-in for the loader context of Turbopack. */
+const start = ({
   sourceMap = false,
   rsOptions = {},
   tokens = 'tokens.stylex.js',
   pluginVersion = '1.0.0',
+  isPackageReadable = true,
 }: Run = {}) => {
   const directory = path.join(projectDir, 'src');
+  const addDependency = vi.fn<(file: string) => void>();
+  const getResolve = vi.fn(
+    (_options?: object) => (_from: string, specifier: string) =>
+      specifier === './package.json' && !isPackageReadable
+        ? Promise.reject(new Error('outside'))
+        : Promise.resolve(path.join(directory, tokens))
+  );
   const context = {
     context: directory,
     resourcePath: path.join(directory, 'button.js'),
     sourceMap,
-    getResolve: () => () => Promise.resolve(path.join(directory, tokens)),
+    getResolve,
+    addDependency,
   };
 
   const options: StyleXTurbopackLoaderOptions = {
@@ -69,10 +79,33 @@ const run = ({
     distDir: path.join(projectDir, '.next'),
   };
 
-  return compileModule(context, options, SOURCE);
+  return { compiled: compileModule(context, options, SOURCE), getResolve, addDependency };
 };
 
+const run = (options?: Run): ReturnType<typeof compileModule> => start(options).compiled;
+
 describe('a module that is compiled for a build', () => {
+  test.each<[string, Run]>([
+    ['with the compile memo', {}],
+    ['without it', { rsOptions: { propertyValidationMode: 'warn' } }],
+  ])('watches its package.json and that of a token package, %s', async (_n, options) => {
+    const token = path.join('node_modules', 'ui', 'tokens.stylex.js');
+
+    mkdirSync(path.join(projectDir, 'src', path.dirname(token)), { recursive: true });
+    writeFileSync(path.join(projectDir, 'src', token), '');
+    writeFileSync(path.join(projectDir, 'src', 'node_modules', 'ui', 'package.json'), '{}');
+
+    const { compiled, addDependency } = start({ ...options, tokens: token });
+
+    await compiled;
+    expect(new Set(addDependency.mock.calls.flat())).toEqual(
+      new Set([
+        path.join(projectDir, 'package.json'),
+        path.join(projectDir, 'src', 'node_modules', 'ui', 'package.json'),
+      ])
+    );
+  });
+
   test('gives the source map only to a context that asks for it', async () => {
     const client = await run({ sourceMap: false });
     const server = await run({ sourceMap: true });
@@ -80,6 +113,19 @@ describe('a module that is compiled for a build', () => {
     expect(client).not.toHaveProperty('map');
     expect(server.map).toBeTypeOf('string');
     expect(server.code).toBe(client.code);
+  });
+
+  // The server and the browser can have a different file for one import, but the compiler
+  // makes the names of the variables from one file only.
+  test('finds a token file with the conditions of the compiler, and not of the context', async () => {
+    const { compiled, getResolve } = start();
+
+    await compiled;
+    expect(getResolve).toHaveBeenCalledWith({
+      conditionNames: ['import', 'require', 'node', 'development', 'production'],
+      mainFields: ['main'],
+      aliasFields: [],
+    });
   });
 
   test('obeys the source map option of the user in each context', async () => {
@@ -167,13 +213,51 @@ describe('a module that is compiled for a build', () => {
     expect(after.metadata.stylex).not.toEqual(before.metadata.stylex);
   });
 
+  test('is compiled again after its package.json is not correct for a time', async () => {
+    const manifest = path.join(projectDir, 'package.json');
+
+    writeFileSync(manifest, '{ "name": ');
+
+    const { compiled: failed, addDependency } = start();
+
+    await expect(failed).rejects.toThrow('package.json');
+    expect(addDependency).toHaveBeenCalledWith(manifest);
+
+    writeFileSync(manifest, '{ "name": "first" }');
+    expect((await run()).code).toContain('stylex');
+  });
+
+  // `git checkout` can remove a file and write it again.
+  test('watches a package.json that Turbopack did not find the first time', async () => {
+    await start({ isPackageReadable: false }).compiled;
+
+    const { compiled, addDependency } = start();
+
+    await compiled;
+    expect(addDependency).toHaveBeenCalledWith(path.join(projectDir, 'package.json'));
+  });
+
+  // The root of Turbopack can be below the `package.json`.
+  test('does not watch a package that Turbopack cannot read', async () => {
+    const { compiled, addDependency } = start({ isPackageReadable: false });
+
+    await compiled;
+    expect(addDependency).not.toHaveBeenCalled();
+  });
+
+  test('gets new class names when a nearer package.json is new', async () => {
+    const before = await run();
+
+    writeFileSync(path.join(projectDir, 'src', 'package.json'), '{ "name": "nearer" }');
+
+    expect((await run()).metadata.stylex).not.toEqual(before.metadata.stylex);
+  });
+
+  // In dev, the same process compiles the module again.
   test('gets new class names when its package has a new name', async () => {
     const before = await run();
 
     writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "second" }');
-    // A new build has new processes, which remember no package.
-    vi.resetModules();
-    ({ compileModule } = await import('../src/compile-module.js'));
 
     const after = await run();
 

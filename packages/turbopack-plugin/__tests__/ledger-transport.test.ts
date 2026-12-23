@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,12 +25,17 @@ let distDir: string;
 let changeStamp: string;
 /** A file that the disk refuses to read. */
 let refusedFile: string | undefined;
+/** The files outside this directory are not in the root of Turbopack. */
+let turbopackRoot: string;
+let editTime: number;
 
 beforeEach(() => {
   refusedFile = undefined;
+  editTime = Date.now() + 10_000;
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
+  turbopackRoot = projectDir;
   distDir = path.join(projectDir, '.next', 'dev');
-  changeStamp = createChangeStamp(projectDir);
+  changeStamp = createChangeStamp(projectDir, distDir);
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
   writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
 });
@@ -46,9 +52,15 @@ const loaderOptions = (rsOptions: object = {}) => ({
   changeStamp,
 });
 
+const isInRoot = (file: string): boolean => !path.relative(turbopackRoot, file).startsWith('..');
+
 /** Finds a relative import, as Turbopack does for a file with its full name. */
 const resolve = (directory: string, specifier: string): Promise<string> => {
   const file = path.join(directory, specifier);
+
+  if (!isInRoot(file)) {
+    return Promise.reject(new Error('outside'));
+  }
 
   return new Promise((found, fail) => {
     readFile(file, error => {
@@ -70,16 +82,26 @@ const write = (name: string, source: string): string => {
   return file;
 };
 
-/** Writes a module, and runs the JavaScript loader on it. */
-function load(name: string, source: string, rsOptions?: object): Promise<string> {
-  const file = write(name, source);
+/**
+ * Writes a module, and runs the JavaScript loader on it.
+ *
+ * @param fileText - The text on the disk, if it is not `source`. With `null`, there is no file.
+ */
+function load(
+  name: string,
+  source: string,
+  rsOptions?: object,
+  fileText: string | null = source
+): Promise<string> {
+  const file = fileText === null ? path.join(projectDir, name) : write(name, fileText);
 
   return new Promise((done, fail) => {
     const context = {
       context: path.dirname(file),
       resourcePath: file,
       sourceMap: false,
-      getLogger: () => ({ debug: () => undefined, warn: () => undefined }),
+      addDependency: () => undefined,
+      getLogger: () => ({ warn: () => undefined }),
       getOptions: () => loaderOptions(rsOptions),
       getResolve: () => resolve,
       async: () => (error: Error | null, code: string) => {
@@ -99,25 +121,37 @@ function load(name: string, source: string, rsOptions?: object): Promise<string>
   });
 }
 
-/** Runs the loader of the carrier. Returns the sheet, and the files that Turbopack watches. */
+/** Runs the loader of the carrier. Returns the sheet, and the files that it reads or looks for. */
 async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: string[] }> {
   const carrierPath = path.join(projectDir, 'carrier.css');
-  const watched: string[] = [];
+  const watchedFiles = new Set<string>();
+  const watch = (file: string): void => {
+    watchedFiles.add(path.relative(projectDir, file).replaceAll(path.sep, '/'));
+  };
   const context = {
     context: projectDir,
     resourcePath: carrierPath,
+    addDependency: () => undefined,
     sourceMap: false,
     fs: {
       readFile: (file: string, done: Parameters<typeof readFile>[1]) => {
-        watched.push(path.relative(projectDir, file).replaceAll(path.sep, '/'));
-        if (file === refusedFile) {
+        watch(file);
+        if (!isInRoot(file)) {
+          // Turbopack stops the loader here, and does not call `done`.
+          throw new Error(`webpack loader path "${file}" is outside configured roots`);
+        } else if (file === refusedFile) {
           done(new Error('refused'), Buffer.alloc(0));
         } else {
           readFile(file, done);
         }
       },
     },
-    getResolve: () => resolve,
+    // Turbopack also watches a file that it does not find.
+    getResolve: () => (directory: string, specifier: string) => {
+      watch(path.join(directory, specifier));
+
+      return resolve(directory, specifier);
+    },
     getOptions: () => ({ carrierPath, sheetOptions: {}, moduleLoader: loaderOptions(rsOptions) }),
   };
   const css = await carrierLoader.call(
@@ -125,7 +159,13 @@ async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: st
     '.own {}'
   );
 
-  return { css, watched };
+  return { css, watched: Array.from(watchedFiles) };
+}
+
+/** Writes a file at a time after each entry, and runs no loader. */
+function editLater(name: string, source: string): void {
+  editTime += 1000;
+  utimesSync(write(name, source), new Date(editTime), new Date(editTime));
 }
 
 const STYLEX = "import * as stylex from '@stylexjs/stylex';";
@@ -161,6 +201,16 @@ describe('the change stamp', () => {
     expect(second).not.toBe(first);
   });
 
+  // During an edit, the file can have a newer text than the loader.
+  test('is the same when the file is newer than the text of the loader', async () => {
+    await load('a.js', styled(1));
+
+    const before = readStamp();
+
+    await load('a.js', styled(1), undefined, styled(1, '// newer'));
+    expect(readStamp()).toBe(before);
+  });
+
   test('is the same after a module with StyleX and no rules', async () => {
     const before = readStamp();
 
@@ -177,6 +227,25 @@ describe('the change stamp', () => {
     await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
     expect(readStamp()).not.toBe(before);
     expect((await makeSheet()).css).toContain(':red');
+  });
+
+  test('is new at the start of the server if the last run saved an entry and no stamp', async () => {
+    const beforeEntry = readStamp();
+
+    await load('a.js', styled(1));
+    // The process stops here: the entry is on the disk, and the stamp is the old one.
+    writeFileSync(changeStamp, beforeEntry);
+    utimesSync(changeStamp, new Date(0), new Date(0));
+
+    createChangeStamp(projectDir, distDir);
+
+    const atStart = readStamp();
+
+    expect(atStart).not.toBe(beforeEntry);
+
+    // The next start has nothing to correct.
+    createChangeStamp(projectDir, distDir);
+    expect(readStamp()).toBe(atStart);
   });
 
   test('comes back when its directory is deleted while the server runs', async () => {
@@ -217,6 +286,52 @@ describe('the stylesheet in dev', () => {
     expect(readStamp()).not.toBe(before);
     expect(marksIn((await makeSheet()).css)).toEqual([]);
     expect(savedEntries()).toEqual([]);
+  });
+
+  // Turbopack runs no StyleX loader on a text with no StyleX, so the entry stays.
+  test('has no rules of a module that was deleted or lost all StyleX, until it is back', async () => {
+    await load('a.js', styled(1));
+    await load('b.js', styled(2));
+    await load('c.js', styled(3));
+    rmSync(path.join(projectDir, 'a.js'));
+    editLater('b.js', 'export const b = 1;');
+
+    const { css, watched } = await makeSheet();
+
+    expect(marksIn(css)).toEqual([3]);
+    // No loader runs if the same text comes back, so Turbopack must watch these files.
+    expect(watched).toEqual(expect.arrayContaining(['a.js', 'b.js']));
+    expect(watched).not.toContain('c.js');
+
+    editLater('a.js', styled(1));
+    editLater('b.js', styled(2));
+    expect(marksIn((await makeSheet()).css)).toEqual([1, 2, 3]);
+  });
+
+  test('keeps the rules of a module after an edit that changes no rule', async () => {
+    await load('a.js', styled(1));
+
+    for (const text of ['// one', '// two']) {
+      editLater('a.js', styled(1, text));
+      expect(await makeSheet()).toMatchObject({ watched: ['.stylexswc/stamp'] });
+      expect(marksIn((await makeSheet()).css)).toEqual([1]);
+    }
+  });
+
+  // A rule of the user can make JavaScript with a new name from a different file.
+  test('keeps the rules of a module that is not on the disk', async () => {
+    await load('icon.svg.js', styled(1), undefined, null);
+
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+
+  // Turbopack can run the loader on the old text after the file is deleted.
+  test('has no rules of a deleted module whose loader ran later', async () => {
+    await load('a.js', styled(1));
+    rmSync(path.join(projectDir, 'a.js'));
+    await load('a.js', styled(2), undefined, null);
+
+    expect(marksIn((await makeSheet()).css)).toEqual([]);
   });
 
   test('has all rules when one process compiles many modules together', async () => {
@@ -305,6 +420,20 @@ describe('a token file that no loader compiles', () => {
     expect(marksIn(css)).toEqual([1]);
     // Turbopack must see when the file comes back.
     expect(watched).toContain('gone.stylex.js');
+  });
+
+  // The user can set `turbopack.root` to a smaller directory and start again. The ledger
+  // still has the modules from before.
+  test('is left out when it is outside the root of Turbopack', async () => {
+    write('outside/t.stylex.js', tokens('red'));
+    await load('app/a.js', styled(1, "import { t } from '../outside/t.stylex.js';"));
+    turbopackRoot = path.join(projectDir, 'app');
+    changeStamp = write('app/.stylexswc/stamp', 'stamp');
+
+    const { css } = await makeSheet();
+
+    expect(marksIn(css)).toEqual([1]);
+    expect(css).not.toContain(':red');
   });
 
   test('gives no rules when `exclude` skips it', async () => {

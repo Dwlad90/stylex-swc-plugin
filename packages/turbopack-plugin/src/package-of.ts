@@ -1,55 +1,78 @@
 /** Finds the package of a file, and of an import. */
 
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
+import { fileStateOf, readIfPresent } from './file-state';
 
 interface Package {
   /** The directory of the `package.json`. */
   readonly directory: string;
+  /** The path of the `package.json`. */
+  readonly manifest: string;
+  /** Changes with each write of the `package.json`. */
+  readonly version: string;
   /** Absent in a `package.json` that only has settings, such as `{ "type": "module" }`. */
   readonly name?: string;
   /** Whether the `browser` field gives the browser a different file for some imports. */
   readonly hasBrowserMap: boolean;
 }
 
-/**
- * A `package.json` seldom changes, so a process reads it one time. After a new
- * name of a package, start the dev server again without the cache of Next.js.
- */
-const packages = new Map<string, Package | undefined>();
+/** The packages that this process read, by the path of the `package.json`. */
+const packages = new Map<string, Package>();
 
-/** The package with the nearest `package.json`. */
-function packageOfDirectory(directory: string): Package | undefined {
-  if (packages.has(directory)) {
-    return packages.get(directory);
-  }
-
-  const parent = path.dirname(directory);
-  let found: Package | undefined;
-
+/** A text that is not correct gives `undefined`. The user can be in the middle of an edit. */
+function parseManifest(text: string): unknown {
   try {
-    const manifest = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8')) as {
-      name?: unknown;
-      browser?: unknown;
-    } | null;
-
-    found = {
-      directory,
-      name: typeof manifest?.name === 'string' ? manifest.name : undefined,
-      hasBrowserMap: typeof manifest?.browser === 'object' && manifest.browser !== null,
-    };
+    return JSON.parse(text);
   } catch {
-    found = parent === directory ? undefined : packageOfDirectory(parent);
+    return undefined;
+  }
+}
+
+function readPackage(directory: string, manifest: string, version: string): Package {
+  const fields = parseManifest(readIfPresent(manifest) ?? '');
+  const isObject = typeof fields === 'object' && fields !== null;
+
+  return {
+    directory,
+    manifest,
+    version,
+    name: isObject && 'name' in fields && typeof fields.name === 'string' ? fields.name : undefined,
+    hasBrowserMap:
+      isObject &&
+      'browser' in fields &&
+      typeof fields.browser === 'object' &&
+      fields.browser !== null,
+  };
+}
+
+/**
+ * The package with the nearest `package.json`, which can have no name.
+ *
+ * Each call looks at the disk. In dev, one process runs for a long time, and the user can
+ * change, add or remove a `package.json`.
+ */
+export function nearestPackageOf(file: string): Package | undefined {
+  const directory = path.dirname(file);
+  const manifest = path.join(directory, 'package.json');
+  const state = fileStateOf(manifest);
+
+  if (state === undefined) {
+    return directory === file ? undefined : nearestPackageOf(directory);
   }
 
-  packages.set(directory, found);
+  const known = packages.get(manifest);
+
+  if (known?.version === state.version) {
+    return known;
+  }
+
+  const found = readPackage(directory, manifest, state.version);
+
+  packages.set(manifest, found);
 
   return found;
 }
-
-/** The package with the nearest `package.json`, which can have no name. */
-export const nearestPackageOf = (file: string): Package | undefined =>
-  packageOfDirectory(path.dirname(file));
 
 /** A text that changes when the package of a file changes its name or its place. */
 export function packageOf(file: string): string {
@@ -60,15 +83,9 @@ export function packageOf(file: string): string {
 
 /** The nearest package of a file that has a name. */
 export function namedPackageOf(file: string): Package | undefined {
-  let found = nearestPackageOf(file);
+  const found = nearestPackageOf(file);
 
-  while (found !== undefined && found.name === undefined) {
-    const parent = path.dirname(found.directory);
-
-    found = parent === found.directory ? undefined : packageOfDirectory(parent);
-  }
-
-  return found;
+  return found === undefined || found.name !== undefined ? found : namedPackageOf(found.directory);
 }
 
 /** The package that an import names: `@scope/ui` for `@scope/ui/button`. */

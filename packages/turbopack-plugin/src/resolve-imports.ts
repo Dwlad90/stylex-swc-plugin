@@ -1,5 +1,7 @@
 /** Finds the files that a module imports. */
 
+import path from 'node:path';
+
 import type { LoaderContext } from 'webpack';
 
 export interface ResolvedImport {
@@ -32,6 +34,21 @@ export const serverResolveOptions = (mode: string): ResolveOptions[] => {
 };
 
 /**
+ * How the compiler finds a token file: the conditions and the fields of `RESOLVER` in the
+ * crate `stylex-path-resolver`. It makes the names of the variables from the path of that
+ * file.
+ *
+ * A package can give the server and the browser different files. With the options of the
+ * context, each loader would find its own file, and the stylesheet could set variables
+ * that no code uses.
+ */
+export const COMPILER_RESOLVE_OPTIONS: ResolveOptions = {
+  conditionNames: ['import', 'require', 'node', 'development', 'production'],
+  mainFields: ['main'],
+  aliasFields: [],
+};
+
+/**
  * Finds the file of each import. With no options, it is the file for the browser.
  *
  * Turbopack records each call of `resolve`. If a file moves, for example from
@@ -54,3 +71,20 @@ export async function resolveImports(
     })
   );
 }
+
+/**
+ * Tells whether Turbopack can read a file. It also records the search, so it runs the
+ * loader again when an absent file comes back.
+ *
+ * Turbopack refuses a file outside its root, `turbopack.root`. If a loader reads or
+ * watches one, the loader stops with an error that it cannot catch. A search does not
+ * have this effect. It ignores a `browser` map, which can hide the file.
+ */
+export const canRead = (
+  { getResolve }: Pick<LoaderContext<unknown>, 'getResolve'>,
+  file: string
+): Promise<boolean> =>
+  getResolve({ aliasFields: [] })(path.dirname(file), `./${path.basename(file)}`).then(
+    () => true,
+    () => false
+  );

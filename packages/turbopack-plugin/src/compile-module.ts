@@ -1,28 +1,49 @@
 /** Compiles a module for a loader, in the way that its setup needs. */
 
+import path from 'node:path';
+
 import type { StyleXOptions, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { memoizeCompile } from './compile-memo';
-import { packageOf } from './package-of';
-import { resolveImports } from './resolve-imports';
+import { nearestPackageOf, packageOf } from './package-of';
+import { COMPILER_RESOLVE_OPTIONS, canRead, resolveImports } from './resolve-imports';
 import type { ResolvedImport } from './resolve-imports';
 import type { SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf, generateStyleXOutput } from './utils';
 
 type Context = Pick<
   LoaderContext<unknown>,
-  'context' | 'getResolve' | 'resourcePath' | 'sourceMap'
+  'addDependency' | 'context' | 'getResolve' | 'resourcePath' | 'sourceMap'
 >;
+
+const filesOf = (imports: readonly ResolvedImport[]): string[] =>
+  imports.flatMap(({ file }) => file ?? []);
+
+/** Each `package.json` that Turbopack can read. Most modules are in the same few packages. */
+const readableManifests = new Set<string>();
+
+/**
+ * Runs the loader again when the `package.json` of one of the files changes. A new
+ * `package.json` in a nearer directory is seen when the module is compiled the next time.
+ */
+async function watchPackages(loader: Context, files: readonly string[]): Promise<void> {
+  for (const manifest of new Set(files.flatMap(file => nearestPackageOf(file)?.manifest ?? []))) {
+    if (readableManifests.has(manifest) || (await canRead(loader, manifest))) {
+      readableManifests.add(manifest);
+      loader.addDependency(manifest);
+    }
+  }
+}
 
 /**
  * Finds the token files that a module imports.
  *
  * The class name of a style can have the path of a token file in it, and the name
  * of the package of that file. The compiler finds the file, and Turbopack does not
- * see that. This call tells it, so it runs the loader again when a token file gets
- * a new name. Without this, the class names in the code and in the stylesheet could
- * be different.
+ * see that. This call tells it, so it runs the loader again when a token file or one of
+ * the packages gets a new name. Without this, the class names in the code and in the
+ * stylesheet could be different.
  */
 async function resolveTokenFiles(
   loader: Context,
@@ -36,11 +57,12 @@ async function resolveTokenFiles(
     specifier => specifier.includes(extension) || specifier.includes('.transformed')
   );
 
-  return resolveImports(loader, tokenImports);
-}
+  const found = await resolveImports(loader, tokenImports, COMPILER_RESOLVE_OPTIONS);
 
-const filesOf = (imports: readonly ResolvedImport[]): string[] =>
-  imports.flatMap(({ file }) => file ?? []);
+  await watchPackages(loader, filesOf(found));
+
+  return found;
+}
 
 /**
  * Tells whether the result depends only on what the compile memo knows.
@@ -74,6 +96,12 @@ export async function compileModule(
   const options = compilerOptionsOf(loaderOptions);
   const compile = (withSourceMap?: boolean): StyleXTransformResult =>
     generateStyleXOutput(resourcePath, source, options, inputSourceMap, withSourceMap);
+
+  if (transport !== undefined) {
+    // Before the compile, which fails if the `package.json` is not correct. The loader must
+    // run again after the correction.
+    await watchPackages(loader, [resourcePath]);
+  }
 
   if (transport === undefined || distDir === undefined || !canBeSaved(options)) {
     const result = compile(sourceMap);
@@ -110,3 +138,24 @@ export async function compileModule(
 
   return isMapWanted ? { ...compiled, map } : compiled;
 }
+
+/** Compiles a file that is not the file of the loader. */
+export const compileOtherFile = (
+  loader: Omit<Context, 'context' | 'resourcePath'>,
+  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
+  file: string,
+  source: string
+): Promise<CompiledModule> =>
+  compileModule(
+    {
+      addDependency: dependency => {
+        loader.addDependency(dependency);
+      },
+      context: path.dirname(file),
+      getResolve: loader.getResolve,
+      resourcePath: file,
+      sourceMap: loader.sourceMap,
+    },
+    loaderOptions,
+    source
+  );

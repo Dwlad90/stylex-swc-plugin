@@ -1,0 +1,35 @@
+/** Reads what a loader must know about a file that it does not own. */
+
+import { readFileSync, statSync } from 'node:fs';
+
+/** The text of a file, or `undefined` if it cannot be read. */
+export function readIfPresent(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+export interface FileState {
+  /** The time of the last change, as `mtimeMs`. */
+  readonly changeTime: number;
+  /** A text that changes with each write. */
+  readonly version: string;
+}
+
+/**
+ * The state of a file or of a directory, or `undefined` if there is none. This is much
+ * faster than a read of the text.
+ */
+export function fileStateOf(file: string): FileState | undefined {
+  const stats = statSync(file, { throwIfNoEntry: false });
+
+  return (
+    stats && {
+      changeTime: stats.mtimeMs,
+      // An atomic write makes a new file, which has a new number.
+      version: `${stats.ino} ${stats.mtimeMs} ${stats.size}`,
+    }
+  );
+}

@@ -44,8 +44,9 @@ async function runLoader(
     context: path.dirname(resourcePath),
     resourcePath,
     importModule,
-    // Only the ledger transport uses these two.
+    // Only the ledger transport uses these.
     fs: undefined as never,
+    addDependency: () => undefined,
     getResolve: undefined as never,
     emitWarning: (warning: string | Error) => {
       warnings.push(String(warning));

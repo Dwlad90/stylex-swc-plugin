@@ -1,8 +1,10 @@
 /** Writes the files that this plugin generates. */
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+
+import { readIfPresent } from './file-state';
 
 /**
  * The directory of the generated files, in the root of the project.
@@ -18,15 +20,6 @@ const GENERATED_DIRECTORY = '.stylexswc';
  */
 export const stateDirectory = (distDir: string, name: string): string =>
   path.join(distDir, 'cache', 'stylexswc', name);
-
-/** The text of a file, or `undefined` if it cannot be read. */
-export function readIfPresent(file: string): string | undefined {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Writes a file with a rename, so that a reader never sees a part of it. The

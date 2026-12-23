@@ -78,3 +78,13 @@ which read `from` alone: a project that imports `react-strict-dom` as `css` now
 selects every module that holds the text `css`. The wider answer is deliberate,
 because a false negative is the expensive error.
 _Avoid_: filter, matcher, include, import check
+
+**Selection pattern**:
+The answer of the module selection scan as one regular expression, for a bundler
+that selects modules in its own process. Only Turbopack does so, through the
+`content` condition of a rule. The scan and the pattern are made from the same
+parts and must give the same answer: a module that only the pattern drops gets
+no styles, with no message. The pattern has no lookaround and no back reference,
+because Turbopack reads such a pattern with a slow engine. The two forms differ
+in the start of a word only, where each engine needs its own spelling.
+_Avoid_: content filter, import regex

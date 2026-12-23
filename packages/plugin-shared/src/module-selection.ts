@@ -55,27 +55,6 @@ const BUILT_IN_IMPORT_SOURCE_TEXT = 'stylex';
 const DEFAULT_SX_PROP_NAME = 'sx';
 
 /**
- * True when the source text mentions `name`.
- *
- * A missing or blank name is never a mention. It would otherwise match every
- * module and turn one misconfigured entry into a full-project compile. The
- * webpack and Turbopack loaders used to search the module for the text
- * `undefined` when an import source left `as` out, which had the same effect
- * on a smaller scale.
- */
-function mentions(sourceCode: string, name: string | undefined): boolean {
-  if (typeof name !== 'string') {
-    return false;
-  }
-
-  // Searched trimmed, because a padded specifier names the same module. The
-  // blank check reads the same value, so the two cannot disagree.
-  const trimmed = name.trim();
-
-  return trimmed !== '' && sourceCode.includes(trimmed);
-}
-
-/**
  * Reads the `from` field out of an import source that arrived as JSON text.
  *
  * Some hosts pass the options through a serialising layer, which turns an
@@ -159,13 +138,23 @@ function readImportSourceText(importSource: string): string {
   return readSerializedFrom(importSource) ?? importSource.trim();
 }
 
-/** True when the source text mentions either half of one import source. */
-function mentionsImportSource(sourceCode: string, importSource: ModuleImportSource): boolean {
-  if (typeof importSource !== 'string') {
-    return mentions(sourceCode, importSource.as) || mentions(sourceCode, importSource.from);
-  }
+/**
+ * The texts to search a module for, given one import source.
+ *
+ * A missing or blank name gives no text. It would otherwise match every module
+ * and turn one misconfigured entry into a full-project compile. The webpack and
+ * Turbopack loaders used to search the module for the text `undefined` when an
+ * import source left `as` out, which had the same effect on a smaller scale.
+ *
+ * Each text is trimmed, because a padded specifier names the same module.
+ */
+function searchTexts(importSource: ModuleImportSource): string[] {
+  const names =
+    typeof importSource === 'string'
+      ? [importSourceText(importSource)]
+      : [importSource.as, importSource.from];
 
-  return mentions(sourceCode, importSourceText(importSource));
+  return names.flatMap(name => (typeof name === 'string' && name.trim()) || []);
 }
 
 /**
@@ -175,6 +164,12 @@ function mentionsImportSource(sourceCode: string, importSource: ModuleImportSour
  * keeps an entry for each rather than only the last.
  */
 const sxPropPatterns = new Map<string, RegExp>();
+
+/** The characters that continue an identifier, as the content of a class. */
+const WORD_CHARACTERS = '\\p{ID_Continue}$';
+
+/** White space in JavaScript. The `\s` of Rust does not have the byte order mark. */
+const WHITE_SPACE = '[\\s\\uFEFF]';
 
 /** A pattern matching the prop name, built once per configured name. */
 function sxPropPattern(name: string): RegExp {
@@ -210,16 +205,29 @@ function sxPropPattern(name: string): RegExp {
  * way, and a pattern cannot decode text, so the gap is accepted.
  */
 function buildSxPropPattern(name: string): RegExp {
+  return new RegExp(sxPropText(name, `(?<![${WORD_CHARACTERS}])`), 'u');
+}
+
+/**
+ * The text of the pattern above.
+ *
+ * It has no lookahead and no back reference, because the fast engine of
+ * Turbopack has none. `wordStart` is the one part that differs between the
+ * engines: see {@link selectionPattern}.
+ */
+function sxPropText(name: string, wordStart: string): string {
   const escaped = escapeRegExp(name);
-  const bare = `(?<![\\p{ID_Continue}$])${escaped}\\s*(?:=(?![=>])|[:,}])`;
+  const spaces = `${WHITE_SPACE}*`;
+  const bare = `${wordStart}${escaped}${spaces}(?:=(?:[^=>]|$)|[:,}])`;
   // The closing quote must match the opening one, so `"sx\`` is not a mention.
   // The `]` sits inside the optional group with the space run that follows it,
   // so no two space runs are ever adjacent. Written as `\s*\]?\s*`, a long run
   // of spaces could be split between the two in as many ways as it is long,
   // and the scan would take minutes on one large module.
-  const quoted = `(?<quote>["'\`])${escaped}\\k<quote>\\s*(?:\\]\\s*)?[:,]`;
+  const quotedNames = ['"', "'", '`'].map(quote => `${quote}${escaped}${quote}`).join('|');
+  const quoted = `(?:${quotedNames})${spaces}(?:\\]${spaces})?[:,]`;
 
-  return new RegExp(`${bare}|${quoted}`, 'u');
+  return `${bare}|${quoted}`;
 }
 
 /**
@@ -234,17 +242,20 @@ function buildSxPropPattern(name: string): RegExp {
  * half existed.
  */
 function mentionsSxProp(sourceCode: string, sxPropName: SxPropNameOption | undefined): boolean {
+  const name = searchableSxPropName(sxPropName);
+
+  return name !== undefined && sxPropPattern(name).test(sourceCode);
+}
+
+/** The prop name to search for, or `undefined` if there is none. */
+function searchableSxPropName(sxPropName: SxPropNameOption | undefined): string | undefined {
   if (sxPropName === false) {
-    return false;
+    return undefined;
   }
 
   const name = sxPropName ?? DEFAULT_SX_PROP_NAME;
 
-  if (name.trim() === '') {
-    return false;
-  }
-
-  return sxPropPattern(name).test(sourceCode);
+  return name.trim() === '' ? undefined : name;
 }
 
 /**
@@ -285,7 +296,35 @@ export function shouldProcessSource(sourceCode: string, options: ModuleSelection
   // the two. The built-in sources are searched before the configured ones.
   const mentionsAnyImportSource =
     sourceCode.includes(BUILT_IN_IMPORT_SOURCE_TEXT) ||
-    (importSources?.some(importSource => mentionsImportSource(sourceCode, importSource)) ?? false);
+    (importSources?.some(importSource =>
+      searchTexts(importSource).some(text => sourceCode.includes(text))
+    ) ??
+      false);
 
   return mentionsAnyImportSource || mentionsSxProp(sourceCode, sxPropName);
+}
+
+/**
+ * The answer of {@link shouldProcessSource} as one pattern, for a bundler that
+ * selects modules in its own process. Turbopack does this with the `content`
+ * condition of a rule.
+ *
+ * The regular expressions of Rust have no lookbehind, and Turbopack reads a
+ * pattern that needs one with a much slower engine. So a word start is written
+ * as the character before the word, or the start of the text. Both forms match
+ * the same modules. `shouldProcessSource` keeps the lookbehind, because V8 is
+ * several times slower with the other form.
+ */
+export function selectionPattern(options: ModuleSelectionOptions): RegExp {
+  const { importSources, sxPropName } = options;
+  const texts = [BUILT_IN_IMPORT_SOURCE_TEXT, ...(importSources ?? []).flatMap(searchTexts)].map(
+    escapeRegExp
+  );
+  const sxName = searchableSxPropName(sxPropName);
+
+  if (sxName !== undefined) {
+    texts.push(sxPropText(sxName, `(?:^|[^${WORD_CHARACTERS}])`));
+  }
+
+  return new RegExp(texts.join('|'), 'u');
 }

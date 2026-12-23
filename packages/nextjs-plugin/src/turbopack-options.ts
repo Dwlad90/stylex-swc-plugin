@@ -3,7 +3,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-import { DEFAULT_SHEET_RS_OPTIONS } from '@stylexswc/plugin-shared/constants';
+import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import { clearCompileMemo, writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type {
@@ -173,7 +173,12 @@ export function resolveCarrierSetup(
     extractionPackages = [],
     extractionRoots,
   } = options;
-  const rsOptions = { ...DEFAULT_SHEET_RS_OPTIONS, ...options.rsOptions };
+  // The same values as with the webpack plugin.
+  const rsOptions = {
+    ...options.rsOptions,
+    enableFontSizePxToRem:
+      options.rsOptions?.enableFontSizePxToRem ?? DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
+  };
   const distDir = path.resolve(nextConfig.distDir ?? '.next');
   const carrierPath = resolveCarrier(carrierCss);
   const versions = {

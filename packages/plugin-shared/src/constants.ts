@@ -35,11 +35,11 @@ export const VIRTUAL_ENTRYPOINT_CSS_PATTERN = /[\\/]stylex\.css$/;
 export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN = /stylex-virtual\.css/;
 
 /**
- * The compiler options that a plugin sets if the user does not, and that change
- * the sheet. The webpack and Rspack plugins and the carrier setup of Turbopack
- * read this one value, so a project gets the same sheet from each of them.
+ * The value of `enableFontSizePxToRem` if the user gives none. The webpack and
+ * Rspack plugins and the carrier setup of Turbopack read this one value, so a
+ * project gets the same sheet from each of them.
  */
-export const DEFAULT_SHEET_RS_OPTIONS = { enableFontSizePxToRem: true } as const;
+export const DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM = true;
 
 /**
  * Every file extension that the StyleX loader transforms.

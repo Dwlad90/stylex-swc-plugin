@@ -52,12 +52,12 @@ npm install --save-dev @stylexswc/rs-compiler
 
 The main entry point is `transform`. It takes a filename, the source code, and
 options, and returns the transformed code, metadata about the generated styles,
-and an optional source map:
+an optional source map, and the list of modules that the source imports:
 
 ```ts
 const { transform } = require('@stylexswc/rs-compiler');
 
-const { code, metadata, map } = transform(
+const { code, metadata, map, imports } = transform(
   filename,
   inputSourceCode,
   transformOptions
@@ -120,9 +120,24 @@ Transforming the example above with source maps enabled
       ]
     ]
   },
-  "map": "{\"version\":3,\"sources\":[\"app/components/Button.tsx\"],\"names\":[],\"mappings\":\"AAAA;AAWA;;EAAoE\"}"
+  "map": "{\"version\":3,\"sources\":[\"app/components/Button.tsx\"],\"names\":[],\"mappings\":\"AAAA;AAWA;;EAAoE\"}",
+  "imports": ["@stylexjs/stylex"]
 }
 ```
+
+`imports` has the specifier of each static import, each re-export, and each
+dynamic import with a literal specifier. The list is in source order and has no
+duplicates. It does not have:
+
+- a type-only import
+- in a TypeScript file, an import that no value uses
+- a dynamic import with a computed specifier
+- a `require` call, which includes `import a = require('./a')`
+- an import that the StyleX transform adds
+
+When `swcPlugins` is set, the list describes the output of the plugins. The field
+is absent when `include` or `exclude` skips the file, because the compiler does
+not parse that file.
 
 The `metadata.stylex` rules are what bundler plugins collect to build the final
 CSS file, through `processStylexRules`:

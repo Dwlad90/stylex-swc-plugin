@@ -6,17 +6,12 @@ import nativeBinding from '../dist/transform';
 
 // ── Re-exports from native binding ──────────────────────────────────
 
-export type {
-  ImportSourceInput,
-  StyleXMetadata,
-  StyleXModuleResolution,
-  StyleXTransformResult,
-} from '../dist/transform';
+export type { ImportSourceInput, StyleXMetadata, StyleXModuleResolution } from '../dist/transform';
 
 import type {
   SourceMaps as NativeSourceMaps,
   StyleXOptions as NativeStyleXOptions,
-  StyleXTransformResult,
+  StyleXTransformResult as NativeStyleXTransformResult,
 } from '../dist/transform';
 
 // const enums are erased by TypeScript — provide runtime values
@@ -58,6 +53,14 @@ export interface StyleXOptions extends NativeStyleXOptions {
   exclude?: Array<string | RegExp>;
   inputSourceMap?: string;
   swcPlugins?: Array<[string, Record<string, unknown>]>;
+}
+
+/**
+ * The result of `transform`. `imports` is absent when `include` or `exclude`
+ * skips the file: the compiler does not parse it, so its imports are not known.
+ */
+export interface StyleXTransformResult extends Omit<NativeStyleXTransformResult, 'imports'> {
+  imports?: NativeStyleXTransformResult['imports'];
 }
 
 export type UseLayersType = boolean | ProcessStylexRulesLayerOptions;

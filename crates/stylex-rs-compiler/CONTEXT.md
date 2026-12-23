@@ -7,9 +7,17 @@ boundary live here, and the vocabulary is where they have to agree.
 ## Language
 
 **Transform result**:
-`StyleXTransformResult` — `{ code, metadata, map }`. The single return shape
-every bundler plugin in `packages/` consumes.
+`StyleXTransformResult` — `{ code, metadata, map, imports }`. The single return
+shape every bundler plugin in `packages/` consumes.
 _Avoid_: output, compile result, artifact
+
+**Import list**:
+The `imports` field of the transform result: the specifiers of the modules that
+the source imports, read after the import elision and before the StyleX
+transform. So it has no type-only import and no import that the transform adds.
+With `swcPlugins`, it describes the output of the plugins. It is absent when the
+file filter skips the file.
+_Avoid_: dependencies, dependency graph, module requests
 
 **Metadata tuple**:
 The serialized form of a

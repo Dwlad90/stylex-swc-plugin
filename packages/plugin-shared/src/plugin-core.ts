@@ -4,6 +4,7 @@ import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/r
 
 import {
   BUILD_INFO_STYLEX_KEY,
+  DEFAULT_SHEET_RS_OPTIONS,
   DEFAULT_STYLEX_PACKAGES,
   NEXTJS_COMPILER_NAMES,
   VIRTUAL_ENTRYPOINT_CSS_PATTERN,
@@ -92,7 +93,7 @@ export class StyleXPluginCore {
     this.loaderOption = {
       rsOptions: withStylexImports(
         {
-          enableFontSizePxToRem: true,
+          ...DEFAULT_SHEET_RS_OPTIONS,
           runtimeInjection: false,
           treeshakeCompensation: true,
           injectStylexSideEffects: loaderOrder !== 'last',

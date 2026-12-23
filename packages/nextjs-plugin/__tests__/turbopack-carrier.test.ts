@@ -31,6 +31,7 @@ import withStyleX from '../src/turbopack';
 import type { StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
+const VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
 const GLOB = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
 const ANY_FILE_GLOB = '{*}';
 const CARRIER_GLOB = '*.{css}';
@@ -249,13 +250,30 @@ describe('the loader options of the carrier setup', () => {
     });
 
     expect(loaderOptions(config)).toEqual({
-      rsOptions,
+      rsOptions: { enableFontSizePxToRem: true, ...rsOptions },
       stylexImports: ['design-system'],
       transport: 'graph',
       distDir: path.join(projectDir, '.next'),
       pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
       compilerVersion: versionOf('@stylexswc/rs-compiler'),
     });
+  });
+
+  // The class name of a font size has the value in it, so all loaders must agree.
+  test('have the default of the webpack plugin for font sizes, and the value of the user', () => {
+    const optionsOfLoaders = (options?: CarrierOptions): unknown[] => [
+      loaderOptions(carrierConfig(options)),
+      loaderOptions(carrierConfig(options), ANY_FILE_GLOB, VARIANT_LOADER_PATH),
+    ];
+    const withValue = (enableFontSizePxToRem: boolean): unknown[] =>
+      Array.from({ length: 2 }, () =>
+        expect.objectContaining({ rsOptions: { enableFontSizePxToRem } })
+      );
+
+    expect(optionsOfLoaders()).toEqual(withValue(true));
+    expect(optionsOfLoaders({ rsOptions: { enableFontSizePxToRem: false } })).toEqual(
+      withValue(false)
+    );
   });
 
   test('hold a custom output directory', () => {
@@ -330,7 +348,6 @@ describe('the content condition of the carrier setup', () => {
   });
 });
 
-const VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
 const CARRIER_LOADER_PATH = '@stylexswc/turbopack-plugin/carrier-loader';
 
 describe('the rules that make the stylesheet in a build', () => {
@@ -384,10 +401,25 @@ describe('the rules that make the stylesheet in a build', () => {
   });
 
   test('give the options of the sheet to the loader of the carrier only', () => {
-    expect(carrierOptions({ carrierCss: 'carrier.css', useCSSLayers: { prefix: 'app' } })).toEqual({
+    const config: CarrierOptions = {
+      carrierCss: 'carrier.css',
+      useCSSLayers: { prefix: 'app' },
+      rsOptions: {
+        enableLTRRTLComments: true,
+        legacyDisableLayers: true,
+        useLegacyClassnamesSort: true,
+      },
+    };
+
+    expect(carrierOptions(config)).toEqual({
       carrierPath: path.join(projectDir, 'carrier.css'),
       gatherModule: path.join(projectDir, '.stylexswc', 'gather.js'),
-      sheetOptions: expect.objectContaining({ useLayers: { prefix: 'app' } }) as unknown,
+      sheetOptions: {
+        useLayers: { prefix: 'app' },
+        enableLTRRTLComments: true,
+        legacyDisableLayers: true,
+        useLegacyClassnamesSort: true,
+      },
       pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
       compilerVersion: versionOf('@stylexswc/rs-compiler'),
     });

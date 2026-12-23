@@ -3,6 +3,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { DEFAULT_SHEET_RS_OPTIONS } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import { clearCompileMemo, writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type {
@@ -28,7 +29,8 @@ export type StyleXTurbopackOptions = Omit<
    * - `'postcss'`: `@stylexswc/postcss-plugin`, which you add to your PostCSS config.
    * - `'carrier'`: the loaders of this plugin, which write the CSS into the
    *   carrier stylesheet. Needs Next.js 16.4 or later. Under development: only
-   *   `next build` writes the CSS, not `next dev`.
+   *   `next build` writes the CSS, not `next dev`. The sheet is the same as with the
+   *   webpack plugin, so `rsOptions.enableFontSizePxToRem` is `true` by default.
    *
    * `useCSSLayers`, `carrierCss` and the options below have an effect only with
    * `'carrier'`.
@@ -164,7 +166,6 @@ export function resolveCarrierSetup(
   assertCarrierSetup(options, phase);
 
   const {
-    rsOptions,
     stylexImports,
     carrierCss,
     useCSSLayers = false,
@@ -172,6 +173,7 @@ export function resolveCarrierSetup(
     extractionPackages = [],
     extractionRoots,
   } = options;
+  const rsOptions = { ...DEFAULT_SHEET_RS_OPTIONS, ...options.rsOptions };
   const distDir = path.resolve(nextConfig.distDir ?? '.next');
   const carrierPath = resolveCarrier(carrierCss);
   const versions = {

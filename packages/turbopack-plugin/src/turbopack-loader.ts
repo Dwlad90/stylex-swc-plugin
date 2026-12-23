@@ -40,7 +40,12 @@ export default async function stylexTurbopackLoader(
       return callback(null, stringifiedInputCode, inputSourceMap);
     }
 
-    const { code, map, metadata } = await compileModule(this, stringifiedInputCode, inputSourceMap);
+    const { code, map, metadata } = await compileModule(
+      this,
+      options,
+      stringifiedInputCode,
+      inputSourceMap
+    );
 
     // If metadata.stylex doesn't exist at all, we only need to return the transformed code
     if (

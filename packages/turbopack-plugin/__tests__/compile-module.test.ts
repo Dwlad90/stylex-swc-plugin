@@ -58,17 +58,18 @@ const run = ({
     context: directory,
     resourcePath: path.join(directory, 'button.js'),
     sourceMap,
-    getOptions: () => ({
-      stylexImports: ['@stylexjs/stylex'],
-      rsOptions: { dev: false, runtimeInjection: false, ...rsOptions },
-      transport: 'graph',
-      pluginVersion,
-      distDir: path.join(projectDir, '.next'),
-    }),
     getResolve: () => () => Promise.resolve(path.join(directory, tokens)),
   };
 
-  return compileModule(context as unknown as Parameters<typeof compileModule>[0], SOURCE);
+  const options: StyleXTurbopackLoaderOptions = {
+    stylexImports: ['@stylexjs/stylex'],
+    rsOptions: { dev: false, runtimeInjection: false, ...rsOptions },
+    transport: 'graph',
+    pluginVersion,
+    distDir: path.join(projectDir, '.next'),
+  };
+
+  return compileModule(context, options, SOURCE);
 };
 
 describe('a module that is compiled for a build', () => {

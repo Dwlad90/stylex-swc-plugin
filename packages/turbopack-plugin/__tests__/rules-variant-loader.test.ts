@@ -46,7 +46,11 @@ async function runLoader(source: string | Buffer, run: Run = {}): Promise<Varian
     getResolve: () => (from: string, specifier: string) =>
       specifier.includes('missing')
         ? Promise.reject(new Error('not found'))
-        : Promise.resolve(path.join(from, files[specifier] ?? `${specifier}.js`)),
+        : Promise.resolve(
+            specifier.startsWith('.')
+              ? path.join(from, files[specifier] ?? `${specifier}.js`)
+              : path.join(DIRECTORY, 'node_modules', specifier, 'index.js')
+          ),
   };
 
   const code = await rulesVariantLoader.call(

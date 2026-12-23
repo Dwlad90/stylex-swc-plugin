@@ -7,7 +7,7 @@ import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/con
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import {
   clearCompileMemo,
-  createChangeStamp,
+  openLedger,
   writeGatherModule,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type {
@@ -139,8 +139,8 @@ function resolveCarrier(carrierCss: string | undefined): string {
   return realpathSync(carrierPath);
 }
 
-/** Writes a generated file into the project, where Turbopack can read it. */
-function generate(projectDir: string, write: () => string): string {
+/** Writes generated files into the project, where Turbopack can read them. */
+function generate<T>(projectDir: string, write: () => T): T {
   try {
     return write();
   } catch (error) {
@@ -210,8 +210,7 @@ export function resolveCarrierSetup(
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
-      distDir,
-      changeStamp: generate(projectDir, () => createChangeStamp(projectDir, distDir)),
+      ...generate(projectDir, () => openLedger(projectDir, distDir)),
     };
 
     return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };

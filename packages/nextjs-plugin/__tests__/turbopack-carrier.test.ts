@@ -504,6 +504,31 @@ describe('the rules that make the stylesheet in a build', () => {
     expect(item?.loaders).toEqual(['@stylexswc/turbopack-plugin/pages-app-loader']);
   });
 
+  // Next.js can evaluate the config more than one time in a run.
+  test('give one ledger id to all loaders until the ledger is lost', () => {
+    const idsOf = (): unknown[] => {
+      const config = carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+      const { moduleLoader } = loaderOptions(config, CARRIER_GLOB, CARRIER_LOADER_PATH);
+
+      return [loaderOptions(config), moduleLoader].map(
+        options => (options as { ledgerId?: unknown }).ledgerId
+      );
+    };
+    const ids = new Set([...idsOf(), ...idsOf()]);
+
+    expect(ids.size).toBe(1);
+    expect(Array.from(ids)[0]).toMatch(/^[\w-]{36}$/);
+
+    rmSync(path.join(projectDir, '.next', 'dev', 'cache', 'stylexswc', 'ledger'), {
+      recursive: true,
+    });
+
+    const newIds = new Set(idsOf());
+
+    expect(newIds.size).toBe(1);
+    expect(newIds).not.toEqual(ids);
+  });
+
   // A new text would make the stylesheet again at each start.
   test('keep the change stamp of the run before, in a directory that git ignores', () => {
     const stamp = path.join(projectDir, '.stylexswc', 'stamp');

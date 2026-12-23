@@ -17,12 +17,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import carrierLoader from '../src/carrier-loader';
-import { createChangeStamp } from '../src/rule-ledger';
+import { openLedger } from '../src/rule-ledger';
 import stylexTurbopackLoader from '../src/turbopack-loader';
 
 let projectDir: string;
 let distDir: string;
 let changeStamp: string;
+let ledgerId: string;
 /** A file that the disk refuses to read. */
 let refusedFile: string | undefined;
 /** The files outside this directory are not in the root of Turbopack. */
@@ -35,7 +36,7 @@ beforeEach(() => {
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
   turbopackRoot = projectDir;
   distDir = path.join(projectDir, '.next', 'dev');
-  changeStamp = createChangeStamp(projectDir, distDir);
+  ({ changeStamp, ledgerId } = openLedger(projectDir, distDir));
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
   writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
 });
@@ -50,6 +51,7 @@ const loaderOptions = (rsOptions: object = {}) => ({
   transport: 'ledger' as const,
   distDir,
   changeStamp,
+  ledgerId,
 });
 
 const isInRoot = (file: string): boolean => !path.relative(turbopackRoot, file).startsWith('..');
@@ -181,9 +183,10 @@ const readStamp = (): string => readFileSync(changeStamp, 'utf8');
 const marksIn = (css: string): number[] =>
   Array.from(css.matchAll(/z-index:(\d+)/g), ([, mark]) => Number(mark)).sort((a, b) => a - b);
 
-/** The names of the saved entries. No other file stays behind. */
-const savedEntries = (): string[] =>
-  readdirSync(path.join(distDir, 'cache', 'stylexswc', 'ledger'));
+const ledgerDirectory = (): string => path.join(distDir, 'cache', 'stylexswc', 'ledger');
+
+/** The names of the saved entries. No other file than the id stays behind. */
+const savedEntries = (): string[] => readdirSync(ledgerDirectory()).filter(name => name !== 'id');
 
 describe('the change stamp', () => {
   test('is new after a new rule, and the same after an edit that changes no rule', async () => {
@@ -237,14 +240,14 @@ describe('the change stamp', () => {
     writeFileSync(changeStamp, beforeEntry);
     utimesSync(changeStamp, new Date(0), new Date(0));
 
-    createChangeStamp(projectDir, distDir);
+    openLedger(projectDir, distDir);
 
     const atStart = readStamp();
 
     expect(atStart).not.toBe(beforeEntry);
 
     // The next start has nothing to correct.
-    createChangeStamp(projectDir, distDir);
+    openLedger(projectDir, distDir);
     expect(readStamp()).toBe(atStart);
   });
 
@@ -254,6 +257,47 @@ describe('the change stamp', () => {
     await load('a.js', styled(1));
     expect(readStamp()).not.toBe('');
     expect(readdirSync(path.dirname(changeStamp)).sort()).toEqual(['.gitignore', 'stamp']);
+  });
+});
+
+// The id is in the options of the loaders, so Turbopack runs each loader again for a new id.
+describe('the ledger id', () => {
+  const nextId = (): string => openLedger(projectDir, distDir).ledgerId;
+
+  test('is the same for each start while the ledger exists', async () => {
+    await load('a.js', styled(1));
+
+    expect(ledgerId).not.toBe('');
+    expect([nextId(), nextId()]).toEqual([ledgerId, ledgerId]);
+  });
+
+  test('is new after the ledger is lost, and the next starts keep it', () => {
+    rmSync(ledgerDirectory(), { recursive: true });
+
+    const id = nextId();
+
+    expect(id).not.toBe(ledgerId);
+    expect(nextId()).toBe(id);
+  });
+
+  // The loaders make the directory again, but the modules from before are not in it.
+  test('is new when the ledger was deleted while the server runs', async () => {
+    rmSync(ledgerDirectory(), { recursive: true });
+    await load('a.js', styled(1));
+
+    expect(nextId()).not.toBe(ledgerId);
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+
+  // A system that stops during a write can leave an empty file.
+  test('is new when its file is empty', () => {
+    writeFileSync(path.join(ledgerDirectory(), 'id'), '');
+
+    const id = nextId();
+
+    expect(id).not.toBe('');
+    expect(id).not.toBe(ledgerId);
+    expect(nextId()).toBe(id);
   });
 });
 
@@ -350,7 +394,7 @@ describe('the stylesheet in dev', () => {
 
       const [name = ''] = savedEntries();
 
-      writeFileSync(path.join(distDir, 'cache', 'stylexswc', 'ledger', name), text);
+      writeFileSync(path.join(ledgerDirectory(), name), text);
       await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
     }
   );

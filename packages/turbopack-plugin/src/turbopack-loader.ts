@@ -21,12 +21,10 @@ export default async function stylexTurbopackLoader(
 
   const options = this.getOptions();
 
-  // The PostCSS setup writes no message, so the output of its builds stays the same.
-  const logger = options.transport === undefined ? undefined : this.getLogger(PLUGIN_NAME);
-
   if (!inputCode) {
-    if (!skipWarnRegex.test(this.resourcePath)) {
-      logger?.warn(`StyleX got no source text for ${this.resourcePath}.`);
+    // The PostCSS setup writes no message, so the output of its builds stays the same.
+    if (options.transport !== undefined && !skipWarnRegex.test(this.resourcePath)) {
+      this.getLogger(PLUGIN_NAME).warn(`StyleX got no source text for ${this.resourcePath}.`);
     }
 
     return callback(null, inputCode, inputSourceMap);
@@ -58,22 +56,9 @@ export default async function stylexTurbopackLoader(
       );
     }
 
-    // If metadata.stylex doesn't exist at all, we only need to return the transformed code
-    if (
-      !metadata ||
-      !('stylex' in metadata) ||
-      metadata.stylex == null ||
-      !metadata.stylex.length
-    ) {
-      return callback(null, code ?? undefined, map ?? undefined);
-    }
-
-    logger?.debug(`Read stylex styles from ${this.resourcePath}:`, metadata.stylex);
-
-    // Return the transformed code with StyleX metadata processed.
     // This loader does not write the CSS. In the PostCSS setup, PostCSS makes the
     // stylesheet. In the carrier setup, the loader of the carrier stylesheet does.
-    return callback(null, code, map ?? undefined);
+    return callback(null, code ?? undefined, map ?? undefined);
   } catch (error) {
     return callback(error as Error);
   }

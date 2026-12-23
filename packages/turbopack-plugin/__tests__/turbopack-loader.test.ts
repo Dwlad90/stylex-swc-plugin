@@ -115,7 +115,7 @@ describe('stylexTurbopackLoader', () => {
         : Promise.reject(new Error('no'))
     );
     const context = {
-      getLogger: () => ({ debug: () => undefined }),
+      addDependency: () => undefined,
       getResolve: () => resolve,
     };
 

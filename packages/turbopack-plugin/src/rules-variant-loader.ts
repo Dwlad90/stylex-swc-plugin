@@ -6,13 +6,19 @@ import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
+import { isFollowed, isFollowedByName } from './followed-imports';
 import { resolveImports } from './resolve-imports';
 import { printRulesVariant } from './rules-variant';
 import type { StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf, errorMessage, generateStyleXOutput, toRequest } from './utils';
 
+export interface RulesVariantLoaderOptions extends StyleXTurbopackLoaderOptions {
+  /** The names of the packages whose styles go into the stylesheet. */
+  followedPackages?: string[];
+}
+
 type Context = Pick<
-  LoaderContext<StyleXTurbopackLoaderOptions>,
+  LoaderContext<RulesVariantLoaderOptions>,
   'context' | 'emitWarning' | 'getOptions' | 'getResolve' | 'resourcePath' | 'sourceMap'
 >;
 
@@ -28,11 +34,15 @@ type Compiled = Partial<Pick<StyleXTransformResult, 'imports' | 'metadata'>>;
  * compiled for its import list only. That result is not in the compile memo,
  * because the JavaScript loader must not get it.
  */
-async function compile(context: Context, source: string): Promise<Compiled> {
-  const options = compilerOptionsOf(context.getOptions());
+async function compile(
+  context: Context,
+  loaderOptions: StyleXTurbopackLoaderOptions,
+  source: string
+): Promise<Compiled> {
+  const options = compilerOptionsOf(loaderOptions);
 
   if (shouldProcessSource(source, options)) {
-    const result = await compileModule(context, source);
+    const result = await compileModule(context, loaderOptions, source);
 
     if (result.imports !== undefined) {
       return result;
@@ -64,9 +74,6 @@ async function compile(context: Context, source: string): Promise<Compiled> {
   }
 }
 
-/** Tells whether the graph follows an import. */
-const isFollowed = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
-
 /**
  * Makes the request for the rules variant of each import.
  *
@@ -74,17 +81,27 @@ const isFollowed = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(speci
  * query of a request that names a directory (it keeps it from Next.js 16.6), and
  * the real module would then run in the loader process.
  */
-async function variantRequests(context: Context, specifiers: readonly string[]): Promise<string[]> {
+async function variantRequests(
+  context: Context,
+  followedPackages: ReadonlySet<string>,
+  specifiers: readonly string[]
+): Promise<string[]> {
   const requests: string[] = [];
 
-  for (const { specifier, file } of await resolveImports(context, specifiers.filter(isFollowed))) {
+  for (const { specifier, file } of await resolveImports(context, specifiers)) {
     if (file === undefined) {
-      context.emitWarning(
-        new Error(
-          `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet.`
-        )
-      );
-    } else if (INCLUDE_REGEXP.test(file)) {
+      // A different package can be absent, for example an optional one.
+      if (isFollowedByName(specifier, followedPackages)) {
+        context.emitWarning(
+          new Error(
+            `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet.`
+          )
+        );
+      }
+    } else if (
+      INCLUDE_REGEXP.test(file) &&
+      isFollowed(context.resourcePath, { specifier, file }, followedPackages)
+    ) {
       requests.push(toRequest(context.context, file));
     }
   }
@@ -97,8 +114,8 @@ export default async function rulesVariantLoader(
   source: string | Buffer
 ): Promise<string> {
   if (!INCLUDE_REGEXP.test(this.resourcePath)) {
-    // Only a route file gets here, for example `page.mdx`. The variants do not
-    // request other files.
+    // Only a file that the gather module lists gets here, for example `page.mdx`.
+    // The variants do not request other files.
     this.emitWarning(
       new Error(
         `StyleX cannot read the imports of ${this.resourcePath}. The styles of a module that only this file imports are not in the stylesheet.`
@@ -108,7 +125,13 @@ export default async function rulesVariantLoader(
     return printRulesVariant();
   }
 
-  const { imports = [], metadata } = await compile(this, source.toString());
+  // The JavaScript loader does not have the list of packages. Without it, the
+  // options are the same, and the two loaders share one compile.
+  const { followedPackages, ...loaderOptions } = this.getOptions();
+  const { imports = [], metadata } = await compile(this, loaderOptions, source.toString());
 
-  return printRulesVariant(metadata?.stylex, await variantRequests(this, imports));
+  return printRulesVariant(
+    metadata?.stylex,
+    await variantRequests(this, new Set(followedPackages), imports)
+  );
 }

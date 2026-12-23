@@ -49,15 +49,27 @@ import and not the specifier of the user, because Turbopack before 16.6 loses
 the query of a request for a directory.
 _Avoid_: virtual module, rules module, shadow module
 
+**Followed import**:
+An import that the rules graph goes through. It is an import of a file of the
+application, by a relative path or an alias, or an import of a **followed
+package**: a package in `transpilePackages` or `extractionPackages`. An alias
+looks the same as the name of a package. The file that Turbopack finds, and a link
+in `node_modules`, show the difference. If a workspace package has a link and an
+alias with the same name, it is a package, and it must be in one of the two lists.
+An alias of the `aliases` option must also be in the Next.js config or in
+`tsconfig.json`. If not, the application itself does not build.
+_Avoid_: internal import, tracked import
+
 **Gather module**:
 The generated file `.stylexswc/gather.js` in the root of the project. It lists
-the route files and requests the rules variant of each one, so it is the start
-of the rules graph. The directory ignores itself in git.
+the route files of both routers and the files of `extractionRoots`, and requests
+the rules variant of each one, so it is the start of the rules graph. The
+directory ignores itself in git.
 _Avoid_: entry file, manifest, registry
 
 **Carrier loader**:
 The loader on the [carrier stylesheet](../plugin-shared/CONTEXT.md). It imports
-the gather module, collects the rules of each module that a route reaches, and
+the gather module, collects the rules of each module in the rules graph, and
 puts the sheet after the content of the carrier.
 _Avoid_: CSS loader, sheet plugin
 

@@ -24,8 +24,21 @@ afterEach(() => {
   rmSync(projectDir, { recursive: true, force: true });
 });
 
-const write = (pageExtensions?: string[]): string =>
-  readFileSync(writeGatherModule({ projectDir, pageExtensions }), 'utf8');
+const write = (pageExtensions?: string[], extractionRoots?: string[]): string =>
+  readFileSync(writeGatherModule({ projectDir, pageExtensions, extractionRoots }), 'utf8');
+
+/** The patterns of each `import.meta.glob` call that loads modules. */
+const patternsIn = (text: string): string[][] =>
+  Array.from(
+    text.matchAll(/import\.meta\.glob\((\[[^\n]*?\]), \{"eager":true/g),
+    ([, patterns = '']) => JSON.parse(patterns.slice(patterns.lastIndexOf('([') + 1)) as string[]
+  );
+
+/** The patterns that leave out a path that Turbopack cannot request. */
+const cutPaths = (directory: string): string[] => [
+  `!${directory}/**/*[#?]*`,
+  `!${directory}/**/*[#?]*/**`,
+];
 
 describe('the gather module', () => {
   test('lists the route files with the default extensions of Next.js', () => {
@@ -35,6 +48,56 @@ describe('the gather module', () => {
   test('lists the route files with one or many extensions', () => {
     expect(write(['page.tsx'])).toContain('.page.tsx"');
     expect(write(['jsx', 'mdx'])).toContain('.{jsx,mdx}"');
+  });
+
+  test('lists the route files of both routers', () => {
+    mkdirSync(path.join(projectDir, 'app'));
+    mkdirSync(path.join(projectDir, 'pages'));
+
+    expect(patternsIn(write(['js']))).toEqual([
+      [expect.stringMatching(/^\.\.\/app\/\*\*\/\{page,.*\}\.js$/), ...cutPaths('../app')],
+      ['../pages/**/*.js', ...cutPaths('../pages')],
+    ]);
+  });
+
+  // Next.js ignores the directory in `src` if the other one is there.
+  test('uses the directory in src only if there is no other one', () => {
+    mkdirSync(path.join(projectDir, 'src', 'pages'), { recursive: true });
+    expect(write()).toContain('"../src/pages/**/*.');
+
+    mkdirSync(path.join(projectDir, 'pages'));
+    expect(write()).not.toContain('src/pages');
+  });
+
+  test.each([
+    ['src/**/*.tsx', '../src/**/*.tsx', '../src'],
+    ['./a.js', '../a.js', '..'],
+    ['**/*.js', '../**/*.js', '..'],
+    ['../ui/{a,b}/*.js', '../../ui/{a,b}/*.js', '../../ui'],
+    ['node_modules/ui/*.js', '../node_modules/ui/*.js', '../node_modules/ui'],
+    ['quote"`{x}.js', '../quote"`{x}.js', '..'],
+  ])('lists the extra root %s', (root, pattern, directory) => {
+    expect(patternsIn(write(['js'], ['!src/**/*.test.tsx', root])).slice(2)).toEqual([
+      [
+        pattern,
+        '!../src/**/*.test.tsx',
+        `!${directory}/**/node_modules/**`,
+        ...cutPaths(directory),
+      ],
+    ]);
+  });
+
+  // Each file that this root matches has a `#` in its path.
+  test('does not request the files of a root with a #', () => {
+    const text = write(['js'], ['c#d/**/*.js']);
+
+    expect(patternsIn(text)).toHaveLength(2);
+    expect(text).toContain('{"../c#d/**/*.js":0}');
+  });
+
+  test('accepts an absolute path and an empty list', () => {
+    expect(write(['js'], [path.join(projectDir, 'b.js')])).toBe(write(['js'], ['b.js']));
+    expect(patternsIn(write(['js'], []))).toHaveLength(2);
   });
 
   test('is in a directory that git ignores, with no temporary file', () => {

@@ -8,3 +8,4 @@ export { clearCompileMemo } from './compile-memo';
 export { RULES_QUERY } from './constants';
 export { writeGatherModule } from './gather-module';
 export type { GatherModuleOptions } from './gather-module';
+export type { RulesVariantLoaderOptions } from './rules-variant-loader';

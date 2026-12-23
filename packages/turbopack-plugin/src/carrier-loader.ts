@@ -40,7 +40,7 @@ export default async function carrierLoader(this: Context, source: string): Prom
   // The gather module is always there. If it is alone, no route file was found.
   if (rulesPerModule.length === 1) {
     throw new Error(
-      `StyleX found no App Router file, such as app/page.tsx, in ${path.dirname(path.dirname(gatherModule))}. Run Next.js in the directory of your project. cssExtraction: 'carrier' does not support a project that has only the Pages Router.`
+      `StyleX found no route file, such as app/page.tsx or pages/index.tsx, in ${path.dirname(path.dirname(gatherModule))}. Run Next.js in the directory of your project.`
     );
   }
 

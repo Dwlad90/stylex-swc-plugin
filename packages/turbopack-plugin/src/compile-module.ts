@@ -10,8 +10,8 @@ import type { SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf, generateStyleXOutput } from './utils';
 
 type Context = Pick<
-  LoaderContext<StyleXTurbopackLoaderOptions>,
-  'context' | 'getOptions' | 'getResolve' | 'resourcePath' | 'sourceMap'
+  LoaderContext<unknown>,
+  'context' | 'getResolve' | 'resourcePath' | 'sourceMap'
 >;
 
 /**
@@ -47,14 +47,19 @@ async function resolveTokenFiles(
 const canBeSaved = ({ swcPlugins, propertyValidationMode }: Partial<StyleXOptions>): boolean =>
   !swcPlugins?.length && propertyValidationMode !== 'warn';
 
-/** Compiles a module. In a build with the carrier setup, all loaders share one result. */
+/**
+ * Compiles a module. In a build with the carrier setup, all loaders share one result.
+ *
+ * @param loaderOptions - Each loader must give the same options, because a saved
+ *   result is only for the options that made it.
+ */
 export async function compileModule(
   loader: Context,
+  loaderOptions: StyleXTurbopackLoaderOptions,
   source: string,
   inputSourceMap?: SourceMap
 ): Promise<StyleXTransformResult> {
   const { resourcePath, sourceMap } = loader;
-  const loaderOptions = loader.getOptions();
   const { transport, distDir } = loaderOptions;
   const options = compilerOptionsOf(loaderOptions);
   const compile = (withSourceMap?: boolean): StyleXTransformResult =>

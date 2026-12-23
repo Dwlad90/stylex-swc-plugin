@@ -118,7 +118,7 @@ describe('the loader of the carrier stylesheet', () => {
 
   test('gives an error when the gather module lists no route file', async () => {
     await expect(runLoader(variant([]))).rejects.toThrow(
-      `found no App Router file, such as app/page.tsx, in ${projectDir}.`
+      `found no route file, such as app/page.tsx or pages/index.tsx, in ${projectDir}.`
     );
   });
 

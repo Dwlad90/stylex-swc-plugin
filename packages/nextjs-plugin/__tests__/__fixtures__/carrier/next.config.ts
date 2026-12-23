@@ -7,6 +7,7 @@ import withStyleX from '../../../src/turbopack';
 export interface Settings {
   cleanBeforeBuild?: boolean;
   loaderRuntime?: 'forceWorkerThreads';
+  propertyValidationMode?: 'silent' | 'warn';
   turbopackCache?: boolean;
 }
 
@@ -19,7 +20,12 @@ export default withStyleX({
   // A project without this file uses the stylesheet of the plugin.
   carrierCss: existsSync('./app/carrier.css') ? './app/carrier.css' : undefined,
   cleanBeforeBuild: settings.cleanBeforeBuild,
-  rsOptions: { dev: false, runtimeInjection: false, exclude: ['**/skipped*'] },
+  rsOptions: {
+    dev: false,
+    runtimeInjection: false,
+    exclude: ['**/skipped*'],
+    propertyValidationMode: settings.propertyValidationMode,
+  },
 })({
   // The fixture has no type packages, and a type error is not the subject here.
   // Next.js 16.5 has this value by default.

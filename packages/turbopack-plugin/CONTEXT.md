@@ -57,7 +57,11 @@ looks the same as the name of a package. The file that Turbopack finds, and a li
 in `node_modules`, show the difference. If a workspace package has a link and an
 alias with the same name, it is a package, and it must be in one of the two lists.
 An alias of the `aliases` option must also be in the Next.js config or in
-`tsconfig.json`. If not, the application itself does not build.
+`tsconfig.json`. If not, the application itself does not build. A package can have
+a different file for the browser, for Node.js, for the edge runtime and for the
+server components. The rules graph goes through each of these files. Turbopack has
+no request for a file that a `browser` map in `package.json` replaces, so such a
+file gives a warning if it has styles.
 _Avoid_: internal import, tracked import
 
 **Gather module**:
@@ -70,7 +74,9 @@ _Avoid_: entry file, manifest, registry
 **Carrier loader**:
 The loader on the [carrier stylesheet](../plugin-shared/CONTEXT.md). It imports
 the gather module, collects the rules of each module in the rules graph, and
-puts the sheet after the content of the carrier.
+puts the sheet after the content of the carrier. It also gives each warning of the
+rules graph one time, for example for an **unlisted package**: a package with styles
+that is not a followed package.
 _Avoid_: CSS loader, sheet plugin
 
 **Compile memo**:

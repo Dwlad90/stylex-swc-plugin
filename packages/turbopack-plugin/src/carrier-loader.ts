@@ -21,7 +21,7 @@ export interface CarrierLoaderOptions extends LoaderVersions {
 
 type Context = Pick<
   LoaderContext<CarrierLoaderOptions>,
-  'context' | 'getOptions' | 'importModule' | 'resourcePath'
+  'context' | 'emitWarning' | 'getOptions' | 'importModule' | 'resourcePath'
 >;
 
 export default async function carrierLoader(this: Context, source: string): Promise<string> {
@@ -33,7 +33,7 @@ export default async function carrierLoader(this: Context, source: string): Prom
     return source;
   }
 
-  const rulesPerModule = collectRules(
+  const { rulesPerModule, warnings } = collectRules(
     await this.importModule(toRequest(this.context, gatherModule))
   );
 
@@ -42,6 +42,10 @@ export default async function carrierLoader(this: Context, source: string): Prom
     throw new Error(
       `StyleX found no route file, such as app/page.tsx or pages/index.tsx, in ${path.dirname(path.dirname(gatherModule))}. Run Next.js in the directory of your project.`
     );
+  }
+
+  for (const warning of warnings) {
+    this.emitWarning(new Error(warning));
   }
 
   return `${source}\n${buildStylesheet(rulesPerModule, sheetOptions)}`;

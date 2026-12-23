@@ -30,18 +30,23 @@ const rule = (index: number): StyleXRule =>
 const variant = (rules: StyleXRule[], ...imports: RulesVariant[]): RulesVariant => ({
   rules,
   imports: () => imports,
+  warnings: [],
 });
 
 /** Runs the loader with a stand-in for the loader context of Turbopack. */
 async function runLoader(
   gathered: unknown,
   resourcePath = carrierPath
-): Promise<{ css: string; importModule: ReturnType<typeof vi.fn> }> {
+): Promise<{ css: string; importModule: ReturnType<typeof vi.fn>; warnings: string[] }> {
+  const warnings: string[] = [];
   const importModule = vi.fn(() => Promise.resolve(gathered));
   const context = {
     context: path.dirname(resourcePath),
     resourcePath,
     importModule,
+    emitWarning: (warning: string | Error) => {
+      warnings.push(String(warning));
+    },
     getOptions: () => ({
       carrierPath,
       gatherModule: path.join(projectDir, '.stylexswc', 'gather.js'),
@@ -50,7 +55,7 @@ async function runLoader(
   };
   const css = await carrierLoader.call(context, OWN_CONTENT);
 
-  return { css, importModule };
+  return { css, importModule, warnings };
 }
 
 const count = (css: string, text: string): number => css.split(text).length - 1;
@@ -66,7 +71,7 @@ describe('the loader of the carrier stylesheet', () => {
 
   test('visits a module one time when many modules or a cycle reach it', async () => {
     const imports: RulesVariant[] = [];
-    const first: RulesVariant = { rules: [rule(1)], imports: () => imports };
+    const first: RulesVariant = { rules: [rule(1)], imports: () => imports, warnings: [] };
     const second = variant([rule(2)], first);
 
     imports.push(second, first);
@@ -87,6 +92,17 @@ describe('the loader of the carrier stylesheet', () => {
     }
 
     expect((await runLoader(chain)).css).toContain('z-index:1');
+  });
+
+  test('gives each warning of the variants one time', async () => {
+    const first = { ...variant([rule(1)]), warnings: ['a', 'b'] };
+    const { css, warnings } = await runLoader({
+      ...variant([], first, { ...variant([]), warnings: ['b', 'c'] }),
+      warnings: ['c', 'd'],
+    });
+
+    expect(css).toContain('z-index:1');
+    expect(warnings.sort()).toEqual(['a', 'b', 'c', 'd'].map(text => `Error: ${text}`));
   });
 
   test('leaves a different file with the same name unchanged', async () => {
@@ -129,7 +145,9 @@ describe('the loader of the carrier stylesheet', () => {
   ])('gives an error when it gets a module of the user: %o', async (module, exports) => {
     const message = `a module and not its styles (exports: ${exports})`;
 
-    await expect(runLoader({ rules: [], imports: () => [module] })).rejects.toThrow(message);
+    await expect(runLoader({ rules: [], imports: () => [module], warnings: [] })).rejects.toThrow(
+      message
+    );
     await expect(runLoader(module)).rejects.toThrow(message);
   });
 });

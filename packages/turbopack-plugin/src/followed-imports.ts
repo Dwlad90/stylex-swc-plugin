@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { namedPackageOf, packageNameIn } from './package-of';
+import { namedPackageOf, nearestPackageOf, packageNameIn } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
 
 const isRelative = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
@@ -70,4 +70,34 @@ export function isFollowed(
   }
 
   return isSamePackage || !isLinkedPackage(importer, packageNameIn(specifier));
+}
+
+/**
+ * Tells whether the server can get a different file for a followed import.
+ *
+ * Only a `package.json` can do this: the one of the importer, with a `browser` map or
+ * a private import such as `#button`, or the one of the package that it imports.
+ * Most imports are of files in the application, and need no second search.
+ */
+export function canHaveServerFile(
+  importer: string,
+  { specifier, file }: ResolvedImport,
+  followedPackages: ReadonlySet<string>
+): boolean {
+  const importerPackage = nearestPackageOf(importer);
+
+  if (importerPackage?.hasBrowserMap || specifier.startsWith('#')) {
+    return true;
+  }
+
+  // A package can have a file for the server only.
+  if (file === undefined) {
+    return !isRelative(specifier);
+  }
+
+  return (
+    isFollowed(importer, { specifier, file }, followedPackages) &&
+    (nearestPackageOf(file)?.directory !== importerPackage?.directory ||
+      packageNameIn(specifier) === importerPackage?.name)
+  );
 }

@@ -78,3 +78,6 @@ lefthook-local.yml
 
 # Watchman probe files, dropped in the repo root by the daemon
 .watchman-cookie-*
+
+# Projects that a test makes from a fixture, left behind when the test is killed
+**/__fixtures__/.build-*/

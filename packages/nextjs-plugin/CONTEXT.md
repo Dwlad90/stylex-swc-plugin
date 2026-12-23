@@ -40,3 +40,18 @@ The separate `turbopack` export, served by a loader from
 rule list as alternatives rather than as a chain, so the loader is added to
 every item, and `loaderOrder: 'first'` means last in the array.
 _Avoid_: turbo mode, alternative build
+
+**PostCSS setup**, **carrier setup**:
+The two values of `cssExtraction` on the Turbopack entry: who makes the
+stylesheet. In the PostCSS setup, the default, it is
+[@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md). In the carrier setup
+it is the loaders of this plugin, which write into the
+[carrier stylesheet](../plugin-shared/CONTEXT.md). The carrier setup is not
+complete: its config is here, and the loader that writes the CSS is not. Its
+config wrapper returns a function, because only a function gets the Next.js
+phase, and the phase selects the
+[rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
+`next build --debug-prerender` sets it to `development`. Turbopack applies every
+rule that matches, in the order of the config, so the StyleX rule of this setup
+is separate and comes first. It thus reads the source that the user wrote.
+_Avoid_: carrier mode, extraction mode

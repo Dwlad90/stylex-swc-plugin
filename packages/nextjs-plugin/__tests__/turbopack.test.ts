@@ -8,6 +8,7 @@ import type {
 import { describe, expect, test } from 'vitest';
 
 import withStyleX from '../src/turbopack';
+import type { StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
 
@@ -18,7 +19,7 @@ const stylexLoader = (options: Record<string, unknown> = {}) => ({
 
 function buildRules(
   nextConfig: NextConfig = {},
-  pluginOptions?: Parameters<typeof withStyleX>[0]
+  pluginOptions?: Omit<StyleXTurbopackOptions, 'cssExtraction'>
 ): Record<string, TurbopackRuleConfigCollection> {
   return withStyleX(pluginOptions)(nextConfig).turbopack?.rules ?? {};
 }

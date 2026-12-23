@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import path from 'node:path';
+import { types } from 'node:util';
 
 import type { TransformerCreator, SyncTransformer } from '@jest/transform';
 import type { Config } from '@jest/types';
@@ -122,6 +123,10 @@ const processAsync: SyncTransformer<JestTransformerConfig>['processAsync'] =
     return process(sourceText, sourcePath, options);
   };
 
+/** JSON makes `{}` of each RegExp in `include` and `exclude`, so this writes its parts. */
+const keepRegExp = (_key: string, value: unknown): unknown =>
+  types.isRegExp(value) ? { source: value.source, flags: value.flags } : value;
+
 const getCacheKey: SyncTransformer<JestTransformerConfig>['getCacheKey'] = function getCacheKey(
   sourceText,
   sourcePath,
@@ -134,7 +139,7 @@ const getCacheKey: SyncTransformer<JestTransformerConfig>['getCacheKey'] = funct
   for (const part of [
     sourceText,
     sourcePath,
-    JSON.stringify(options.transformerConfig),
+    JSON.stringify(options.transformerConfig, keepRegExp),
     // Without this, upgrading — or locally rebuilding — the compiler leaves
     // Jest replaying output the previous compiler produced, because nothing
     // else in the key moves.

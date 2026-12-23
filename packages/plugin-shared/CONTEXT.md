@@ -6,9 +6,9 @@ rule registry, and the CSS-extraction machinery.
 ## Language
 
 **Carrier stylesheet**:
-The physical `stylex.css` a consumer imports once at its entrypoint. During
-`processAssets` the plugin **appends** the extracted CSS to that asset; it never
-replaces the content. The file is real and nearly empty, which is what makes the
+The physical `stylex.css` a consumer imports once at its entrypoint. The plugin
+**appends** the extracted CSS to it and never replaces the content: during
+`processAssets` in webpack and Rspack, and in a loader in Turbopack. The file is real and nearly empty, which is what makes the
 import resolvable before anything is extracted. It is resolved to an absolute
 path and matched by that path, with the filename patterns as a fallback. Each
 wrapper ships its own copy, because npm `exports` cannot point across packages,
@@ -21,7 +21,9 @@ carries them on `buildInfo` under a reserved key, which survives webpack's
 filesystem cache when the loader does not re-run. Rspack cannot persist
 `buildInfo` across the native boundary, so it uses the dummy import's resource
 query and re-collects from module identifiers. Every webpack/Rspack asymmetry
-here follows from this.
+here follows from this. Turbopack does not use the plugin core. Its two
+transports, `graph` and `ledger`, are in the
+[turbopack-plugin glossary](../turbopack-plugin/CONTEXT.md).
 _Avoid_: rules map, cache, store
 
 **Dummy import**:

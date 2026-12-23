@@ -28,6 +28,11 @@
       "import": "./dist/module-selection.js",
       "require": "./dist/module-selection.js"
     },
+    "./regexp": {
+      "types": "./dist/regexp.d.ts",
+      "import": "./dist/regexp.js",
+      "require": "./dist/regexp.js"
+    },
     "./source-map-options": {
       "types": "./dist/source-map-options.d.ts",
       "import": "./dist/source-map-options.js",

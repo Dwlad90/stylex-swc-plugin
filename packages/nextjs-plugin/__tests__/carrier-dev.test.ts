@@ -49,8 +49,9 @@ const variablesOf = (css: string): { used: string[]; set: string[] } => ({
   set: Array.from(css.matchAll(/(--[\w-]+)\s*:/g), ([, name = '']) => name),
 });
 
-const stampOf = ({ projectDir }: DevServer): string =>
-  readFileSync(path.join(projectDir, '.stylexswc', 'stamp'), 'utf8');
+/** The text of a file that the loaders watch. */
+const watchedText = ({ projectDir }: DevServer, name: 'id' | 'stamp'): string =>
+  readFileSync(path.join(projectDir, '.stylexswc', name), 'utf8');
 
 const page = async ({ address }: DevServer, route = '/'): Promise<string> =>
   (await fetch(address + route)).text();
@@ -159,17 +160,17 @@ describe.concurrent('the carrier setup in next dev', () => {
         async server => {
           await waitForMarks(server, [1]);
 
-          const stamp = stampOf(server);
+          const stamp = watchedText(server, 'stamp');
 
           writeFiles(server.projectDir, { 'app/page.js': withText(1, 'second text') });
           await vi.waitFor(async () => {
             expect(await page(server)).toContain('second text');
           }, PAGE);
-          expect(stampOf(server)).toBe(stamp);
+          expect(watchedText(server, 'stamp')).toBe(stamp);
 
           writeFiles(server.projectDir, { 'app/page.js': withText(2, 'second text') });
           await waitForMarks(server, [2]);
-          expect(stampOf(server)).not.toBe(stamp);
+          expect(watchedText(server, 'stamp')).not.toBe(stamp);
         }
       );
     },
@@ -346,6 +347,61 @@ describe.concurrent('the carrier setup in next dev', () => {
         },
         { ...LOG_ENVIRONMENT, ...WRITE_CACHE_SOON }
       );
+    },
+    BUILD_TEST_TIMEOUT
+  );
+
+  test(
+    'gives all styles after the ledger is deleted while the server runs',
+    async () => {
+      await developProject('carrier', APP, async server => {
+        const state = path.join('.next', 'dev', 'cache', 'stylexswc');
+        /** Deletes the state, makes an edit, and waits for all styles. */
+        const loseLedger = async (
+          directories: string[],
+          edit: ProjectFiles,
+          expected: { clientMark: number; content: string }
+        ): Promise<void> => {
+          const lostId = watchedText(server, 'id');
+
+          for (const directory of directories) {
+            rmSync(path.join(server.projectDir, directory), { recursive: true, maxRetries: 5 });
+          }
+
+          writeFiles(server.projectDir, edit);
+          await vi.waitFor(async () => {
+            expect(watchedText(server, 'id')).not.toBe(lostId);
+            // Next.js 16.5 runs only the loaders of a route that the browser requests.
+            expect(marksIn(await cssOf(server, '/other'))).toContain(4);
+
+            const css = await cssOf(server);
+
+            // The sheet from before the edit does not have both.
+            expect(css).toContain(expected.content);
+            expect(marksIn(css)).toEqual([1, 3, 4, expected.clientMark]);
+          }, PAGE);
+        };
+
+        await waitForMarks(server, [1, 2, 3]);
+        await waitForMarks(server, [1, 2, 3, 4], '/other');
+
+        const clientFile = (mark: number): ProjectFiles => ({
+          'modules/client.js': styled(mark, [], "'use client';"),
+        });
+
+        await loseLedger([state], clientFile(20), { clientMark: 20, content: '.own-content' });
+        // Only the loader of the carrier runs after this edit.
+        await loseLedger(
+          [state],
+          { 'app/carrier.css': '.new-content { color: red; }' },
+          { clientMark: 20, content: '.new-content' }
+        );
+        // The files that the loaders watch are deleted too.
+        await loseLedger([state, '.stylexswc'], clientFile(21), {
+          clientMark: 21,
+          content: '.new-content',
+        });
+      });
     },
     BUILD_TEST_TIMEOUT
   );

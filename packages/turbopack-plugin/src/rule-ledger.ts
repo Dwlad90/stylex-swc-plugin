@@ -58,16 +58,6 @@ export interface RuleLedger {
   changeStamp: string;
 }
 
-/** The ledger that a config gives to the loaders. */
-export interface OpenLedger extends RuleLedger {
-  /**
-   * A new text for each new ledger. No loader uses it. Turbopack keeps the result of a
-   * loader on the disk until its options change, and a ledger can be lost while that cache
-   * stays. The new id then runs each loader again, and each one writes its entry.
-   */
-  readonly ledgerId: string;
-}
-
 const ledgerDirectory = (distDir: string): string => stateDirectory(distDir, 'ledger');
 
 const isStoredEntry = (value: unknown): value is StoredEntry =>
@@ -82,70 +72,90 @@ const isStoredEntry = (value: unknown): value is StoredEntry =>
   'tokenFiles' in value &&
   Array.isArray(value.tokenFiles);
 
-/** Writes a new change stamp into a project, and returns its path. */
-function writeStamp(projectDir: string): string {
+const projectDirOf = (changeStamp: string): string => path.dirname(path.dirname(changeStamp));
+
+/** Writes a new text into the change stamp. */
+function renewStamp(changeStamp: string): void {
   // The user can delete the directory while the server runs.
-  const changeStamp = path.join(createGeneratedDirectory(projectDir), STAMP_NAME);
-
+  createGeneratedDirectory(projectDirOf(changeStamp));
   writeGeneratedFile(changeStamp, randomUUID());
-
-  return changeStamp;
 }
 
 /**
- * Makes the change stamp of a project, and returns its path. It keeps a stamp that
- * exists, because a new text makes the stylesheet again.
+ * The file that has the id of the ledger and that the loader of each module must watch.
  *
- * If the last process stopped after it wrote an entry and before it wrote the stamp, the
- * ledger is newer than the stamp. The stylesheet then does not have that entry, so the
- * stamp gets a new text.
+ * Turbopack keeps the result of a loader until something that the loader watches changes,
+ * and does not see that the ledger is deleted. The ledger thus has its own copy of the id.
+ * If that copy is lost, this file gets a new id, so each loader runs again and writes its
+ * entry again.
  */
-function createChangeStamp(projectDir: string, distDir: string): string {
+export const watchedIdFileOf = ({ changeStamp }: RuleLedger): string =>
+  path.join(path.dirname(changeStamp), ID_NAME);
+
+const ledgerIdFileOf = (distDir: string): string => path.join(ledgerDirectory(distDir), ID_NAME);
+
+/**
+ * Writes the id of the ledger into the watched file. A ledger with no id gets a new one.
+ *
+ * @returns Whether the id is new.
+ */
+function shareId(ledger: RuleLedger): boolean {
+  const ledgerIdFile = ledgerIdFileOf(ledger.distDir);
+  // The file can be empty if the system stopped during the write.
+  const savedId = readIfPresent(ledgerIdFile);
+  const id = savedId || randomUUID();
+
+  createGeneratedDirectory(projectDirOf(ledger.changeStamp));
+  // The ledger is last. If the process stops between the two writes, the ledger has no id,
+  // and the next check corrects that. If two processes do this together, the two files can
+  // have different ids. The next start then runs each loader one more time.
+  writeGeneratedFile(watchedIdFileOf(ledger), id);
+  writeGeneratedFile(ledgerIdFile, id);
+
+  return !savedId;
+}
+
+/**
+ * Runs the loader of each module again if the ledger was deleted while the server runs.
+ *
+ * This does not compare the two copies of the id. A server with a different output
+ * directory can write its id into the watched file, and each new rule would then run all
+ * loaders of both servers.
+ */
+export function recoverLostLedger(ledger: RuleLedger): void {
+  if (!readIfPresent(ledgerIdFileOf(ledger.distDir))) {
+    shareId(ledger);
+  }
+}
+
+/** Opens the ledger of a project, or makes a new one if there is none. */
+export function openLedger(projectDir: string, distDir: string): RuleLedger {
   const changeStamp = path.join(createGeneratedDirectory(projectDir), STAMP_NAME);
+  const ledger = { distDir, changeStamp };
+  const isNew = shareId(ledger);
   const stampTime = fileStateOf(changeStamp)?.changeTime;
   // The time of a directory changes when a file in it is written or removed.
   const ledgerTime = fileStateOf(ledgerDirectory(distDir))?.changeTime ?? 0;
 
-  return stampTime === undefined || ledgerTime > stampTime ? writeStamp(projectDir) : changeStamp;
-}
-
-/**
- * Reads the id of the ledger, or gives the ledger a new one. A loader makes the directory
- * again if it was deleted, but not the id, so an incomplete ledger gets a new id too.
- */
-function readOrCreateId(distDir: string): string {
-  const file = path.join(ledgerDirectory(distDir), ID_NAME);
-  const savedId = readIfPresent(file);
-
-  // The file can be empty if the system stopped during the write.
-  if (savedId) {
-    return savedId;
+  // A new text makes the stylesheet again, so a stamp that is good stays. If the last
+  // process stopped after it wrote an entry and before it wrote the stamp, the ledger is
+  // newer, and the stylesheet does not have that entry.
+  if (isNew || stampTime === undefined || ledgerTime > stampTime) {
+    renewStamp(changeStamp);
   }
 
-  const id = randomUUID();
-
-  // Next.js can read the config in two processes together, for example when the server
-  // starts soon after a stop. One id is then not on the disk. The next start runs each
-  // loader one more time, and no style is lost.
-  writeGeneratedFile(file, id);
-
-  return id;
-}
-
-/** Opens the ledger of a project, or makes a new one if there is none. */
-export function openLedger(projectDir: string, distDir: string): OpenLedger {
-  // The id is first, because it makes the ledger newer than the stamp.
-  const ledgerId = readOrCreateId(distDir);
-
-  return { distDir, changeStamp: createChangeStamp(projectDir, distDir), ledgerId };
+  return ledger;
 }
 
 /**
  * Saves what a module gives to the stylesheet. If that is the same as before, it
  * writes nothing, so an edit that changes no style does not make the stylesheet again.
  */
-export function recordEntry({ distDir, changeStamp }: RuleLedger, entry: LedgerEntry): void {
-  const directory = ledgerDirectory(distDir);
+export function recordEntry(ledger: RuleLedger, entry: LedgerEntry): void {
+  // This is first. If a write fails, no entry is saved, so the next run is a full one.
+  recoverLostLedger(ledger);
+
+  const directory = ledgerDirectory(ledger.distDir);
   const name = createHash('sha256').update(entry.file).digest('hex');
   const file = path.join(directory, `${name}.json`);
   const isEmpty = entry.rules.length === 0 && entry.tokenFiles.length === 0;
@@ -167,7 +177,7 @@ export function recordEntry({ distDir, changeStamp }: RuleLedger, entry: LedgerE
   }
 
   // The stamp is last, so the loader that it starts can read the new entry.
-  writeStamp(path.dirname(path.dirname(changeStamp)));
+  renewStamp(ledger.changeStamp);
 }
 
 interface CachedEntry {

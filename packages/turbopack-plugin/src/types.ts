@@ -44,6 +44,4 @@ export type StyleXTurbopackLoaderOptions = LoaderVersions & {
   distDir?: string;
   /** The absolute path of the change stamp. Present with the `ledger` transport. */
   changeStamp?: string;
-  /** The id of the rule ledger, which runs each loader again after the ledger is lost. */
-  ledgerId?: string;
 };

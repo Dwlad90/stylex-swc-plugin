@@ -92,9 +92,7 @@ export async function compileModule(
   inputSourceMap?: SourceMap
 ): Promise<CompiledModule> {
   const { resourcePath, sourceMap } = loader;
-  // A new ledger id only runs the loader again. It does not change the result.
-  const { ledgerId: _ledgerId, ...inputOptions } = loaderOptions;
-  const { transport, distDir } = inputOptions;
+  const { transport, distDir } = loaderOptions;
   const options = compilerOptionsOf(loaderOptions);
   const compile = (withSourceMap?: boolean): StyleXTransformResult =>
     generateStyleXOutput(resourcePath, source, options, inputSourceMap, withSourceMap);
@@ -122,7 +120,7 @@ export async function compileModule(
     file: resourcePath,
     // The compiler reads `include` and `exclude` from the working directory, and
     // the default of a source map option from NODE_ENV.
-    inputs: [source, inputSourceMap, inputOptions, process.cwd(), process.env.NODE_ENV],
+    inputs: [source, inputSourceMap, loaderOptions, process.cwd(), process.env.NODE_ENV],
     dependenciesOf: async ({ imports }) => {
       // The last call is for the result that `memoizeCompile` returns.
       tokenImports = await resolveTokenFiles(loader, options, imports);

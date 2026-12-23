@@ -312,6 +312,14 @@ describe('StyleXPluginCore.loaderOption', () => {
     expect(core.loaderOption.rsOptions.importSources).toEqual(['design-system']);
   });
 
+  test.each([
+    ['is absent', {}, true],
+    ['is undefined', { enableFontSizePxToRem: undefined }, true],
+    ['is false', { enableFontSizePxToRem: false }, false],
+  ])('sets enableFontSizePxToRem when it %s', (_name, rsOptions, expected) => {
+    expect(createCore({ rsOptions }).loaderOption.rsOptions.enableFontSizePxToRem).toBe(expected);
+  });
+
   test('uses the default stylexImports when neither option is set', () => {
     expect(createCore().loaderOption.rsOptions.importSources).toEqual([
       'stylex',

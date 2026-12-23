@@ -250,7 +250,7 @@ describe('the loader options of the carrier setup', () => {
     });
 
     expect(loaderOptions(config)).toEqual({
-      rsOptions: { enableFontSizePxToRem: true, ...rsOptions },
+      rsOptions: { ...rsOptions, enableFontSizePxToRem: true },
       stylexImports: ['design-system'],
       transport: 'graph',
       distDir: path.join(projectDir, '.next'),
@@ -271,6 +271,9 @@ describe('the loader options of the carrier setup', () => {
       );
 
     expect(optionsOfLoaders()).toEqual(withValue(true));
+    expect(optionsOfLoaders({ rsOptions: { enableFontSizePxToRem: undefined } })).toEqual(
+      withValue(true)
+    );
     expect(optionsOfLoaders({ rsOptions: { enableFontSizePxToRem: false } })).toEqual(
       withValue(false)
     );

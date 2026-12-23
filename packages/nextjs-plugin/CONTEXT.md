@@ -40,26 +40,26 @@ The separate `turbopack` export, served by a loader from
 [@stylexswc/turbopack-plugin](../turbopack-plugin/CONTEXT.md). Turbopack applies
 every rule that matches, in order, and does not select one of them. A `type`
 stops the rules after it. The StyleX loader is therefore placed so that it runs
-one time on a module, on the side that `loaderOrder` asks for: in the rule of the
-user if that rule always applies and has the correct place, and in a separate
-rule in other cases. In one rule, loaders run from right to left, so there
-`loaderOrder: 'first'` means last in the array.
+one time on a module, on the side that `loaderOrder` asks for: in the rule of
+the user if that rule always applies and has the correct place, and in a
+separate rule in other cases. In one rule, loaders run from right to left, so
+there `loaderOrder: 'first'` means last in the array.
 _Avoid_: turbo mode, alternative build
 
 **PostCSS setup**, **carrier setup**:
 The two values of `cssExtraction` on the Turbopack entry: who makes the
 stylesheet. In the PostCSS setup, the default, it is
 [@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md). In the carrier setup
-it is the loaders of this plugin, which write into the
-[carrier stylesheet](../plugin-shared/CONTEXT.md). The carrier setup is not
-complete: `next build` writes the CSS, and `next dev` does not. Its config
-wrapper returns a function, because only a function gets the Next.js
-phase, and the phase selects the
-[rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
+it is the loaders of this plugin, which write into the [carrier
+stylesheet](../plugin-shared/CONTEXT.md). The carrier setup is not complete: in
+`next dev` with the Pages Router, a page that the browser loads for the first
+time can have no styles until it is loaded again. Its config wrapper returns a
+function, because only a function gets the Next.js phase, and the phase selects
+the [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
 `next build --debug-prerender` sets it to `development`. The StyleX rule of the
 carrier setup is always separate and comes first, so it reads the source that
 the user wrote. The carrier setup gives the same sheet as the webpack plugin, so
 `enableFontSizePxToRem` is on by default, and `dev` comes from the Next.js
 phase, not from the user. In the PostCSS setup, `enableFontSizePxToRem` is off
-by default, and `dev` comes from the user.
-_Avoid_: carrier mode, extraction mode
+by default, and `dev` comes from the user. _Avoid_: carrier mode, extraction
+mode

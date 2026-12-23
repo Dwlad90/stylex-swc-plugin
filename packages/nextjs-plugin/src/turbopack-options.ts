@@ -5,10 +5,13 @@ import path from 'node:path';
 
 import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
-import { clearCompileMemo, writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
+import {
+  clearCompileMemo,
+  createChangeStamp,
+  writeGatherModule,
+} from '@stylexswc/turbopack-plugin/carrier-setup';
 import type {
   CarrierLoaderOptions,
-  GatherModuleOptions,
   RulesVariantLoaderOptions,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
@@ -28,10 +31,12 @@ export type StyleXTurbopackOptions = Omit<
    *
    * - `'postcss'`: `@stylexswc/postcss-plugin`, which you add to your PostCSS config.
    * - `'carrier'`: the loaders of this plugin, which write the CSS into the
-   *   carrier stylesheet. Needs Next.js 16.4 or later. Under development: only
-   *   `next build` writes the CSS, not `next dev`. The sheet is the same as with the
-   *   webpack plugin, so `rsOptions.enableFontSizePxToRem` is `true` by default, and
-   *   `rsOptions.dev` comes from Next.js: `true` in `next dev` and `false` in a build.
+   *   carrier stylesheet. Needs Next.js 16.4 or later. In `next dev`, the sheet has the
+   *   styles of the modules that are compiled so far. Under development: with the Pages
+   *   Router in `next dev`, the first load of a page can have no styles until the browser
+   *   loads the page again. In a build, the sheet is the same as with the webpack plugin.
+   *   `rsOptions.enableFontSizePxToRem` is thus `true` by default, and `rsOptions.dev`
+   *   comes from Next.js: `true` in `next dev` and `false` in a build.
    *
    * `useCSSLayers`, `carrierCss` and the options below have an effect only with
    * `'carrier'`.
@@ -130,13 +135,13 @@ function resolveCarrier(carrierCss: string | undefined): string {
   return realpathSync(carrierPath);
 }
 
-/** Writes the gather module into the project, where Turbopack can import it. */
-function gather(options: GatherModuleOptions): string {
+/** Writes a generated file into the project, where Turbopack can read it. */
+function generate(projectDir: string, write: () => string): string {
   try {
-    return writeGatherModule(options);
+    return write();
   } catch (error) {
     throw new Error(
-      `${PLUGIN_NAME}: cannot write to the project directory ${options.projectDir}. cssExtraction: 'carrier' keeps a generated file there.`,
+      `${PLUGIN_NAME}: cannot write to the project directory ${projectDir}. cssExtraction: 'carrier' keeps a generated file there.`,
       { cause: error }
     );
   }
@@ -145,10 +150,10 @@ function gather(options: GatherModuleOptions): string {
 export interface CarrierSetup {
   /** For the loader that compiles each module. */
   moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
-  /** For the loader of the rules variants. */
-  variantLoader: Partial<RulesVariantLoaderOptions>;
-  /** For the loader of the carrier stylesheet. Absent in dev, where it does not exist yet. */
-  carrierLoader?: CarrierLoaderOptions;
+  /** For the loader of the rules variants, which only a build has. */
+  variantLoader?: Partial<RulesVariantLoaderOptions>;
+  /** For the loader of the carrier stylesheet. */
+  carrierLoader: CarrierLoaderOptions;
 }
 
 /**
@@ -181,24 +186,37 @@ export function resolveCarrierSetup(
       options.rsOptions?.enableFontSizePxToRem ?? DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
     dev: !isBuild(phase),
   };
-  const distDir = path.resolve(nextConfig.distDir ?? '.next');
-  const carrierPath = resolveCarrier(carrierCss);
+  const projectDir = process.cwd();
+  const outputDir = path.resolve(nextConfig.distDir ?? '.next');
   const versions = {
     pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
     compilerVersion: versionOf('@stylexswc/rs-compiler'),
   };
-
-  if (cleanBeforeBuild && isBuild(phase)) {
-    clearCompileMemo(distDir);
-  }
-
-  const moduleLoader: CarrierSetup['moduleLoader'] = {
-    rsOptions,
-    stylexImports,
-    transport: isBuild(phase) ? 'graph' : 'ledger',
-    distDir,
+  const sharedLoader = { rsOptions, stylexImports, ...versions };
+  const carrier = {
+    carrierPath: resolveCarrier(carrierCss),
+    sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
     ...versions,
   };
+
+  if (!isBuild(phase)) {
+    const moduleLoader = {
+      ...sharedLoader,
+      transport: 'ledger' as const,
+      // Next.js has the output and the cache of dev here. The two caches are thus deleted
+      // together, and a build does not replace the saved results of dev.
+      distDir: path.join(outputDir, 'dev'),
+      changeStamp: generate(projectDir, () => createChangeStamp(projectDir)),
+    };
+
+    return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };
+  }
+
+  if (cleanBeforeBuild) {
+    clearCompileMemo(outputDir);
+  }
+
+  const moduleLoader = { ...sharedLoader, transport: 'graph' as const, distDir: outputDir };
 
   return {
     moduleLoader,
@@ -206,17 +224,15 @@ export function resolveCarrierSetup(
       ...moduleLoader,
       followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
     },
-    carrierLoader: isBuild(phase)
-      ? {
-          carrierPath,
-          gatherModule: gather({
-            projectDir: process.cwd(),
-            pageExtensions: nextConfig.pageExtensions,
-            extractionRoots,
-          }),
-          sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
-          ...versions,
-        }
-      : undefined,
+    carrierLoader: {
+      ...carrier,
+      gatherModule: generate(projectDir, () =>
+        writeGatherModule({
+          projectDir,
+          pageExtensions: nextConfig.pageExtensions,
+          extractionRoots,
+        })
+      ),
+    },
   };
 }

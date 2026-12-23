@@ -123,7 +123,15 @@ function withCarrierSetup(
     nextConfig,
     phase
   );
+  const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
+    [
+      `*.{${ext.slice(1)}}`,
+      {
+        condition: { path: new RegExp(`(?:^|/)${escapeRegExp(base)}$`) },
+        loaders: [createStyleXLoader(serializeLoaderOptions(carrierLoader), CARRIER_LOADER_PATH)],
+      },
+    ],
     [
       TRANSFORMABLE_GLOB,
       {
@@ -139,33 +147,22 @@ function withCarrierSetup(
     ],
   ];
 
-  if (carrierLoader !== undefined) {
-    const { base, ext } = path.parse(carrierLoader.carrierPath);
-
-    stylexRules.unshift(
-      // This rule must answer every request that has the query, and must be the
-      // first one. If no rule answered, the code of the user would run in the
-      // loader process. If the rule of the carrier answered, the carrier would
-      // wait for itself, and the build would never end. The `type` stops the
-      // rules after it.
-      [
-        ANY_FILE_GLOB,
-        {
-          condition: { query: RULES_QUERY },
-          loaders: [
-            createStyleXLoader(serializeLoaderOptions(variantLoader), RULES_VARIANT_LOADER_PATH),
-          ],
-          type: 'ecmascript',
-        },
-      ],
-      [
-        `*.{${ext.slice(1)}}`,
-        {
-          condition: { path: new RegExp(`(?:^|/)${escapeRegExp(base)}$`) },
-          loaders: [createStyleXLoader(serializeLoaderOptions(carrierLoader), CARRIER_LOADER_PATH)],
-        },
-      ]
-    );
+  if (variantLoader !== undefined) {
+    // This rule must answer every request that has the query, and must be the
+    // first one. If no rule answered, the code of the user would run in the
+    // loader process. If the rule of the carrier answered, the carrier would
+    // wait for itself, and the build would never end. The `type` stops the
+    // rules after it.
+    stylexRules.unshift([
+      ANY_FILE_GLOB,
+      {
+        condition: { query: RULES_QUERY },
+        loaders: [
+          createStyleXLoader(serializeLoaderOptions(variantLoader), RULES_VARIANT_LOADER_PATH),
+        ],
+        type: 'ecmascript',
+      },
+    ]);
   }
 
   return {

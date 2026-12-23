@@ -37,6 +37,7 @@
     "postbuild": "pnpm run check:artifacts",
     "prepublishOnly": "pnpm run build",
     "test": "vitest run",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
     "typecheck": "scripty --ts"
   },
   "config": {
@@ -59,6 +60,7 @@
     "autoprefixer": "catalog:runtime",
     "lightningcss": "catalog:runtime",
     "next": "catalog:frameworks",
+    "playwright": "catalog:testing",
     "postcss": "catalog:runtime",
     "react": "catalog:frameworks",
     "react-dom": "catalog:frameworks",

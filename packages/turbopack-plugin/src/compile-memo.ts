@@ -21,7 +21,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
 
-import { readIfPresent, writeFileAtomic } from './generated-files';
+import { readIfPresent, stateDirectory, writeFileAtomic } from './generated-files';
 
 /**
  * The longest time that a loader waits for a process that runs. A compile takes some
@@ -42,7 +42,7 @@ interface MemoEntry {
 }
 
 export interface MemoRequest {
-  /** The absolute `distDir` of the Next.js config. */
+  /** The directory where Next.js writes its output. */
   distDir: string;
   /** The path of the module, which has one entry. */
   file: string;
@@ -51,17 +51,13 @@ export interface MemoRequest {
   /**
    * Gives a text that changes when a different file changes the result. The
    * result names these files, so this is not a part of the inputs.
+   * The last call is always for the result that `memoizeCompile` returns.
    */
   dependenciesOf: (result: StyleXTransformResult) => Promise<string>;
   compile: () => StyleXTransformResult;
 }
 
-/**
- * The directory is in the `cache` directory, which Next.js keeps between builds
- * and a CI can save.
- */
-const memoDirectory = (distDir: string): string =>
-  path.join(distDir, 'cache', 'stylexswc', 'compile');
+const memoDirectory = (distDir: string): string => stateDirectory(distDir, 'compile');
 
 const hashOf = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');

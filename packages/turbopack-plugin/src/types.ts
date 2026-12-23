@@ -37,8 +37,11 @@ export type StyleXTurbopackLoaderOptions = LoaderVersions & {
   /** Absent if PostCSS extracts the CSS. */
   transport?: RuleTransport;
   /**
-   * The absolute `distDir` of the Next.js config, which holds the generated
-   * state. In dev, Next.js writes its own output to `dev` inside this directory.
+   * The absolute path of the directory where Next.js writes its output, which also
+   * holds the saved state of this plugin. In dev, it is `dev` in the `distDir` of the
+   * Next.js config.
    */
   distDir?: string;
+  /** The absolute path of the change stamp. Present with the `ledger` transport. */
+  changeStamp?: string;
 };

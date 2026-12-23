@@ -1,0 +1,338 @@
+/** The ledger transport: the JavaScript loader and the loader of the carrier stylesheet in dev. */
+
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFile,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import carrierLoader from '../src/carrier-loader';
+import { createChangeStamp } from '../src/rule-ledger';
+import stylexTurbopackLoader from '../src/turbopack-loader';
+
+let projectDir: string;
+let distDir: string;
+let changeStamp: string;
+/** A file that the disk refuses to read. */
+let refusedFile: string | undefined;
+
+beforeEach(() => {
+  refusedFile = undefined;
+  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
+  distDir = path.join(projectDir, '.next', 'dev');
+  changeStamp = createChangeStamp(projectDir);
+  writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
+  writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
+});
+
+afterEach(() => {
+  rmSync(projectDir, { recursive: true, force: true });
+});
+
+const loaderOptions = (rsOptions: object = {}) => ({
+  stylexImports: ['@stylexjs/stylex'],
+  rsOptions: { dev: true, runtimeInjection: false, ...rsOptions },
+  transport: 'ledger' as const,
+  distDir,
+  changeStamp,
+});
+
+/** Finds a relative import, as Turbopack does for a file with its full name. */
+const resolve = (directory: string, specifier: string): Promise<string> => {
+  const file = path.join(directory, specifier);
+
+  return new Promise((found, fail) => {
+    readFile(file, error => {
+      if (error) {
+        fail(error);
+      } else {
+        found(file);
+      }
+    });
+  });
+};
+
+const write = (name: string, source: string): string => {
+  const file = path.join(projectDir, name);
+
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, source);
+
+  return file;
+};
+
+/** Writes a module, and runs the JavaScript loader on it. */
+function load(name: string, source: string, rsOptions?: object): Promise<string> {
+  const file = write(name, source);
+
+  return new Promise((done, fail) => {
+    const context = {
+      context: path.dirname(file),
+      resourcePath: file,
+      sourceMap: false,
+      getLogger: () => ({ debug: () => undefined, warn: () => undefined }),
+      getOptions: () => loaderOptions(rsOptions),
+      getResolve: () => resolve,
+      async: () => (error: Error | null, code: string) => {
+        if (error) {
+          fail(error);
+        } else {
+          done(code);
+        }
+      },
+    };
+
+    void stylexTurbopackLoader.call(
+      context as unknown as ThisParameterType<typeof stylexTurbopackLoader>,
+      source,
+      undefined
+    );
+  });
+}
+
+/** Runs the loader of the carrier. Returns the sheet, and the files that Turbopack watches. */
+async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: string[] }> {
+  const carrierPath = path.join(projectDir, 'carrier.css');
+  const watched: string[] = [];
+  const context = {
+    context: projectDir,
+    resourcePath: carrierPath,
+    sourceMap: false,
+    fs: {
+      readFile: (file: string, done: Parameters<typeof readFile>[1]) => {
+        watched.push(path.relative(projectDir, file).replaceAll(path.sep, '/'));
+        if (file === refusedFile) {
+          done(new Error('refused'), Buffer.alloc(0));
+        } else {
+          readFile(file, done);
+        }
+      },
+    },
+    getResolve: () => resolve,
+    getOptions: () => ({ carrierPath, sheetOptions: {}, moduleLoader: loaderOptions(rsOptions) }),
+  };
+  const css = await carrierLoader.call(
+    context as unknown as ThisParameterType<typeof carrierLoader>,
+    '.own {}'
+  );
+
+  return { css, watched };
+}
+
+const STYLEX = "import * as stylex from '@stylexjs/stylex';";
+
+const styled = (mark: number, head = ''): string =>
+  `${STYLEX}\n${head}\nexport const s = stylex.create({ r: { zIndex: ${mark} } });`;
+
+const tokens = (value: string, head = ''): string =>
+  `${STYLEX}\n${head}\nexport const t = stylex.defineVars({ a: '${value}' });`;
+
+const readStamp = (): string => readFileSync(changeStamp, 'utf8');
+
+const marksIn = (css: string): number[] =>
+  Array.from(css.matchAll(/z-index:(\d+)/g), ([, mark]) => Number(mark)).sort((a, b) => a - b);
+
+/** The names of the saved entries. No other file stays behind. */
+const savedEntries = (): string[] =>
+  readdirSync(path.join(distDir, 'cache', 'stylexswc', 'ledger'));
+
+describe('the change stamp', () => {
+  test('is new after a new rule, and the same after an edit that changes no rule', async () => {
+    const stamps = [readStamp()];
+
+    for (const source of [styled(1), styled(1, 'export const other = 1;'), styled(2)]) {
+      await load('a.js', source);
+      stamps.push(readStamp());
+    }
+
+    const [atStart, first, sameRules, second] = stamps;
+
+    expect(first).not.toBe(atStart);
+    expect(sameRules).toBe(first);
+    expect(second).not.toBe(first);
+  });
+
+  test('is the same after a module with StyleX and no rules', async () => {
+    const before = readStamp();
+
+    await load('a.js', `${STYLEX}\nexport const p = s => stylex.props(s);`);
+    expect(readStamp()).toBe(before);
+  });
+
+  test('is new after a module imports one more token file, whose rules it needs', async () => {
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1));
+
+    const before = readStamp();
+
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    expect(readStamp()).not.toBe(before);
+    expect((await makeSheet()).css).toContain(':red');
+  });
+
+  test('comes back when its directory is deleted while the server runs', async () => {
+    rmSync(path.dirname(changeStamp), { recursive: true });
+
+    await load('a.js', styled(1));
+    expect(readStamp()).not.toBe('');
+    expect(readdirSync(path.dirname(changeStamp)).sort()).toEqual(['.gitignore', 'stamp']);
+  });
+});
+
+describe('the stylesheet in dev', () => {
+  test('has only its own content before a module is compiled', async () => {
+    const { css, watched } = await makeSheet();
+
+    expect(css.trim()).toBe('.own {}');
+    expect(watched).toEqual(['.stylexswc/stamp']);
+  });
+
+  test('has the rules of each module, and not the rules from before an edit', async () => {
+    await load('a.js', styled(1));
+    await load('b.js', styled(2));
+    expect(marksIn((await makeSheet()).css)).toEqual([1, 2]);
+
+    // The new text has the same length, so only the file itself is different.
+    await load('a.js', styled(3));
+    expect(marksIn((await makeSheet()).css)).toEqual([2, 3]);
+    expect(savedEntries()).toHaveLength(2);
+  });
+
+  test('loses the rules of a module that imports StyleX and has no styles now', async () => {
+    await load('a.js', styled(1));
+    await makeSheet();
+
+    const before = readStamp();
+
+    await load('a.js', `${STYLEX}\nexport const p = 1;`);
+    expect(readStamp()).not.toBe(before);
+    expect(marksIn((await makeSheet()).css)).toEqual([]);
+    expect(savedEntries()).toEqual([]);
+  });
+
+  test('has all rules when one process compiles many modules together', async () => {
+    const marks = Array.from({ length: 300 }, (_, index) => index + 1);
+
+    await Promise.all(marks.map(mark => load(`m/${mark}.js`, styled(mark))));
+
+    expect(marksIn((await makeSheet()).css)).toEqual(marks);
+    expect(savedEntries().every(name => name.endsWith('.json'))).toBe(true);
+  });
+
+  test.each(['{"file":', '{}', 'null'])(
+    'gives an error that names a damaged entry: %s',
+    async text => {
+      await load('a.js', styled(1));
+
+      const [name = ''] = savedEntries();
+
+      writeFileSync(path.join(distDir, 'cache', 'stylexswc', 'ledger', name), text);
+      await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
+    }
+  );
+});
+
+describe('a token file that no loader compiles', () => {
+  test('gives its rules, and those of the token files that it imports', async () => {
+    write('t.stylex.js', tokens('red', "import { t as deep } from './deep/u.stylex.js';"));
+    write('deep/u.stylex.js', tokens('blue'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+
+    const { css, watched } = await makeSheet();
+
+    expect(css).toContain(':red');
+    expect(css).toContain(':blue');
+    // The stamp is first, so that a change during the reads is not lost.
+    expect(watched).toEqual(['.stylexswc/stamp', 't.stylex.js', 'deep/u.stylex.js']);
+  });
+
+  test('is read one time when many modules or a cycle import it', async () => {
+    write('t.stylex.js', tokens('red', "import { t as u } from './u.stylex.js';"));
+    write('u.stylex.js', tokens('blue', "import { t as v } from './t.stylex.js';"));
+
+    for (const name of ['a.js', 'b.js', 'c.js']) {
+      await load(name, styled(1, "import { t } from './t.stylex.js';"));
+    }
+
+    const { css, watched } = await makeSheet();
+
+    expect(watched).toEqual(['.stylexswc/stamp', 't.stylex.js', 'u.stylex.js']);
+    expect(css.split(':red')).toHaveLength(2);
+    expect(css.split(':blue')).toHaveLength(2);
+  });
+
+  // The loader ran on the token file at a time when the application used its import.
+  test('replaces the old entry of the same file', async () => {
+    await load('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    write('t.stylex.js', tokens('blue'));
+
+    const { css } = await makeSheet();
+
+    expect(css).toContain(':blue');
+    expect(css).not.toContain(':red');
+  });
+
+  test('gives an error when the disk refuses a read, and is not left out', async () => {
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    refusedFile = path.join(projectDir, 't.stylex.js');
+
+    await expect(makeSheet()).rejects.toThrow('refused');
+  });
+
+  test('is left out when it does not exist now, or has no StyleX', async () => {
+    const gone = write('gone.stylex.js', tokens('red'));
+
+    write('plain.stylex.js', 'export const t = 1;');
+    await load(
+      'a.js',
+      styled(1, "import { t } from './gone.stylex.js';\nimport './plain.stylex.js';")
+    );
+    rmSync(gone);
+
+    const { css, watched } = await makeSheet();
+
+    expect(marksIn(css)).toEqual([1]);
+    // Turbopack must see when the file comes back.
+    expect(watched).toContain('gone.stylex.js');
+  });
+
+  test('gives no rules when `exclude` skips it', async () => {
+    const rsOptions = { exclude: [{ source: 't\\.stylex' }] };
+
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"), rsOptions);
+
+    const { css } = await makeSheet(rsOptions);
+
+    expect(marksIn(css)).toEqual([1]);
+    expect(css).not.toContain(':red');
+  });
+
+  test('stops the stylesheet with an error that names the file if it is not correct', async () => {
+    write('t.stylex.js', `${STYLEX} (`);
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+
+    await expect(makeSheet()).rejects.toThrow('t.stylex.js');
+  });
+
+  // The compiler gives warnings here, so no result is saved, but the rules must be the same.
+  test('gives its rules when the compile memo is off', async () => {
+    const rsOptions = { propertyValidationMode: 'warn' };
+
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"), rsOptions);
+
+    expect((await makeSheet(rsOptions)).css).toContain(':red');
+  });
+});

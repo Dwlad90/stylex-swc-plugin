@@ -12,7 +12,10 @@ interface Package {
   readonly hasBrowserMap: boolean;
 }
 
-/** A process runs loaders for one build only, so an answer stays correct. */
+/**
+ * A `package.json` seldom changes, so a process reads it one time. After a new
+ * name of a package, start the dev server again without the cache of Next.js.
+ */
 const packages = new Map<string, Package | undefined>();
 
 /** The package with the nearest `package.json`. */

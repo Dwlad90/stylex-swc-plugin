@@ -60,7 +60,8 @@ function cell(values, unit, format) {
  * @returns {string} The median, and the smallest and the largest value.
  */
 export function formatReport(runs) {
-  const legs = [...new Set(runs.map(({ leg }) => leg))];
+  // The order of the runs changes, so it cannot give the order of the columns.
+  const legs = Object.keys(LEGS).filter(name => runs.some(({ leg }) => leg === name));
   const measured = Object.entries(MEASURES).filter(([name]) =>
     runs.some(({ values }) => name in values)
   );

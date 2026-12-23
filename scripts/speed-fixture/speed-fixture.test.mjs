@@ -304,10 +304,10 @@ void describe('report', () => {
     assert.deepEqual(summarize([10, 9, 100]), { median: 10, min: 9, max: 100 });
   });
 
-  void it('writes one row for each measure and one column for each leg', () => {
+  void it('writes one row for each measure and one column for each leg, in a fixed order', () => {
     const report = formatReport([
-      buildRun('webpack', 90_000, 3 * 2 ** 30),
       buildRun('postcss', 12_340, 2 ** 30),
+      buildRun('webpack', 90_000, 3 * 2 ** 30),
       buildRun('webpack', 80_000, 2 ** 30),
     ]);
 

@@ -96,7 +96,9 @@ describe('the gather module', () => {
   });
 
   test('accepts an absolute path and an empty list', () => {
-    expect(write(['js'], [path.join(projectDir, 'b.js')])).toBe(write(['js'], ['b.js']));
+    expect(patternsIn(write(['js'], [path.join(projectDir, 'b.js')]))).toEqual(
+      patternsIn(write(['js'], ['b.js']))
+    );
     expect(patternsIn(write(['js'], []))).toHaveLength(2);
   });
 

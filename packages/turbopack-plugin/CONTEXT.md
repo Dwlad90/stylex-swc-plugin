@@ -68,7 +68,8 @@ _Avoid_: internal import, tracked import
 The generated file `.stylexswc/gather.js` in the root of the project. It lists
 the route files of both routers and the files of `extractionRoots`, and requests
 the rules variant of each one, so it is the start of the rules graph. The
-directory ignores itself in git.
+directory ignores itself in git. A glob of `extractionRoots` that matches no file
+gives a warning.
 _Avoid_: entry file, manifest, registry
 
 **Carrier loader**:

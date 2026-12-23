@@ -7,19 +7,29 @@
  */
 
 import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
 
-import { writeFileAtomic } from './generated-files';
+import { readIfPresent, writeFileAtomic } from './generated-files';
 
 /**
- * A process that was stopped leaves its lock, and the next build waits this long
- * for it. If a compile takes longer, a second loader compiles the module too.
+ * The longest time that a loader waits for a process that runs. A compile takes some
+ * milliseconds, but a busy system can stop the process for some seconds. The limit is
+ * for a lock that nobody removes while its process number is in use: the process hangs,
+ * only its worker thread stopped, or a different process got the same number.
  */
-const LOCK_LIFETIME_MS = 2000;
+const LOCK_LIFETIME_MS = 10_000;
 
 const POLL_INTERVAL_MS = 5;
 
@@ -86,15 +96,16 @@ function ignoreDiskError(change: () => void): void {
 }
 
 /**
- * Tries to make the lock file, which only one process can do.
+ * Tries to make the lock file, which only one process can do. The file has the number
+ * of the process, so that the other processes know if it still runs.
  *
  * @throws If the disk refuses the file.
  */
 function takeLock(lock: string): boolean {
-  try {
-    closeSync(openSync(lock, 'wx'));
+  let descriptor: number;
 
-    return true;
+  try {
+    descriptor = openSync(lock, 'wx');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       return false;
@@ -102,14 +113,46 @@ function takeLock(lock: string): boolean {
 
     throw error;
   }
+
+  // A full disk can refuse the number. The lock is good without it, and this loader
+  // removes it as usual.
+  ignoreDiskError(() => {
+    writeFileSync(descriptor, String(process.pid));
+  });
+  closeSync(descriptor);
+
+  return true;
 }
 
-/** Removes a lock that is too old. If two loaders do this, both compile, and that is safe. */
-function removeOldLock(lock: string): void {
+/** Tells whether the process that made the lock can still remove it. */
+function hasRunningOwner(lock: string): boolean {
+  const owner = Number(readIfPresent(lock));
+
+  // The file is empty before the process writes its number, or if the disk is full.
+  if (!Number.isInteger(owner) || owner <= 0) {
+    return true;
+  }
+
+  try {
+    // The signal 0 does not go to the process. It only checks that the process exists.
+    process.kill(owner, 0);
+
+    return true;
+  } catch (error) {
+    // A different error, such as EPERM, is for a process that exists.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/**
+ * Removes a lock that its process left, for example in a build that was stopped. If two
+ * loaders do this, both compile, and that is safe.
+ */
+function removeAbandonedLock(lock: string): void {
   const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
 
   // The time of the file can be in the future if the clock of the system changed.
-  if (Math.abs(age) > LOCK_LIFETIME_MS) {
+  if (Math.abs(age) > LOCK_LIFETIME_MS || !hasRunningOwner(lock)) {
     rmSync(lock, { force: true });
   }
 }
@@ -148,7 +191,7 @@ export async function memoizeCompile(request: MemoRequest): Promise<StyleXTransf
       mkdirSync(directory, { recursive: true });
 
       if (!takeLock(lock)) {
-        removeOldLock(lock);
+        removeAbandonedLock(lock);
         await wait(POLL_INTERVAL_MS);
         continue;
       }

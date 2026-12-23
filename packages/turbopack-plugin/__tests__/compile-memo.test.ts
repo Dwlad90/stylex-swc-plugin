@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -194,15 +195,21 @@ describe('the compile memo', () => {
 });
 
 describe('the lock of the compile memo', () => {
+  /** The number of a process that ran before and does not run now. */
+  const stoppedProcess = (): string => String(spawnSync(process.execPath, ['--version']).pid);
+
   /** Makes the lock that a different process could hold. */
-  async function lockEntry(ageInSeconds: number): Promise<{ finish: () => void }> {
+  async function lockEntry(
+    ageInSeconds: number,
+    owner = String(process.pid)
+  ): Promise<{ finish: () => void }> {
     const file = await saveEntry();
     const entry = readFileSync(file);
     const lock = `${file}.lock`;
     const time = Date.now() / 1000 - ageInSeconds;
 
     rmSync(file);
-    writeFileSync(lock, '');
+    writeFileSync(lock, owner);
     utimesSync(lock, time, time);
 
     return {
@@ -213,14 +220,69 @@ describe('the lock of the compile memo', () => {
     };
   }
 
-  test('makes a loader wait for the entry', async () => {
-    const otherProcess = await lockEntry(0);
+  // A busy system can stop a process for some seconds. An empty lock is a lock whose
+  // process did not write its number yet.
+  test.each([
+    ['new', 0, undefined],
+    ['some seconds old', 5, undefined],
+    ['empty', 0, ''],
+  ])('makes a loader wait for the entry when the lock is %s', async (_name, age, owner) => {
+    const otherProcess = await lockEntry(age, owner);
     // This request throws if it compiles.
     const waiting = memoizeCompile(request());
 
     setTimeout(otherProcess.finish, 50);
 
     await expect(waiting).resolves.toHaveProperty('code', 'compiled');
+  });
+
+  test('stays in place while its loader is slow, so the module compiles one time', async () => {
+    const compile = compiler();
+    const dependenciesOf = vi.fn(async () => {
+      const lock = readdirSync(memoDirectory()).find(name => name.endsWith('.lock'));
+
+      if (lock !== undefined) {
+        // The other loaders now see a lock that is some seconds old.
+        const time = Date.now() / 1000 - 5;
+
+        utimesSync(path.join(memoDirectory(), lock), time, time);
+        await new Promise(resolve => {
+          setTimeout(resolve, 50);
+        });
+      }
+
+      return 'same';
+    });
+
+    await Promise.all(
+      Array.from({ length: 4 }, () => memoizeCompile(request({ compile, dependenciesOf })))
+    );
+
+    expect(compile).toHaveBeenCalledOnce();
+  });
+
+  test('has the number of its process', async () => {
+    const compile = vi.fn(() => {
+      const [lock = ''] = readdirSync(memoDirectory());
+
+      return resultOf(readFileSync(path.join(memoDirectory(), lock), 'utf8'));
+    });
+
+    await expect(memoizeCompile(request({ compile }))).resolves.toHaveProperty(
+      'code',
+      String(process.pid)
+    );
+  });
+
+  // If the loader waited for the lifetime of the lock, this test would get no answer.
+  test('is removed immediately when its process does not run', async () => {
+    await lockEntry(0, stoppedProcess());
+
+    const compile = compiler();
+
+    await memoizeCompile(request({ compile }));
+
+    expect(compile).toHaveBeenCalledOnce();
   });
 
   // The second age is the lock of a clock that was wrong.

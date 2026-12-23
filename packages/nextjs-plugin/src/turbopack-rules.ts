@@ -20,16 +20,10 @@ type Rules = Record<string, TurbopackRuleConfigCollection>;
 type LoaderOrder = 'first' | 'last';
 
 export const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
-export const RULES_VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
 export const CARRIER_LOADER_PATH = '@stylexswc/turbopack-plugin/carrier-loader';
 export const PAGES_APP_LOADER_PATH = '@stylexswc/turbopack-plugin/pages-app-loader';
 
-const STYLEX_LOADER_PATHS = new Set([
-  LOADER_PATH,
-  RULES_VARIANT_LOADER_PATH,
-  CARRIER_LOADER_PATH,
-  PAGES_APP_LOADER_PATH,
-]);
+const STYLEX_LOADER_PATHS = new Set([LOADER_PATH, CARRIER_LOADER_PATH, PAGES_APP_LOADER_PATH]);
 
 /** Tells whether a loader entry is a loader of this plugin, in either of its forms. */
 const isStyleXLoader = (loader: TurbopackLoaderItem): boolean =>

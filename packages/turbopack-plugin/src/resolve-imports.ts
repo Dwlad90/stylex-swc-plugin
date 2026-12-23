@@ -48,6 +48,31 @@ export const COMPILER_RESOLVE_OPTIONS: ResolveOptions = {
   aliasFields: [],
 };
 
+type GetResolve = LoaderContext<unknown>['getResolve'];
+
+/**
+ * Keeps each answer of Turbopack, for the time of one loader run. The answer depends only
+ * on the options, the directory and the specifier. Turbopack records the first search, so
+ * it still runs the loader again when a file moves.
+ */
+export function cacheResolves({ getResolve }: { getResolve: GetResolve }): GetResolve {
+  const answers = new Map<string, Promise<string>>();
+
+  return options => {
+    const resolve = getResolve(options);
+    const prefix = JSON.stringify(options ?? {});
+
+    return (directory: string, specifier: string) => {
+      const key = JSON.stringify([prefix, directory, specifier]);
+      const answer = answers.get(key) ?? resolve(directory, specifier);
+
+      answers.set(key, answer);
+
+      return answer;
+    };
+  };
+}
+
 /**
  * Finds the file of each import. With no options, it is the file for the browser.
  *

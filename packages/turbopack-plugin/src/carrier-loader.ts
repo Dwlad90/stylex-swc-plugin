@@ -1,18 +1,16 @@
 /** Writes the rules of the whole application into the carrier stylesheet. */
 
 import { realpathSync } from 'node:fs';
-import path from 'node:path';
 
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import type { StylesheetOptions } from '@stylexswc/plugin-shared/stylesheet';
-import type { StyleXRule } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { rulesOfLedger } from './ledger-rules';
 import type { LedgerLoaderOptions } from './ledger-rules';
-import { collectRules } from './rules-variant';
+import { rulesOfGraph } from './rules-graph';
+import type { GraphLoaderOptions, RulesGraphOptions } from './rules-graph';
 import type { LoaderVersions } from './types';
-import { toRequest } from './utils';
 
 export type CarrierLoaderOptions = LoaderVersions & {
   /** The real path of the carrier stylesheet. */
@@ -20,51 +18,25 @@ export type CarrierLoaderOptions = LoaderVersions & {
   sheetOptions: StylesheetOptions;
 } & (
     | {
-        /** The absolute path of the gather module. Present in a build. */
-        gatherModule: string;
+        /** Where the rules graph starts, and where it stops. Present in a build. */
+        graph: RulesGraphOptions;
+        /** The options of the JavaScript loader. */
+        moduleLoader: GraphLoaderOptions;
       }
-    | {
-        gatherModule?: undefined;
-        /** The options of the JavaScript loader. Present in dev. */
-        moduleLoader: LedgerLoaderOptions;
-      }
+    | { graph?: undefined; moduleLoader: LedgerLoaderOptions }
   );
 
 type Context = Pick<
   LoaderContext<CarrierLoaderOptions>,
   | 'addDependency'
-  | 'context'
   | 'emitWarning'
   | 'fs'
   | 'getOptions'
   | 'getResolve'
-  | 'importModule'
+  | 'mode'
   | 'resourcePath'
   | 'sourceMap'
 >;
-
-/** Gets the rules of each module that a route file reaches. */
-async function rulesOfGraph(
-  context: Context,
-  gatherModule: string
-): Promise<Array<readonly StyleXRule[]>> {
-  const { rulesPerModule, warnings } = collectRules(
-    await context.importModule(toRequest(context.context, gatherModule))
-  );
-
-  // The gather module is always there. If it is alone, no route file was found.
-  if (rulesPerModule.length === 1) {
-    throw new Error(
-      `StyleX found no route file, such as app/page.tsx or pages/index.tsx, in ${path.dirname(path.dirname(gatherModule))}. Run Next.js in the directory of your project.`
-    );
-  }
-
-  for (const warning of warnings) {
-    context.emitWarning(new Error(warning));
-  }
-
-  return rulesPerModule;
-}
 
 export default async function carrierLoader(this: Context, source: string): Promise<string> {
   const options = this.getOptions();
@@ -76,9 +48,9 @@ export default async function carrierLoader(this: Context, source: string): Prom
   }
 
   const rulesPerModule =
-    options.gatherModule === undefined
+    options.graph === undefined
       ? await rulesOfLedger(this, options.moduleLoader)
-      : await rulesOfGraph(this, options.gatherModule);
+      : await rulesOfGraph(this, options.moduleLoader, options.graph);
 
   return `${source}\n${buildStylesheet(rulesPerModule, options.sheetOptions)}`;
 }

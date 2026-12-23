@@ -9,8 +9,7 @@ import { readIfPresent } from './file-state';
 /**
  * The directory of the generated files, in the root of the project.
  *
- * It cannot be in `.next`: Turbopack does not read modules from there, and does not
- * watch the files.
+ * It cannot be in `.next`, because Turbopack does not watch the files there.
  */
 const GENERATED_DIRECTORY = '.stylexswc';
 

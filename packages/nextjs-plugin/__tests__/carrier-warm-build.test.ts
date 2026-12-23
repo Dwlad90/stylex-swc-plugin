@@ -144,7 +144,19 @@ const STEPS: Step[] = [
     },
     marks: [1, 3, 7, 8, 9, 10, 41],
     width: 900,
-    compiled: ['edited.js'],
+    // Turbopack has the other JavaScript, but the rules are only in the compile memo.
+    compiled: [
+      '_app.js',
+      'constants.stylex.js',
+      'edited.js',
+      'index.js',
+      'layout.js',
+      'legacy.js',
+      'new-legacy.js',
+      'page.js',
+      'shared.js',
+      ...MANY.map(index => `m${index}.js`),
+    ].sort(),
   },
 ];
 

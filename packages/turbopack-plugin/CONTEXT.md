@@ -36,19 +36,19 @@ carrier setup. The PostCSS setup has no logger.
 _Avoid_: ignored file, excluded module
 
 **Transport**:
-The loader option that names the
-[rule transport](../plugin-shared/CONTEXT.md) of the carrier setup: `graph` in a
-build, where rules arrive through the module graph, or `ledger` in dev, where
-they arrive through files on disk. It is absent in the PostCSS setup.
+The loader option that names the [rule transport](../plugin-shared/CONTEXT.md)
+of the carrier setup: `graph` in a build, where the carrier loader follows the
+imports to the rules, or `ledger` in dev, where the rules arrive through files
+on disk. It is absent in the PostCSS setup.
 _Avoid_: mode, strategy
 
-**Rules variant**:
-The second form of a source module, which a request with the `?stylexswc-rules`
-query gets. It has the rules of the module and the rules variants of its
-imports, and no code of the user. Its loader requests the resolved file of each
-import and not the specifier of the user, because Turbopack before 16.6 loses
-the query of a request for a directory.
-_Avoid_: virtual module, rules module, shadow module
+**Rules graph**:
+The modules that a build reaches from the **graph roots**, and the rules of each
+one. The carrier loader makes it: it reads a file, gets the rules and the
+imports from the compiler or the **compile memo**, and goes to the files of the
+imports. Turbopack only finds the file of an import. It does not import the
+modules, because it would then make a second graph of the whole application.
+_Avoid_: module graph, dependency graph, rules variant
 
 **Followed import**:
 An import that the rules graph goes through. It is an import of a file of the
@@ -61,25 +61,22 @@ two lists. An alias of the `aliases` option must also be in the Next.js config
 or in `tsconfig.json`. If not, the application itself does not build. A package
 can have a different file for the browser, for Node.js, for the edge runtime and
 for the server components. The rules graph goes through each of these files.
-Turbopack has no request for a file that a `browser` map in `package.json`
-replaces, so such a file gives a warning if it has styles.
 _Avoid_: internal import, tracked import
 
-**Gather module**:
-The generated file `.stylexswc/gather.js` in the root of the project, for a
-build. It lists the route files of both routers and the files of
-`extractionRoots`, and requests the rules variant of each one, so it is the
-start of the rules graph. The directory ignores itself in git. A glob of
-`extractionRoots` that matches no file gives a warning.
-_Avoid_: entry file, manifest, registry
+**Graph roots**:
+The files where the rules graph starts: the route files of both routers, and the
+files of `extractionRoots`. The Next.js config lists them and gives them to the
+carrier loader as an option. A new or deleted route thus changes the options,
+and Turbopack makes the stylesheet again. A glob of `extractionRoots` that
+matches no file gives a warning.
+_Avoid_: entry files, gather module, manifest
 
 **Carrier loader**:
 The loader on the [carrier stylesheet](../plugin-shared/CONTEXT.md). It puts the
-sheet after the content of the carrier. In a build, it imports the gather module
-and collects the rules of each module in the rules graph. In dev, it reads the
-rule ledger. In a build, it also gives each warning of the rules graph one time,
-for example for an **unlisted package**: a package with styles that is not a
-followed package.
+sheet after the content of the carrier. In dev, it reads the rule ledger. In a
+build, it collects the rules of each module in the rules graph, and gives each
+warning of the graph one time. An example is the warning for an **unlisted
+package**: a package with styles that is not a followed package.
 _Avoid_: CSS loader, sheet plugin
 
 **Compile memo**:
@@ -92,6 +89,13 @@ process that stopped. An entry is not used if a token file or a package that it
 depends on has a new name. It is an optimization only: without it, the output is
 the same.
 _Avoid_: compile cache, store, registry
+
+**Import lists**:
+The imports of each module that has no rules for the stylesheet, because it has
+no StyleX or `exclude` skips it. The rules graph goes through these modules. The
+carrier loader keeps all lists in one file beside the compile memo, because an
+application can have thousands of such modules.
+_Avoid_: import cache, module list
 
 **Rule ledger**:
 The rules of each module that is compiled in dev, in `cache/stylexswc/ledger` of

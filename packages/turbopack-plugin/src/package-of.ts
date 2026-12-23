@@ -46,19 +46,39 @@ function readPackage(directory: string, manifest: string, version: string): Pack
   };
 }
 
+/** The nearest package of each directory, for the time of one loader run. */
+export type PackageLookups = Map<string, Package | undefined>;
+
 /**
  * The package with the nearest `package.json`, which can have no name.
  *
- * Each call looks at the disk. In dev, one process runs for a long time, and the user can
- * change, add or remove a `package.json`.
+ * Without `lookups`, each call looks at the disk. In dev, one process runs for a long time,
+ * and the user can change, add or remove a `package.json`.
  */
-export function nearestPackageOf(file: string): Package | undefined {
+export function nearestPackageOf(file: string, lookups?: PackageLookups): Package | undefined {
   const directory = path.dirname(file);
+
+  if (lookups?.has(directory)) {
+    return lookups.get(directory);
+  }
+
+  const found = findPackage(file, directory, lookups);
+
+  lookups?.set(directory, found);
+
+  return found;
+}
+
+function findPackage(
+  file: string,
+  directory: string,
+  lookups?: PackageLookups
+): Package | undefined {
   const manifest = path.join(directory, 'package.json');
   const state = fileStateOf(manifest);
 
   if (state === undefined) {
-    return directory === file ? undefined : nearestPackageOf(directory);
+    return directory === file ? undefined : nearestPackageOf(directory, lookups);
   }
 
   const known = packages.get(manifest);
@@ -82,10 +102,12 @@ export function packageOf(file: string): string {
 }
 
 /** The nearest package of a file that has a name. */
-export function namedPackageOf(file: string): Package | undefined {
-  const found = nearestPackageOf(file);
+export function namedPackageOf(file: string, lookups?: PackageLookups): Package | undefined {
+  const found = nearestPackageOf(file, lookups);
 
-  return found === undefined || found.name !== undefined ? found : namedPackageOf(found.directory);
+  return found === undefined || found.name !== undefined
+    ? found
+    : namedPackageOf(found.directory, lookups);
 }
 
 /** The package that an import names: `@scope/ui` for `@scope/ui/button`. */

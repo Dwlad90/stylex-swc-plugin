@@ -1,4 +1,4 @@
-/** Finds the files whose styles the stylesheet does not get, and makes their warnings. */
+/** Finds the packages whose styles the stylesheet does not get, and makes their warnings. */
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ const hasStylesByFile = new Map<string, Promise<boolean>>();
  */
 async function findStyles(
   context: Context,
-  loaderOptions: StyleXTurbopackLoaderOptions,
+  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
   file: string
 ): Promise<boolean> {
   try {
@@ -44,7 +44,7 @@ async function findStyles(
 
 function hasStyles(
   context: Context,
-  loaderOptions: StyleXTurbopackLoaderOptions,
+  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
   file: string
 ): Promise<boolean> {
   // Turbopack does not see this read. If the file changes, the loader must run again.
@@ -78,21 +78,10 @@ function nameOfPackage({ specifier, file }: Required<ResolvedImport>): string {
  */
 export async function unlistedPackageWarning(
   context: Context,
-  loaderOptions: StyleXTurbopackLoaderOptions,
+  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
   { specifier, file }: Required<ResolvedImport>
 ): Promise<string | undefined> {
   return (await hasStyles(context, loaderOptions, file))
     ? `The package "${nameOfPackage({ specifier, file })}" has styles that are not in the stylesheet. Add the package to extractionPackages.`
-    : undefined;
-}
-
-/** Makes a warning if a file that only the server can get has styles. */
-export async function serverOnlyFileWarning(
-  context: Context,
-  loaderOptions: StyleXTurbopackLoaderOptions,
-  file: string
-): Promise<string | undefined> {
-  return (await hasStyles(context, loaderOptions, file))
-    ? `The styles of ${file} can be absent from the stylesheet, because the browser field of its package.json replaces this file.`
     : undefined;
 }

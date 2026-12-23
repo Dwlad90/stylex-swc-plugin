@@ -22,8 +22,7 @@ const LOADER_PROCESS = 'webpack-loaders';
 describe('a build with the carrier setup', () => {
   let css: string;
   let sideEffects: string;
-  let generated: string[];
-  let ignoreFile: string;
+  let projectFiles: string[];
   let routes: string[];
 
   beforeAll(async () => {
@@ -79,10 +78,7 @@ describe('a build with the carrier setup', () => {
         css = emittedCss(result);
         sideEffects = readFileSync(path.join(result.projectDir, 'side-effects.log'), 'utf8');
 
-        const directory = path.join(result.projectDir, '.stylexswc');
-
-        generated = readdirSync(directory).sort();
-        ignoreFile = readFileSync(path.join(directory, '.gitignore'), 'utf8');
+        projectFiles = readdirSync(result.projectDir);
         routes = Object.keys(
           JSON.parse(
             readFileSync(
@@ -115,9 +111,8 @@ describe('a build with the carrier setup', () => {
     expect(css.indexOf('.own-content')).toBeLessThan(css.search(/z-index/));
   });
 
-  test('keeps the generated files out of git and adds no route', () => {
-    expect(generated).toEqual(['.gitignore', 'gather.js']);
-    expect(ignoreFile).toBe('*\n');
+  test('writes no file into the project and adds no route', () => {
+    expect(projectFiles).not.toContain('.stylexswc');
     expect(routes.filter(route => !route.startsWith('/_'))).toEqual([
       '/lazy/page',
       '/nested/[id]/page',
@@ -133,8 +128,8 @@ test(
       'carrier',
       {
         ...BASE,
-        // The application does not have this import, so only the rules variant
-        // can find the error.
+        // The application does not have this import, so only the rules graph can find
+        // the error.
         'app/page.js': `if (false) import('../modules/broken');\n${styled(1)}`,
         'modules/broken.js':
           "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create(globalThis.unknown);",
@@ -158,7 +153,7 @@ test(
         'app/page.js': `import '../modules/skipped-broken';\n${styled(1)}`,
         // The config has a loader that makes JavaScript from this text, so only
         // StyleX cannot read it.
-        'modules/skipped-broken.js': 'template { this is not JavaScript }',
+        'modules/skipped-broken.js': "import template { from 'nothing' }",
       },
       result => {
         expect(result.output).toContain('could not read the imports of');
@@ -172,7 +167,7 @@ test(
 );
 
 test(
-  'a file whose path has a # stops the build, and no code of the user runs in a loader process',
+  'a file whose path has a # is not mistaken for a different module',
   async () => {
     await buildProject(
       'carrier',
@@ -181,12 +176,12 @@ test(
         'app/page.js': `import '../modules/c#d.js';\n${styled(1)}`,
         'modules/c#d.js': styled(2),
         // Turbopack reads a request for `c#d.js` as a request for this module.
-        'modules/c.js': LOG_SIDE_EFFECT,
+        'modules/c.js': `${LOG_SIDE_EFFECT}\n${styled(3)}`,
       },
-      ({ projectDir, succeeded, output }) => {
-        expect(succeeded).toBe(false);
-        expect(output).toContain('c#d.js, because the path has a # or a ?');
-        expect(readdirSync(projectDir)).not.toContain('side-effects.log');
+      result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2]);
+        expect(readdirSync(result.projectDir)).not.toContain('side-effects.log');
       }
     );
   },

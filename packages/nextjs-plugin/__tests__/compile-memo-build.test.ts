@@ -27,24 +27,17 @@ const FILES: ProjectFiles = {
   'modules/plain.js': 'export const v = 1;',
 };
 
+/** A module that imports nothing and has no StyleX, such as `plain.js`, has no run. */
 const ONE_RUN_EACH = {
   'page.js': 1,
   'client.js': 1,
   'shared.js': 1,
   'after-skipped.js': 1,
-  'gather.js': 1,
+  'route.js': 1,
+  'layout.js': 1,
   // One run shows that `exclude` skips the file, and one gives its imports.
   'skipped.js': 2,
 };
-/** The compiler reads the imports of these files in each build. */
-const NOT_SAVED = {
-  'plain.js': 1,
-  'route.js': 1,
-  'layout.js': 1,
-  // The alias of the config makes this file a part of the application.
-  'stylex-runtime.js': 1,
-};
-
 describe('the compile memo', () => {
   test(
     'gives one compiler run for each module, and none for a module that did not change',
@@ -58,7 +51,7 @@ describe('the compile memo', () => {
           const css = emittedCss(first);
 
           expect(marksIn(css)).toEqual([1, 2, 3, 4]);
-          expect(compilerRuns(log)).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
+          expect(compilerRuns(log)).toEqual(ONE_RUN_EACH);
 
           const packages = log.map(entry => entry.package ?? '').join('\n');
 
@@ -67,14 +60,14 @@ describe('the compile memo', () => {
 
           const second = await first.rebuild();
 
-          expect(compilerRuns(takeLog(second))).toEqual({ ...NOT_SAVED, 'skipped.js': 1 });
+          expect(compilerRuns(takeLog(second))).toEqual({});
           expect(emittedCss(second)).toBe(css);
 
           rmSync(memo, { recursive: true });
 
           const third = await first.rebuild();
 
-          expect(compilerRuns(takeLog(third))).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
+          expect(compilerRuns(takeLog(third))).toEqual(ONE_RUN_EACH);
           expect(emittedCss(third)).toBe(css);
         },
         LOG_COMPILES
@@ -118,7 +111,7 @@ describe('the compile memo', () => {
 
           const second = await first.rebuild();
 
-          expect(compilerRuns(takeLog(second))).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
+          expect(compilerRuns(takeLog(second))).toEqual(ONE_RUN_EACH);
           expect(marksIn(emittedCss(second))).toEqual([1, 2, 3, 4]);
         },
         LOG_COMPILES
@@ -137,7 +130,7 @@ describe('the compile memo', () => {
           const log = takeLog(result);
 
           expect(threadsOf(log)).toEqual(new Set(['worker']));
-          expect(compilerRuns(log)).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
+          expect(compilerRuns(log)).toEqual(ONE_RUN_EACH);
           expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
         },
         LOG_COMPILES

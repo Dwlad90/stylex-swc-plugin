@@ -2761,6 +2761,9 @@ importers:
       '@stylexswc/rs-compiler':
         specifier: catalog:internal
         version: link:../../crates/stylex-rs-compiler
+      fast-glob:
+        specifier: catalog:runtime
+        version: 3.3.3
       loader-utils:
         specifier: catalog:bundlers
         version: 3.3.1

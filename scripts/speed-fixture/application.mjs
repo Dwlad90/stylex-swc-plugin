@@ -66,6 +66,15 @@ const markerOf = index => 1_000_001 + index * 10;
 /** The marker that an edit writes. Each number gives a new one. */
 export const editMarkerOf = number => markerOf(FIRST_EDIT + number);
 
+/** Returns the markers that no rule of the sheet has. */
+export function missingMarkers(css, markers) {
+  const found = new Set(
+    [...css.matchAll(/[{;\s]order:\s*(\d+)/g)].map(([, marker]) => Number(marker))
+  );
+
+  return markers.filter(marker => !found.has(marker));
+}
+
 const tokens = `import * as stylex from '@stylexjs/stylex';
 
 export const colors = stylex.defineVars({

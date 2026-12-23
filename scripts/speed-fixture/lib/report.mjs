@@ -1,5 +1,6 @@
 /** Turns the values of all runs into one Markdown table. */
 
+import { LEGS } from '../setup.mjs';
 import { summarize } from './statistics.mjs';
 
 const seconds = value => (value / 1000).toFixed(2);
@@ -16,7 +17,28 @@ const MEASURES = {
   styleEditMs: { title: 'Style edit to the browser', unit: 'ms', format: milliseconds },
   unstyledMs: { title: 'New JavaScript without its CSS', unit: 'ms', format: milliseconds },
   devMemory: { title: 'Peak memory of the dev server', unit: 'GiB', format: gibibytes },
+  allRoutesEditMs: { title: 'Style edit, all routes compiled', unit: 'ms', format: milliseconds },
+  allRoutesUnstyledMs: {
+    title: 'New JavaScript without its CSS, all routes compiled',
+    unit: 'ms',
+    format: milliseconds,
+  },
+  allRoutesMemory: {
+    title: 'Peak memory of the dev server, all routes compiled',
+    unit: 'GiB',
+    format: gibibytes,
+  },
 };
+
+/** The leg that the speed gate is for. */
+const GATED_LEG = 'carrier';
+
+/** The measures in which that leg must be faster than each other leg. */
+const GATED_MEASURES = ['coldBuildMs', 'warmBuildMs', 'styleEditMs', 'allRoutesEditMs'];
+
+/** The values of one measure in all runs of a leg. */
+const valuesOf = (runs, leg, name) =>
+  runs.filter(run => run.leg === leg && name in run.values).map(run => run.values[name]);
 
 function cell(values, unit, format) {
   if (values.length === 0) return '-';
@@ -40,15 +62,39 @@ export function formatReport(runs) {
     `| Measure | ${legs.join(' | ')} |`,
     `| --- |${' --- |'.repeat(legs.length)}`,
     ...measured.map(([name, { title, unit, format }]) => {
-      const cells = legs.map(leg => {
-        const values = runs
-          .filter(run => run.leg === leg && name in run.values)
-          .map(run => run.values[name]);
-
-        return cell(values, unit, format);
-      });
+      const cells = legs.map(leg => cell(valuesOf(runs, leg, name), unit, format));
 
       return `| ${title} | ${cells.join(' | ')} |`;
+    }),
+  ].join('\n');
+}
+
+/**
+ * The verdict of the speed gate. A leg is faster only if its slowest run is faster than
+ * the fastest run of the other leg.
+ *
+ * @returns {string | undefined} Nothing if a leg or a measure of the gate is absent.
+ */
+export function formatGate(runs) {
+  const others = Object.keys(LEGS).filter(leg => leg !== GATED_LEG);
+  const isComplete = GATED_MEASURES.every(name =>
+    Object.keys(LEGS).every(leg => valuesOf(runs, leg, name).length > 0)
+  );
+
+  if (!isComplete) return undefined;
+
+  const isFaster = (name, other) =>
+    summarize(valuesOf(runs, GATED_LEG, name)).max < summarize(valuesOf(runs, other, name)).min;
+  const isGreen = GATED_MEASURES.every(name => others.every(other => isFaster(name, other)));
+
+  return [
+    `Speed gate: ${isGreen ? 'green' : 'red'}`,
+    ...GATED_MEASURES.map(name => {
+      const verdicts = others.map(
+        other => `${isFaster(name, other) ? 'faster' : 'not faster'} than ${other}`
+      );
+
+      return `- ${MEASURES[name].title}: ${verdicts.join(', ')}`;
     }),
   ].join('\n');
 }

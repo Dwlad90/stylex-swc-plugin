@@ -18,7 +18,7 @@ import { createApplication } from './application.mjs';
 import { installApplication } from './lib/install.mjs';
 import { measureLegs, openApplication } from './lib/measure.mjs';
 import { parseCommand } from './lib/options.mjs';
-import { formatReport } from './lib/report.mjs';
+import { formatGate, formatReport } from './lib/report.mjs';
 import { setupFiles } from './setup.mjs';
 
 function writeApplication(dir, options) {
@@ -98,6 +98,11 @@ async function measure(options) {
     );
 
     console.log(`\n${formatReport(runs)}`);
+
+    // Runs on a busy machine are good for a test of the command, but not for a verdict.
+    const gate = options.allowLoad ? undefined : formatGate(runs);
+
+    if (gate !== undefined) console.log(`\n${gate}`);
   } finally {
     await browser.close();
   }

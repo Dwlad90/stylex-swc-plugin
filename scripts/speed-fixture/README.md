@@ -1,15 +1,17 @@
 # Speed fixture
 
 This command makes one Next.js application of 5,000 StyleX modules and measures
-how fast each way to extract the CSS is. The numbers of the two present ways are
-the target for CSS extraction under Turbopack:
+how fast each way to extract the CSS is:
 
 - `webpack`: the webpack plugin of `@stylexswc/nextjs-plugin`.
 - `postcss`: Turbopack with the loader and `@stylexswc/postcss-plugin`.
+- `carrier`: Turbopack with `cssExtraction: 'carrier'`. The speed gate is for this
+  leg: it must be faster than each of the other two.
 
 The source text is the same for each leg. The environment variable `SPEED_LEG`
 selects a leg in the config of the application, and each leg has its own output
-directory.
+directory. The `carrier` leg runs without the PostCSS config, because its setup does
+not need one.
 
 ## Run
 
@@ -22,7 +24,7 @@ pnpm speed:fixture measure --next 16.5.3 --output result.json
 | Option         | Value                                           | Default |
 | -------------- | ----------------------------------------------- | ------- |
 | `--next`       | A version or a dist-tag. Required.              |         |
-| `--leg`        | `webpack` or `postcss`                          | both    |
+| `--leg`        | `webpack`, `postcss` or `carrier`               | all     |
 | `--runs`       | The number of runs of each leg, 2 or more       | 5       |
 | `--modules`    | The number of StyleX modules, from 10 to 90,000 | 5000    |
 | `--seed`       | An integer from 0 to 4294967295                 | 1       |
@@ -40,7 +42,8 @@ pnpm speed:fixture:all ~/speed-results
 
 To read the source of the application, write it to a new directory. The same
 seed gives the same files. Only `measure` installs it: to get an application that
-you can build, use `measure --keep`.
+you can build, use `measure --keep`. The command removes `postcss.config.mjs`
+for the `carrier` leg, and the last leg can leave it like that.
 
 ```sh
 pnpm speed:fixture generate --out /tmp/speed-app
@@ -80,6 +83,17 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
 - "Ready" of Next.js is not the end of the start, because Next.js writes it before
   it loads the config.
 
+The two edit times and the memory of dev are measured two times: after one route is
+open, and again after the server compiled each route. The second time, the page must
+have the rule of each module, so the sheet of dev has its full size.
+
+## The speed gate
+
+If all three legs are measured on a quiet machine, the command prints a verdict. It is green if the
+`carrier` leg is faster than each other leg in the cold build, in the warm build and
+in both style edits. A leg is faster only if its slowest run is faster than the fastest
+run of the other leg.
+
 ## A quiet machine
 
 Before each run, the command reads the process table for 5 seconds. It waits
@@ -107,8 +121,8 @@ CPU time in full seconds, so the check of the load is less exact there.
 | `lib/build.mjs`                        | The build times                                    |
 | `lib/dev.mjs`                          | The dev server times                               |
 | `lib/monitor.mjs`                      | Memory, and the load of other programs             |
-| `lib/output.mjs`                       | Clears the output and the cache of a leg           |
-| `lib/statistics.mjs`, `lib/report.mjs` | The median, the range and the table                |
+| `lib/prepare.mjs`                      | Clears the caches, and sets the PostCSS config     |
+| `lib/statistics.mjs`, `lib/report.mjs` | The median, the range, the table and the verdict   |
 | `speed-fixture.test.mjs`               | Tests that need no Next.js, in `pnpm test:scripts` |
 
 To add a leg, add it to `LEGS` and to the config files in `setup.mjs`. If it needs

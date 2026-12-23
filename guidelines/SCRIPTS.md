@@ -54,8 +54,8 @@ it into dash on Linux, where its bashisms fail.
   CSS extraction under Turbopack depends on. See
   [the README](../scripts/turbopack-probes/README.md).
 - `pnpm speed:fixture measure --next <version>` -- times a generated Next.js
-  application of 5,000 StyleX modules with the webpack plugin and with the
-  PostCSS setup. It needs `pnpm build` first and a quiet machine.
+  application of 5,000 StyleX modules with the webpack plugin, with the
+  PostCSS setup and with the carrier setup. It needs `pnpm build` first and a quiet machine.
   `pnpm speed:fixture:all <directory>` does this on each Next.js version of the
   speed gate. See
   [the README](../scripts/speed-fixture/README.md).

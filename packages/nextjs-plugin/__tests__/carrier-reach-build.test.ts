@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { beforeAll, describe, expect, test } from 'vitest';
 
@@ -8,30 +7,21 @@ import type { Settings } from './__fixtures__/carrier/next.config';
 import { BUILD_TEST_TIMEOUT, buildProject, serveProject } from './build-project';
 import type { BuildResult } from './build-project';
 import { BASE, emittedCss, marksIn, styled } from './carrier-project';
-
-const PRELOAD = pathToFileURL(path.join(__dirname, '__fixtures__', 'log-compiles.mjs')).href;
+import { LOG_COMPILES, compilerRuns, takeLog } from './compile-log';
 
 const settings = (values: Settings): string => JSON.stringify(values);
 
 const manifest = (name: string, more: object = {}): string =>
   JSON.stringify({ name, version: '1.0.0', ...more });
 
-/** The name of the file of each compiler run, for a build with `PRELOAD`. */
-const compiledFiles = ({ projectDir }: BuildResult): string[] =>
-  readFileSync(path.join(projectDir, 'compiles.log'), 'utf8')
-    .trim()
-    .split('\n')
-    .flatMap(line => {
-      const { compiled } = JSON.parse(line) as { compiled?: string };
-
-      return compiled === undefined ? [] : [path.basename(compiled)];
-    });
-
 function assertBuilt({ succeeded, output }: BuildResult): void {
   if (!succeeded) {
     throw new Error(output);
   }
 }
+
+/** How many times a text is in the output of a build. */
+const count = (output: string, text: string): number => output.split(text).length - 1;
 
 /** The CSS of the stylesheets that a page which Next.js rendered in the build links. */
 function linkedCss({ projectDir }: BuildResult, page: string): string {
@@ -69,7 +59,7 @@ async function zIndexOn(address: string, route: string): Promise<string | undefi
 
 describe('a build with aliases and packages', () => {
   let css: string;
-  let compiled: string[];
+  let runs: Record<string, number>;
   let output: string;
 
   beforeAll(async () => {
@@ -150,10 +140,10 @@ describe('a build with aliases and packages', () => {
       result => {
         assertBuilt(result);
         css = emittedCss(result);
-        compiled = compiledFiles(result);
+        runs = compilerRuns(takeLog(result));
         output = result.output;
       },
-      { NODE_OPTIONS: `--import ${PRELOAD}` }
+      LOG_COMPILES
     );
   }, BUILD_TEST_TIMEOUT);
 
@@ -172,11 +162,11 @@ describe('a build with aliases and packages', () => {
 
   // The loader of the rules variants has the list of packages, and the other one has not.
   test.each(['aliased.js', 'card.js', 'part.js'])('compiles %s one time', name => {
-    expect(compiled.filter(file => file === name)).toEqual([name]);
+    expect(runs[name]).toBe(1);
   });
 
-  test('reads no file of a package that is in neither list', () => {
-    expect(compiled.filter(file => /unlisted|workspace/.test(file))).toEqual([]);
+  test('compiles no file without styles of a package that is in neither list', () => {
+    expect(Object.keys(runs).filter(file => /unlisted|workspace/.test(file))).toEqual([]);
     expect(output).not.toMatch(/StyleX could not/);
   });
 });
@@ -300,6 +290,10 @@ test(
 
         assertBuilt(second);
         expect(marksIn(emittedCss(second))).toEqual([1, 2, 3, 5]);
+        expect(second.output).toContain(
+          'The extractionRoots glob "no-such-directory/**/*.js" matches no file'
+        );
+        expect(count(second.output, 'matches no file')).toBe(1);
       }
     );
   },
@@ -354,6 +348,163 @@ test.each([
         expect(succeeded).toBe(false);
         expect(output).toContain(`${file}, because the path has a # or a ?`);
         expect(existsSync(log) ? readFileSync(log, 'utf8') : '').not.toContain('webpack-loaders');
+      }
+    );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
+test(
+  'a package with a different file for the server has the rules of each file',
+  async () => {
+    await buildProject(
+      'carrier',
+      {
+        'settings.json': settings({
+          transpilePackages: ['conditional', 'fields', 'mapped', 'edge'],
+        }),
+        'app/layout.js': `${DEFAULT_CARRIER}\nexport default function L({ children }) { return <html><body>{children}</body></html>; }`,
+        'app/page.js': "export { default } from 'conditional';",
+        'app/client/page.js': "'use client';\nexport { default } from 'conditional';",
+        'app/fields/page.js': "'use client';\nexport { default } from 'fields';",
+        'app/mapped/page.js': "'use client';\nexport { default } from 'mapped';",
+        'app/private/page.js': "'use client';\nexport { default } from '#private';",
+        'app/edge/page.js': "export const runtime = 'edge';\nexport { default } from 'edge';",
+        'app/edge-client/page.js':
+          "import P from './client';\nexport const runtime = 'edge';\nexport default function Page() { return <P />; }",
+        'app/edge-client/client.js': "'use client';\nexport { default } from 'edge';",
+        'node_modules/conditional/package.json': manifest('conditional', {
+          exports: {
+            'react-server': './react-server.js',
+            browser: './browser.js',
+            node: './node.js',
+          },
+        }),
+        'node_modules/conditional/react-server.js': styled(1),
+        'node_modules/conditional/browser.js': styled(2),
+        'node_modules/conditional/node.js': styled(3),
+        'node_modules/fields/package.json': manifest('fields', {
+          main: 'main.js',
+          browser: 'browser.js',
+        }),
+        'node_modules/fields/main.js': styled(4),
+        'node_modules/fields/browser.js': styled(5),
+        // The browser gets a different file, or no file, for a path.
+        'node_modules/mapped/package.json': manifest('mapped', {
+          browser: { './part.js': './part.browser.js', './absent.js': false },
+        }),
+        'node_modules/mapped/index.js':
+          "import './absent.js';\nexport { default } from './part.js';",
+        'node_modules/mapped/absent.js': 'export const v = 1;',
+        'node_modules/mapped/part.js': styled(6),
+        'node_modules/mapped/part.browser.js': styled(7),
+        // Only the server uses a file of the application.
+        'package.json': manifest('carrier-fixture', {
+          imports: { '#private': { browser: 'plain', default: './modules/private.js' } },
+        }),
+        'modules/private.js': styled(8),
+        'node_modules/plain/package.json': manifest('plain'),
+        'node_modules/plain/index.js': 'export default function P() { return null; }',
+        'node_modules/edge/package.json': manifest('edge', {
+          exports: {
+            'react-server': { 'edge-light': './server.js' },
+            'edge-light': './light.js',
+            default: './default.js',
+          },
+        }),
+        'node_modules/edge/server.js': styled(9),
+        'node_modules/edge/light.js': styled(10),
+        'node_modules/edge/default.js': styled(11),
+      },
+      async result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
+        // Turbopack has no request for this file from a stylesheet.
+        expect(count(result.output, 'part.js can be absent from the stylesheet')).toBe(1);
+        expect(result.output).not.toContain('absent.js can be');
+
+        // The HTML has the class of the file that the server selected.
+        const routes = ['/', '/client', '/fields', '/private', '/edge', '/edge-client'];
+
+        expect(
+          await serveProject(result, address =>
+            Promise.all(routes.map(route => zIndexOn(address, route)))
+          )
+        ).toEqual(['1', '3', '4', '8', '9', '10']);
+      }
+    );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
+test(
+  'a package with styles that is in no list gives one warning that names it',
+  async () => {
+    const warning = 'The package "unlisted" has styles that are not in the stylesheet';
+
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.js': styled(1, ['unlisted/button', 'compiled', '../modules/other']),
+        'modules/other.js': styled(2, ['unlisted/button']),
+        'node_modules/unlisted/package.json': manifest('unlisted'),
+        'node_modules/unlisted/button.js': styled(3),
+        // It names StyleX, but it has no styles to extract.
+        'node_modules/compiled/package.json': manifest('compiled'),
+        'node_modules/compiled/index.js':
+          "import * as stylex from '@stylexjs/stylex';\nexport const p = stylex.props({ color: 'x1', $$css: true });",
+      },
+      async result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2]);
+        expect(count(result.output, warning)).toBe(1);
+        expect(result.output).toContain('extractionPackages');
+        expect(result.output).not.toContain('"compiled"');
+
+        // The cache keeps the warning.
+        const second = await result.rebuild();
+
+        assertBuilt(second);
+        expect(count(second.output, warning)).toBe(1);
+
+        // The package has no styles now, and the module that imports it did not change.
+        writeFileSync(
+          path.join(result.projectDir, 'node_modules/unlisted/button.js'),
+          'export const v = 1;'
+        );
+
+        const third = await result.rebuild();
+
+        assertBuilt(third);
+        expect(count(third.output, warning)).toBe(0);
+      }
+    );
+  },
+  3 * BUILD_TEST_TIMEOUT
+);
+
+// The stylesheet has the name of the constant and not its value, so its syntax is wrong.
+test(
+  'a constant of a package that is in no list gives an error that names the package',
+  async () => {
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.js': [
+          "import { media } from 'unlisted/media.stylex';",
+          "import * as stylex from '@stylexjs/stylex';",
+          'const styles = stylex.create({ root: { opacity: { default: 1, [media.wide]: 0.5 } } });',
+          'export default function P() { return <p {...stylex.props(styles.root)} />; }',
+        ].join('\n'),
+        'node_modules/unlisted/package.json': manifest('unlisted'),
+        'node_modules/unlisted/media.stylex.js':
+          "import * as stylex from '@stylexjs/stylex';\nexport const media = stylex.defineConsts({ wide: '@media (min-width: 777px)' });",
+      },
+      ({ succeeded, output }) => {
+        expect(succeeded).toBe(false);
+        expect(output).toContain('The package "unlisted" has styles');
       }
     );
   },

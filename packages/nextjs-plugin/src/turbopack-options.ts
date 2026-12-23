@@ -38,7 +38,8 @@ export type StyleXTurbopackOptions = Omit<
   cssExtraction?: 'postcss' | 'carrier';
   /**
    * The names of packages whose StyleX goes into the sheet, in addition to
-   * `transpilePackages`. The packages that they import are not included.
+   * `transpilePackages`. The packages that they import are not included. The build
+   * gives a warning if an imported file of a different package has styles.
    */
   extractionPackages?: string[];
   /**
@@ -46,6 +47,7 @@ export type StyleXTurbopackOptions = Omit<
    * through an import with a constant path. Examples are a module that only a
    * `require` call or `import(variable)` loads. A relative glob starts at the
    * directory where you run Next.js. A `!` before a glob removes files.
+   * The build gives a warning for a glob that matches no file.
    *
    * A glob does not go into a `node_modules` directory below its fixed part. For
    * the directory `[id]`, write `*`, because `[id]` is a pattern for one character.

@@ -1,17 +1,13 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { describe, expect, test } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
 import { BUILD_TEST_TIMEOUT, buildProject } from './build-project';
-import type { BuildEnvironment, BuildResult, ProjectFiles } from './build-project';
+import type { ProjectFiles } from './build-project';
 import { BASE, emittedCss, marksIn, styled } from './carrier-project';
-
-const PRELOAD = pathToFileURL(path.join(__dirname, '__fixtures__', 'log-compiles.mjs')).href;
-
-const ENVIRONMENT: BuildEnvironment = { NODE_OPTIONS: `--import ${PRELOAD}` };
+import { LOG_COMPILES, compilerRuns, takeLog } from './compile-log';
 
 /** Without the cache of Turbopack, each build runs each loader. */
 const settings = (more: Settings = {}): string =>
@@ -30,41 +26,6 @@ const FILES: ProjectFiles = {
   'modules/after-skipped.js': styled(4),
   'modules/plain.js': 'export const v = 1;',
 };
-
-interface LogEntry {
-  compiled?: string;
-  package?: string;
-  thread?: string;
-}
-
-/** Reads and removes the log of a good build, so that the next build starts a new one. */
-function takeLog({ projectDir, succeeded, output }: BuildResult): LogEntry[] {
-  if (!succeeded) {
-    throw new Error(output);
-  }
-
-  const file = path.join(projectDir, 'compiles.log');
-  const lines = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [];
-
-  rmSync(file, { force: true });
-
-  return lines.map(line => JSON.parse(line) as LogEntry);
-}
-
-/** How many times the compiler ran on each file. */
-function compilerRuns(log: LogEntry[]): Record<string, number> {
-  const runs: Record<string, number> = {};
-
-  for (const { compiled } of log) {
-    if (compiled !== undefined) {
-      const name = path.basename(compiled);
-
-      runs[name] = (runs[name] ?? 0) + 1;
-    }
-  }
-
-  return runs;
-}
 
 const ONE_RUN_EACH = {
   'page.js': 1,
@@ -116,7 +77,7 @@ describe('the compile memo', () => {
           expect(compilerRuns(takeLog(third))).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
           expect(emittedCss(third)).toBe(css);
         },
-        ENVIRONMENT
+        LOG_COMPILES
       );
     },
     3 * BUILD_TEST_TIMEOUT
@@ -136,7 +97,7 @@ describe('the compile memo', () => {
           expect(runs['shared.js']).toBeGreaterThanOrEqual(4);
           expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
         },
-        ENVIRONMENT
+        LOG_COMPILES
       );
     },
     BUILD_TEST_TIMEOUT
@@ -160,7 +121,7 @@ describe('the compile memo', () => {
           expect(compilerRuns(takeLog(second))).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
           expect(marksIn(emittedCss(second))).toEqual([1, 2, 3, 4]);
         },
-        ENVIRONMENT
+        LOG_COMPILES
       );
     },
     2 * BUILD_TEST_TIMEOUT
@@ -179,7 +140,7 @@ describe('the compile memo', () => {
           expect(compilerRuns(log)).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
           expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
         },
-        ENVIRONMENT
+        LOG_COMPILES
       );
     },
     BUILD_TEST_TIMEOUT

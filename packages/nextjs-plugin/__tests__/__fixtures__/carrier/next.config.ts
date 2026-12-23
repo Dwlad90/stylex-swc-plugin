@@ -5,9 +5,15 @@ import withStyleX from '../../../src/turbopack';
 
 /** What a test changes in this config, in `settings.json` of the project. */
 export interface Settings {
+  aliases?: Record<string, string[]>;
   cleanBeforeBuild?: boolean;
+  extractionPackages?: string[];
+  extractionRoots?: string[];
   loaderRuntime?: 'forceWorkerThreads';
+  pageExtensions?: string[];
   propertyValidationMode?: 'silent' | 'warn';
+  resolveAlias?: Record<string, string>;
+  transpilePackages?: string[];
   turbopackCache?: boolean;
 }
 
@@ -20,7 +26,10 @@ export default withStyleX({
   // A project without this file uses the stylesheet of the plugin.
   carrierCss: existsSync('./app/carrier.css') ? './app/carrier.css' : undefined,
   cleanBeforeBuild: settings.cleanBeforeBuild,
+  extractionPackages: settings.extractionPackages,
+  extractionRoots: settings.extractionRoots,
   rsOptions: {
+    aliases: settings.aliases,
     dev: false,
     runtimeInjection: false,
     exclude: ['**/skipped*'],
@@ -33,10 +42,12 @@ export default withStyleX({
     turbopackFileSystemCacheForBuild: settings.turbopackCache ?? true,
     turbopackPluginRuntimeStrategy: settings.loaderRuntime,
   },
+  pageExtensions: settings.pageExtensions,
+  transpilePackages: settings.transpilePackages,
   typescript: { ignoreBuildErrors: true },
   turbopack: {
     root: path.join(__dirname, '../../../../..'),
     rules: { 'skipped-broken.js': { loaders: [path.join(__dirname, 'template-loader.cjs')] } },
-    resolveAlias: { '@stylexjs/stylex': './stylex-runtime.js' },
+    resolveAlias: { '@stylexjs/stylex': './stylex-runtime.js', ...settings.resolveAlias },
   },
 });

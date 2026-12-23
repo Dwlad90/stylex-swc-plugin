@@ -1,6 +1,15 @@
-import { execFile } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 const FIXTURES = path.join(__dirname, '__fixtures__');
@@ -8,8 +17,13 @@ const FIXTURES = path.join(__dirname, '__fixtures__');
 /** Longer than the time limit of the build, so that no build stays behind. */
 export const BUILD_TEST_TIMEOUT = 120_000;
 
-/** The text of the files of a project, by path with `/` separators. */
-export type ProjectFiles = Record<string, string>;
+/** A link to a directory. A relative target starts at the directory of the link. */
+export interface Link {
+  linkTo: string;
+}
+
+/** The text or the link of each file of a project, by path with `/` separators. */
+export type ProjectFiles = Record<string, string | Link>;
 
 /** More environment variables of a build. */
 export type BuildEnvironment = Record<string, string>;
@@ -44,11 +58,16 @@ export async function buildProject<T>(
   try {
     cpSync(path.join(FIXTURES, fixture), projectDir, { recursive: true });
 
-    for (const [name, text] of Object.entries(files)) {
+    for (const [name, content] of Object.entries(files)) {
       const file = path.join(projectDir, name);
 
       mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, text);
+
+      if (typeof content === 'string') {
+        writeFileSync(file, content);
+      } else {
+        symlinkSync(content.linkTo, file, 'dir');
+      }
     }
 
     const build = async (): Promise<BuildResult> => ({
@@ -91,6 +110,43 @@ async function runBuild(
     const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string };
 
     return { succeeded: false, output: `${stdout}${stderr}\n${String(error)}` };
+  }
+}
+
+/** Runs `next start` on a project that was built, and gives the address to `inspect`. */
+export async function serveProject<T>(
+  { projectDir }: BuildResult,
+  inspect: (address: string) => Promise<T>
+): Promise<T> {
+  const server = spawn(
+    process.execPath,
+    [require.resolve('next/dist/bin/next'), 'start', '--port', '0'],
+    {
+      cwd: projectDir,
+      env: { ...process.env, NO_COLOR: '1' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    }
+  );
+
+  try {
+    let address: string | undefined;
+
+    // The system selects a free port, and the server prints it.
+    for await (const line of createInterface({ input: server.stdout })) {
+      address ??= /http:\/\/localhost:\d+/.exec(line)?.[0];
+
+      if (line.includes('Ready')) {
+        break;
+      }
+    }
+
+    if (address === undefined) {
+      throw new Error('next start printed no address');
+    }
+
+    return await inspect(address);
+  } finally {
+    server.kill();
   }
 }
 

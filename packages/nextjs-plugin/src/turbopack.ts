@@ -118,8 +118,11 @@ function withCarrierSetup(
     );
   }
 
-  const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
-  const moduleOptions = serializeLoaderOptions(moduleLoader);
+  const { moduleLoader, variantLoader, carrierLoader } = resolveCarrierSetup(
+    pluginOptions,
+    nextConfig,
+    phase
+  );
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
     [
       TRANSFORMABLE_GLOB,
@@ -131,7 +134,7 @@ function withCarrierSetup(
             withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
           ),
         },
-        loaders: [createStyleXLoader(moduleOptions)],
+        loaders: [createStyleXLoader(serializeLoaderOptions(moduleLoader))],
       },
     ],
   ];
@@ -149,7 +152,9 @@ function withCarrierSetup(
         ANY_FILE_GLOB,
         {
           condition: { query: RULES_QUERY },
-          loaders: [createStyleXLoader(moduleOptions, RULES_VARIANT_LOADER_PATH)],
+          loaders: [
+            createStyleXLoader(serializeLoaderOptions(variantLoader), RULES_VARIANT_LOADER_PATH),
+          ],
           type: 'ecmascript',
         },
       ],

@@ -346,10 +346,29 @@ describe('the rules that make the stylesheet in a build', () => {
     expect(itemsAt(config, ANY_FILE_GLOB)).toEqual([
       {
         condition: { query: '?stylexswc-rules' },
-        loaders: [{ loader: VARIANT_LOADER_PATH, options: loaderOptions(config) }],
+        loaders: [
+          {
+            loader: VARIANT_LOADER_PATH,
+            options: { ...loaderOptions(config), followedPackages: [] },
+          },
+        ],
         type: 'ecmascript',
       },
     ]);
+  });
+
+  // A change of these options must not compile each module again.
+  test('give the packages to the loader of the rules variants only', () => {
+    const config = carrierConfig(
+      { extractionPackages: ['extra', '@scope/extra'] },
+      { transpilePackages: ['ui'] }
+    );
+
+    expect(loaderOptions(config, ANY_FILE_GLOB, VARIANT_LOADER_PATH)).toEqual({
+      ...loaderOptions(carrierConfig()),
+      followedPackages: ['ui', 'extra', '@scope/extra'],
+    });
+    expect(loaderOptions(config)).toEqual(loaderOptions(carrierConfig()));
   });
 
   test('select the carrier by its full file name', () => {
@@ -432,6 +451,14 @@ describe('the generated files', () => {
 
     expect(readFileSync(path.join(projectDir, '.stylexswc', 'gather.js'), 'utf8')).toContain(
       '.page.tsx"'
+    );
+  });
+
+  test('list the files of extractionRoots', () => {
+    carrierConfig({ extractionRoots: ['widgets/**/*.tsx'] });
+
+    expect(readFileSync(path.join(projectDir, '.stylexswc', 'gather.js'), 'utf8')).toContain(
+      '"../widgets/**/*.tsx"'
     );
   });
 

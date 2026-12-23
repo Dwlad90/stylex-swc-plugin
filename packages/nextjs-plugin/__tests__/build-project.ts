@@ -11,6 +11,9 @@ export const BUILD_TEST_TIMEOUT = 120_000;
 /** The text of the files of a project, by path with `/` separators. */
 export type ProjectFiles = Record<string, string>;
 
+/** More environment variables of a build. */
+export type BuildEnvironment = Record<string, string>;
+
 export interface BuildResult {
   /** The path of the project. It exists only during `inspect`. */
   projectDir: string;
@@ -27,11 +30,13 @@ export interface BuildResult {
  * @param fixture - The directory in `__fixtures__` that the project starts from.
  * @param files - More files of the project.
  * @param inspect - Reads what the build made.
+ * @param environment - More environment variables of the build.
  */
 export async function buildProject<T>(
   fixture: string,
   files: ProjectFiles,
-  inspect: (result: BuildResult) => T | Promise<T>
+  inspect: (result: BuildResult) => T | Promise<T>,
+  environment: BuildEnvironment = {}
 ): Promise<T> {
   // The project must be inside this package, so that Next.js is found from it.
   const projectDir = mkdtempSync(path.join(FIXTURES, '.build-'));
@@ -49,7 +54,7 @@ export async function buildProject<T>(
     const build = async (): Promise<BuildResult> => ({
       projectDir,
       rebuild: build,
-      ...(await runBuild(projectDir)),
+      ...(await runBuild(projectDir, environment)),
     });
 
     return await inspect(await build());
@@ -60,7 +65,10 @@ export async function buildProject<T>(
 }
 
 /** Runs `next build` one time in a project that exists. */
-async function runBuild(cwd: string): Promise<Pick<BuildResult, 'output' | 'succeeded'>> {
+async function runBuild(
+  cwd: string,
+  environment: BuildEnvironment
+): Promise<Pick<BuildResult, 'output' | 'succeeded'>> {
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
@@ -73,6 +81,7 @@ async function runBuild(cwd: string): Promise<Pick<BuildResult, 'output' | 'succ
           NEXT_TELEMETRY_DISABLED: '1',
           NODE_ENV: 'production',
           NO_COLOR: '1',
+          ...environment,
         },
       }
     );

@@ -4,25 +4,8 @@ import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import { BUILD_TEST_TIMEOUT, buildProject } from './build-project';
-import type { BuildResult, ProjectFiles } from './build-project';
-
-/**
- * A module whose one style is `z-index: <mark>`. The mark finds its rule in the
- * sheet.
- */
-const styled = (mark: number, imports: string[] = [], head = ''): string =>
-  [
-    head,
-    "import * as stylex from '@stylexjs/stylex';",
-    ...imports.map(specifier => `import ${JSON.stringify(specifier)};`),
-    `const styles = stylex.create({ root: { zIndex: ${mark} } });`,
-    'export default function C({ children }) { return <div {...stylex.props(styles.root)}>{children}</div>; }',
-  ].join('\n');
-
-const LAYOUT = [
-  "import './carrier.css';",
-  'export default function L({ children }) { return <html><body>{children}</body></html>; }',
-].join('\n');
+import type { BuildResult } from './build-project';
+import { BASE, LAYOUT, emittedCss, marksIn, styled } from './carrier-project';
 
 /**
  * Writes the script of the process to `side-effects.log` when the module runs.
@@ -33,27 +16,8 @@ const LOG_SIDE_EFFECT = [
   "appendFileSync('side-effects.log', `${process.argv[1]}\\n`);",
 ].join('\n');
 
-const BASE: ProjectFiles = {
-  'app/carrier.css': '.own-content { color: red; }\n',
-  'app/layout.js': LAYOUT,
-};
-
-/** All CSS that the build gives to the browser. */
-function emittedCss({ projectDir }: BuildResult): string {
-  const directory = path.join(projectDir, '.next', 'static');
-
-  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
-    .filter(file => file.endsWith('.css'))
-    .map(file => readFileSync(path.join(directory, file), 'utf8'))
-    .join('\n');
-}
-
 /** The script of a process that runs loaders has this text. */
 const LOADER_PROCESS = 'webpack-loaders';
-
-/** The marks of `styled` that the sheet has, sorted. A rule that occurs two times gives two marks. */
-const marksIn = (css: string): number[] =>
-  Array.from(css.matchAll(/z-index:\s*(\d+)/g), match => Number(match[1])).sort((a, b) => a - b);
 
 describe('a build with the carrier setup', () => {
   let css: string;
@@ -305,5 +269,5 @@ test(
       }
     );
   },
-  BUILD_TEST_TIMEOUT
+  2 * BUILD_TEST_TIMEOUT
 );

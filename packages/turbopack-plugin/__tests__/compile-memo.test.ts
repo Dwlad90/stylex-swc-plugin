@@ -4,6 +4,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -95,6 +96,16 @@ describe('the compile memo', () => {
     }
 
     expect(readdirSync(memoDirectory())).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.json$/)]);
+  });
+
+  // A write into the old file would keep its inode, and a reader could see a part.
+  test('replaces an entry with a new file', async () => {
+    const file = await saveEntry();
+    const { ino } = statSync(file);
+
+    await memoizeCompile(request({ inputs: 'new', compile: compiler() }));
+
+    expect(statSync(file).ino).not.toBe(ino);
   });
 
   test('keeps an absent import list absent', async () => {

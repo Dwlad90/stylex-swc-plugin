@@ -37,8 +37,12 @@ interface LogEntry {
   thread?: string;
 }
 
-/** Reads and removes the log, so that the next build starts a new one. */
-function takeLog({ projectDir }: BuildResult): LogEntry[] {
+/** Reads and removes the log of a good build, so that the next build starts a new one. */
+function takeLog({ projectDir, succeeded, output }: BuildResult): LogEntry[] {
+  if (!succeeded) {
+    throw new Error(output);
+  }
+
   const file = path.join(projectDir, 'compiles.log');
   const lines = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [];
 
@@ -110,6 +114,26 @@ describe('the compile memo', () => {
       );
     },
     3 * BUILD_TEST_TIMEOUT
+  );
+
+  // This shows what the other tests prove: without the memo, the server, the client,
+  // the edge runtime and the stylesheet each compile the shared module.
+  test(
+    'is not used when the compiler can give warnings, so each context compiles',
+    async () => {
+      await buildProject(
+        'carrier',
+        { ...FILES, 'settings.json': settings({ propertyValidationMode: 'warn' }) },
+        result => {
+          const runs = compilerRuns(takeLog(result));
+
+          expect(runs['shared.js']).toBeGreaterThanOrEqual(4);
+          expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
+        },
+        ENVIRONMENT
+      );
+    },
+    BUILD_TEST_TIMEOUT
   );
 
   test(

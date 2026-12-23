@@ -50,9 +50,9 @@ export interface MemoRequest {
   compile: () => StyleXTransformResult;
 }
 
-const memoDirectory = (distDir: string): string => stateDirectory(distDir, 'compile');
+export const memoDirectory = (distDir: string): string => stateDirectory(distDir, 'compile');
 
-const hashOf = (value: unknown): string =>
+export const hashOf = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 const isEntry = (value: unknown): value is MemoEntry =>
@@ -76,7 +76,7 @@ function readEntry(file: string): MemoEntry | undefined {
 }
 
 /** The memo must not stop a build. Without the entry, the next loader compiles the module. */
-function ignoreDiskError(change: () => void): void {
+export function ignoreDiskError(change: () => void): void {
   try {
     change();
   } catch {

@@ -1,20 +1,18 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { runRulesVariantLoader } from './run-rules-variant-loader';
+import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
 
 /** Has the application in `app` and other packages beside it. */
 let workspace: string;
 
-const write = (name: string, text: string): void => {
-  const file = path.join(workspace, name);
+/** The files that `follow` wrote. The mark of a file is its place in this list. */
+let markedFiles: string[];
 
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, text);
-};
+const write = (name: string, text: string): void => writeFiles(workspace, { [name]: text });
 
 const writePackage = (directory: string, name?: unknown, more: object = {}): void => {
   write(`${directory}/package.json`, JSON.stringify({ name, type: 'module', ...more }));
@@ -24,6 +22,7 @@ beforeEach(() => {
   // The answers of `package-of.ts` stay for the life of the process, so each test
   // has a new directory.
   workspace = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-followed-')));
+  markedFiles = [];
   writePackage('.', 'workspace-root');
   writePackage('app', 'app');
 });
@@ -33,13 +32,12 @@ afterEach(() => {
 });
 
 interface Followed {
-  /** The files that the rules variant requests, from the root of the workspace. */
+  /** The files whose rules are in the stylesheet, from the root of the workspace. Sorted. */
   files: string[];
   warnings: string[];
 }
 
-const STYLED =
-  "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create({ root: { color: 'red' } });";
+const STYLED = styled(0);
 
 /** The message for a package with styles that is in no list. */
 const notInList = (name: string): string =>
@@ -54,9 +52,11 @@ interface Options {
 }
 
 /**
- * Runs the loader on a module with one import.
+ * Collects the rules from a module with one import.
  *
- * @param file - What the import resolves to. Absent if there is no such file.
+ * @param file - What the import resolves to. Absent if there is no such file. If a test did
+ *   not write it, it has no style, and imports a module with one. The style is thus in the
+ *   sheet only if the graph goes through the file.
  */
 async function follow(
   specifier: string,
@@ -67,31 +67,37 @@ async function follow(
     serverFiles = {},
   }: Options = {}
 ): Promise<Followed> {
-  const resourcePath = path.join(workspace, importer);
-  const { requests, warnings } = await runRulesVariantLoader(
-    `import ${JSON.stringify(specifier)};`,
-    {
-      resourcePath,
-      options: { rsOptions: { dev: false }, followedPackages },
-      resolve: (_specifier, conditionNames = []) => {
-        const condition = conditionNames.find(name => name in serverFiles);
-        const found = condition === undefined ? file : serverFiles[condition];
+  for (const name of [file, ...Object.values(serverFiles)]) {
+    if (name !== undefined && !existsSync(path.join(workspace, name))) {
+      const mark = markedFiles.push(name) - 1;
 
-        return found === undefined ? undefined : path.join(workspace, found);
-      },
+      write(name, `import './mark-${mark}';`);
+      write(`marks/mark-${mark}.js`, styled(mark));
     }
-  );
-  const directory = path.dirname(resourcePath);
+  }
 
-  return {
-    warnings,
-    files: requests.map(request =>
-      path
-        .relative(workspace, path.resolve(directory, request.replace('?stylexswc-rules', '')))
-        .split(path.sep)
-        .join('/')
-    ),
-  };
+  write(importer, `import ${JSON.stringify(specifier)};`);
+
+  const { marks, warnings } = await runRulesGraph({
+    roots: [path.join(workspace, importer)],
+    followedPackages,
+    resolve: (_directory, request, conditionNames = []) => {
+      if (request.startsWith('./mark-')) {
+        return path.join(workspace, 'marks', `${request}.js`);
+      }
+
+      if (request !== specifier) {
+        return undefined;
+      }
+
+      const condition = conditionNames.find(name => name in serverFiles);
+      const found = condition === undefined ? file : serverFiles[condition];
+
+      return found === undefined ? undefined : path.join(workspace, found);
+    },
+  });
+
+  return { warnings, files: marks.flatMap(mark => markedFiles[mark] ?? []).sort() };
 }
 
 describe('the imports whose rules are in the stylesheet', () => {
@@ -201,22 +207,15 @@ describe('the imports whose rules are in the stylesheet', () => {
     ).toEqual(['app/button/browser.js', 'app/button/main.js']);
   });
 
-  // Turbopack gives the browser file for each request from a stylesheet.
-  test.each([
-    ['has styles', STYLED, [expect.stringContaining('ui/a.js can be absent from the stylesheet')]],
-    ['has no styles', 'export const a = 1;', []],
-  ])('do not request a file that the `browser` field replaces and that %s', async (...row) => {
-    const [, source, warnings] = row;
-
+  test('add a file that the `browser` field replaces, which the server gets', async () => {
     writePackage('node_modules/ui', 'ui', { browser: { './a.js': './b.js' } });
-    write('node_modules/ui/a.js', source);
 
     expect(
       await follow('./a.js', 'node_modules/ui/b.js', {
         importer: 'node_modules/ui/index.js',
         serverFiles: { node: 'node_modules/ui/a.js' },
       })
-    ).toEqual({ files: ['node_modules/ui/b.js'], warnings });
+    ).toEqual({ files: ['node_modules/ui/a.js', 'node_modules/ui/b.js'], warnings: [] });
   });
 
   test('name a package that has no package.json by its directory', async () => {

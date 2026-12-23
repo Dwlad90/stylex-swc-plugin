@@ -70,8 +70,10 @@ async function resolveTokenFiles(
  * A new version of a SWC plugin changes the result, and the options have only its
  * name. The compiler writes a warning to the terminal, and an entry has none.
  */
-const canBeSaved = ({ swcPlugins, propertyValidationMode }: Partial<StyleXOptions>): boolean =>
-  !swcPlugins?.length && propertyValidationMode !== 'warn';
+export const canBeSaved = ({
+  swcPlugins,
+  propertyValidationMode,
+}: Partial<StyleXOptions>): boolean => !swcPlugins?.length && propertyValidationMode !== 'warn';
 
 /** The result of the compiler, and what the ledger transport needs to know. */
 export interface CompiledModule extends StyleXTransformResult {

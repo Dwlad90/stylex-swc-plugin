@@ -7,13 +7,10 @@ import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/con
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import {
   clearCompileMemo,
+  listGraphRoots,
   openLedger,
-  writeGatherModule,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
-import type {
-  CarrierLoaderOptions,
-  RulesVariantLoaderOptions,
-} from '@stylexswc/turbopack-plugin/carrier-setup';
+import type { CarrierLoaderOptions } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
@@ -61,7 +58,7 @@ export type StyleXTurbopackOptions = Omit<
    * The build gives a warning for a glob that matches no file.
    *
    * A glob does not go into a `node_modules` directory below its fixed part. For
-   * the directory `[id]`, write `*`, because `[id]` is a pattern for one character.
+   * the directory `(group)`, write `*`, because the parentheses are a pattern.
    */
   extractionRoots?: string[];
   /**
@@ -113,10 +110,10 @@ function assertCarrierSetup(
     );
   }
 
-  // https://github.com/vercel/next.js/issues/103741
+  // No test builds a project on Windows.
   if (isBuild(phase) && process.platform === 'win32') {
     throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not support next build on Windows, because of a defect in Next.js. Build on a different system, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
+      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not support next build on Windows yet. Build on a different system, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
     );
   }
 }
@@ -154,8 +151,6 @@ function generate<T>(directories: readonly string[], write: () => T): T {
 export interface CarrierSetup {
   /** For the loader that compiles each module. */
   moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
-  /** For the loader of the rules variants, which only a build has. */
-  variantLoader?: Partial<RulesVariantLoaderOptions>;
   /** For the loader of the carrier stylesheet. */
   carrierLoader: CarrierLoaderOptions;
 }
@@ -221,22 +216,22 @@ export function resolveCarrierSetup(
   }
 
   const moduleLoader = { ...sharedLoader, transport: 'graph' as const, distDir: outputDir };
+  const { files: roots, unusedGlobs } = listGraphRoots({
+    projectDir,
+    pageExtensions: nextConfig.pageExtensions,
+    extractionRoots,
+  });
 
   return {
     moduleLoader,
-    variantLoader: {
-      ...moduleLoader,
-      followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
-    },
     carrierLoader: {
       ...carrier,
-      gatherModule: generate([projectDir], () =>
-        writeGatherModule({
-          projectDir,
-          pageExtensions: nextConfig.pageExtensions,
-          extractionRoots,
-        })
-      ),
+      moduleLoader,
+      graph: {
+        roots,
+        followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
+        unusedGlobs,
+      },
     },
   };
 }

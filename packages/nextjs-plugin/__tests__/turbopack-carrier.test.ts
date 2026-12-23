@@ -31,13 +31,11 @@ import withStyleX from '../src/turbopack';
 import type { StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
-const VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
 const GLOB = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
-const ANY_FILE_GLOB = '{*}';
 const CARRIER_GLOB = '*.{css}';
 const PAGES_APP_GLOB = '_app.*';
 /** The globs of the plugin, in the order that a build applies them. */
-const BUILD_GLOBS = [ANY_FILE_GLOB, CARRIER_GLOB, GLOB];
+const BUILD_GLOBS = [CARRIER_GLOB, GLOB];
 
 interface Manifest {
   version: string;
@@ -272,24 +270,16 @@ describe('the loader options of the carrier setup', () => {
     });
   });
 
-  // The class name of a font size has the value in it, so all loaders must agree.
+  // The class name of a font size has the value in it, so it must be the same as with webpack.
   test('have the default of the webpack plugin for font sizes, and the value of the user', () => {
-    const optionsOfLoaders = (options?: CarrierOptions): unknown[] => [
-      loaderOptions(carrierConfig(options)),
-      loaderOptions(carrierConfig(options), ANY_FILE_GLOB, VARIANT_LOADER_PATH),
-    ];
-    const withValue = (enableFontSizePxToRem: boolean): unknown[] =>
-      Array.from({ length: 2 }, () =>
-        expect.objectContaining({ rsOptions: { enableFontSizePxToRem, dev: false } })
-      );
+    const optionsWith = (enableFontSizePxToRem?: boolean): unknown =>
+      loaderOptions(carrierConfig({ rsOptions: { enableFontSizePxToRem } }));
+    const expected = (enableFontSizePxToRem: boolean): unknown =>
+      expect.objectContaining({ rsOptions: { enableFontSizePxToRem, dev: false } });
 
-    expect(optionsOfLoaders()).toEqual(withValue(true));
-    expect(optionsOfLoaders({ rsOptions: { enableFontSizePxToRem: undefined } })).toEqual(
-      withValue(true)
-    );
-    expect(optionsOfLoaders({ rsOptions: { enableFontSizePxToRem: false } })).toEqual(
-      withValue(false)
-    );
+    expect(loaderOptions(carrierConfig())).toEqual(expected(true));
+    expect(optionsWith(undefined)).toEqual(expected(true));
+    expect(optionsWith(false)).toEqual(expected(false));
   });
 
   test('hold a custom output directory', () => {
@@ -370,38 +360,41 @@ describe('the rules that make the stylesheet in a build', () => {
   const carrierOptions = (options?: CarrierOptions, nextConfig?: NextConfig) =>
     loaderOptions(carrierConfig(options, nextConfig), CARRIER_GLOB, CARRIER_LOADER_PATH);
 
-  // If this rule had a different condition, no type or a later place, the code of
-  // the user could run in the loader process, or the build could never end.
-  test('answer each request for a rules variant, before all other rules', () => {
-    const config = carrierConfig({}, { turbopack: { rules: { '*': ['every-file'] } } });
-
-    expect(Object.keys(rulesOf(config))[0]).toBe(ANY_FILE_GLOB);
-    expect(itemsAt(config, ANY_FILE_GLOB)).toEqual([
-      {
-        condition: { query: '?stylexswc-rules' },
-        loaders: [
-          {
-            loader: VARIANT_LOADER_PATH,
-            options: { ...loaderOptions(config), followedPackages: [] },
-          },
-        ],
-        type: 'ecmascript',
-      },
-    ]);
-  });
+  /** Where the rules graph starts and stops. */
+  const graphOf = (options?: CarrierOptions, nextConfig?: NextConfig): unknown =>
+    (carrierOptions(options, nextConfig) as { graph?: unknown }).graph;
 
   // A change of these options must not compile each module again.
-  test('give the packages to the loader of the rules variants only', () => {
-    const config = carrierConfig(
-      { extractionPackages: ['extra', '@scope/extra'] },
-      { transpilePackages: ['ui'] }
-    );
+  test('give the packages to the loader of the carrier only', () => {
+    const options = { extractionPackages: ['extra', '@scope/extra'] };
+    const nextConfig = { transpilePackages: ['ui'] };
 
-    expect(loaderOptions(config, ANY_FILE_GLOB, VARIANT_LOADER_PATH)).toEqual({
-      ...loaderOptions(carrierConfig()),
+    expect(graphOf(options, nextConfig)).toEqual({
+      roots: [],
       followedPackages: ['ui', 'extra', '@scope/extra'],
+      unusedGlobs: [],
     });
-    expect(loaderOptions(config)).toEqual(loaderOptions(carrierConfig()));
+    expect(loaderOptions(carrierConfig(options, nextConfig))).toEqual(
+      loaderOptions(carrierConfig())
+    );
+  });
+
+  // A new or deleted file changes the options, so Turbopack makes the stylesheet again.
+  test('give the route files and the extra roots to the loader of the carrier', () => {
+    const files = ['app/page.view.js', 'modules/a.js', 'pages/index.view.js'];
+
+    for (const file of [...files, 'app/page.js']) {
+      mkdirSync(path.dirname(path.join(projectDir, file)), { recursive: true });
+      writeFileSync(path.join(projectDir, file), '');
+    }
+
+    expect(
+      graphOf({ extractionRoots: ['modules/*.js', 'none/*.js'] }, { pageExtensions: ['view.js'] })
+    ).toEqual({
+      roots: files.map(file => path.join(projectDir, file)),
+      followedPackages: [],
+      unusedGlobs: ['none/*.js'],
+    });
   });
 
   test('select the carrier by its full file name', () => {
@@ -429,7 +422,8 @@ describe('the rules that make the stylesheet in a build', () => {
 
     expect(carrierOptions(config)).toEqual({
       carrierPath: path.join(projectDir, 'carrier.css'),
-      gatherModule: path.join(projectDir, '.stylexswc', 'gather.js'),
+      graph: { roots: [], followedPackages: [], unusedGlobs: [] },
+      moduleLoader: loaderOptions(carrierConfig(config)),
       sheetOptions: {
         useLayers: { prefix: 'app' },
         enableLTRRTLComments: true,
@@ -465,8 +459,7 @@ describe('the rules that make the stylesheet in a build', () => {
     );
   });
 
-  // Nothing requests a rules variant in dev.
-  test('have no rule for a rules variant in dev', () => {
+  test('read the rule ledger in dev', () => {
     const config = carrierConfig({ carrierCss: 'carrier.css' }, {}, PHASE_DEVELOPMENT_SERVER);
     const changeStamp = path.join(projectDir, '.stylexswc', 'stamp');
 
@@ -554,35 +547,24 @@ test('cleanBeforeBuild removes the saved results before a build only', () => {
   expect(() => carrierConfig({ cleanBeforeBuild: true }, nextConfig)).not.toThrow();
 });
 
-describe('the generated files', () => {
-  test('list the route files with the `pageExtensions` of the config', () => {
-    carrierConfig({}, { pageExtensions: ['page.tsx'] });
+describe('the generated files of dev', () => {
+  test('are not in a project that is built', () => {
+    carrierConfig();
 
-    expect(readFileSync(path.join(projectDir, '.stylexswc', 'gather.js'), 'utf8')).toContain(
-      '.page.tsx"'
-    );
+    expect(readdirSync(projectDir)).toEqual(['carrier.css']);
   });
 
-  test('list the files of extractionRoots', () => {
-    carrierConfig({ extractionRoots: ['widgets/**/*.tsx'] });
+  test('give an error that names the project when they cannot be written', () => {
+    // A file has the name of the directory, so the write fails for each user.
+    writeFileSync(path.join(projectDir, '.stylexswc'), '');
 
-    expect(readFileSync(path.join(projectDir, '.stylexswc', 'gather.js'), 'utf8')).toContain(
-      '"../widgets/**/*.tsx"'
+    expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).toThrow(
+      `cannot write to ${projectDir}`
     );
   });
-
-  test.each([PHASE_PRODUCTION_BUILD, PHASE_DEVELOPMENT_SERVER])(
-    'give an error that names the project when they cannot be written in %s',
-    phase => {
-      // A file has the name of the directory, so the write fails for each user.
-      writeFileSync(path.join(projectDir, '.stylexswc'), '');
-
-      expect(() => carrierConfig({}, {}, phase)).toThrow(`cannot write to ${projectDir}`);
-    }
-  );
 
   // In dev, the ledger is in the output directory, which can be in a different place.
-  test('give an error that also names the output directory in dev', () => {
+  test('give an error that also names the output directory', () => {
     writeFileSync(path.join(projectDir, 'out'), '');
 
     expect(() => carrierConfig({}, { distDir: 'out' }, PHASE_DEVELOPMENT_SERVER)).toThrow(
@@ -596,7 +578,11 @@ describe('the generated files', () => {
       chmodSync(projectDir, 0o555);
 
       try {
-        expect(() => carrierConfig()).toThrow(`cannot write to ${projectDir}.`);
+        expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).toThrow(
+          `cannot write to ${projectDir} or to`
+        );
+        // A build writes no file into the project.
+        expect(() => carrierConfig()).not.toThrow();
       } finally {
         chmodSync(projectDir, 0o755);
       }

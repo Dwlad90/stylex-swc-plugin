@@ -4,8 +4,12 @@ import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import { selectionPattern, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
 import { escapeRegExp, writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
-import { RULES_QUERY } from '@stylexswc/turbopack-plugin/carrier-setup';
-import { PHASE_INFO, PHASE_PRODUCTION_SERVER, PHASE_TEST } from 'next/constants';
+import {
+  PHASE_DEVELOPMENT_SERVER,
+  PHASE_INFO,
+  PHASE_PRODUCTION_SERVER,
+  PHASE_TEST,
+} from 'next/constants';
 import type {
   NextConfig,
   TurbopackLoaderItem,
@@ -19,7 +23,6 @@ import {
   CARRIER_LOADER_PATH,
   LOADER_PATH,
   PAGES_APP_LOADER_PATH,
-  RULES_VARIANT_LOADER_PATH,
   addStyleXLoader,
   placeStyleXRule,
 } from './turbopack-rules';
@@ -38,12 +41,6 @@ const TRANSFORMABLE_GLOB = `*.{${INCLUDE_EXTENSIONS.join(',')}}`;
  * with Turbopack. The source files can be absent there.
  */
 const PHASES_WITHOUT_COMPILE = new Set<string>([PHASE_PRODUCTION_SERVER, PHASE_TEST, PHASE_INFO]);
-
-/**
- * One glob for every file. A user can have a rule for `*`, and that rule must stay
- * in its place, so this glob has a different text.
- */
-const ANY_FILE_GLOB = '{*}';
 
 /**
  * The `_app` file of the Pages Router, in `pages` or `src/pages`. With `pageExtensions`,
@@ -126,11 +123,7 @@ function withCarrierSetup(
     );
   }
 
-  const { moduleLoader, variantLoader, carrierLoader } = resolveCarrierSetup(
-    pluginOptions,
-    nextConfig,
-    phase
-  );
+  const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
   const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
     [
@@ -155,25 +148,9 @@ function withCarrierSetup(
     ],
   ];
 
-  if (variantLoader !== undefined) {
-    // This rule must answer every request that has the query, and must be the
-    // first one. If no rule answered, the code of the user would run in the
-    // loader process. If the rule of the carrier answered, the carrier would
-    // wait for itself, and the build would never end. The `type` stops the
-    // rules after it.
-    stylexRules.unshift([
-      ANY_FILE_GLOB,
-      {
-        condition: { query: RULES_QUERY },
-        loaders: [
-          createStyleXLoader(serializeLoaderOptions(variantLoader), RULES_VARIANT_LOADER_PATH),
-        ],
-        type: 'ecmascript',
-      },
-    ]);
-  } else {
-    // In dev. This rule only adds code to the end of the file, and it is before the
-    // StyleX rule because Turbopack does not join the source maps of two rules.
+  if (phase === PHASE_DEVELOPMENT_SERVER) {
+    // This rule only adds code to the end of the file, and it is before the StyleX rule
+    // because Turbopack does not join the source maps of two rules.
     stylexRules.unshift([
       PAGES_APP_GLOB,
       { condition: { path: PAGES_APP_PATH }, loaders: [PAGES_APP_LOADER_PATH] },

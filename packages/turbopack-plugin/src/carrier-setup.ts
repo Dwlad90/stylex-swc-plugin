@@ -5,8 +5,6 @@
 
 export type { CarrierLoaderOptions } from './carrier-loader';
 export { clearCompileMemo } from './compile-memo';
-export { RULES_QUERY } from './constants';
-export { writeGatherModule } from './gather-module';
-export type { GatherModuleOptions } from './gather-module';
+export { listGraphRoots } from './graph-roots';
+export type { GraphRoots, GraphRootsOptions } from './graph-roots';
 export { openLedger } from './rule-ledger';
-export type { RulesVariantLoaderOptions } from './rules-variant-loader';

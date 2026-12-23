@@ -4,7 +4,16 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { namedPackageOf, nearestPackageOf, packageNameIn } from './package-of';
+import type { PackageLookups } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
+
+/** What decides which imports the rules graph follows, for one loader run. */
+export interface FollowScope {
+  /** The names of the packages whose styles go into the stylesheet. */
+  readonly followedPackages: ReadonlySet<string>;
+  /** Most modules are in the same few directories, and each import needs some lookups. */
+  readonly lookups: PackageLookups;
+}
 
 const isRelative = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
 
@@ -32,10 +41,8 @@ function isLinkedPackage(importer: string, name: string): boolean {
  * relative import, or it names a followed package. It needs no file, so it
  * also selects the imports that get a warning if there is no file.
  */
-export const isFollowedByName = (
-  specifier: string,
-  followedPackages: ReadonlySet<string>
-): boolean => isRelative(specifier) || followedPackages.has(packageNameIn(specifier));
+export const isFollowedByName = (specifier: string, { followedPackages }: FollowScope): boolean =>
+  isRelative(specifier) || followedPackages.has(packageNameIn(specifier));
 
 /**
  * Tells whether the rules graph goes from a module to a file that it imports.
@@ -47,21 +54,21 @@ export const isFollowedByName = (
 export function isFollowed(
   importer: string,
   { specifier, file }: Required<ResolvedImport>,
-  followedPackages: ReadonlySet<string>
+  scope: FollowScope
 ): boolean {
-  if (isFollowedByName(specifier, followedPackages)) {
+  if (isFollowedByName(specifier, scope)) {
     return true;
   }
 
-  const owner = namedPackageOf(file);
+  const owner = namedPackageOf(file, scope.lookups);
 
   // An alias can go to a followed package.
-  if (owner?.name !== undefined && followedPackages.has(owner.name)) {
+  if (owner?.name !== undefined && scope.followedPackages.has(owner.name)) {
     return true;
   }
 
   // A package can import itself by its name.
-  const isSamePackage = owner?.directory === namedPackageOf(importer)?.directory;
+  const isSamePackage = owner?.directory === namedPackageOf(importer, scope.lookups)?.directory;
 
   if (isInNodeModules(file)) {
     // A directory in `node_modules` can have no `package.json`, and then the
@@ -82,9 +89,9 @@ export function isFollowed(
 export function canHaveServerFile(
   importer: string,
   { specifier, file }: ResolvedImport,
-  followedPackages: ReadonlySet<string>
+  scope: FollowScope
 ): boolean {
-  const importerPackage = nearestPackageOf(importer);
+  const importerPackage = nearestPackageOf(importer, scope.lookups);
 
   if (importerPackage?.hasBrowserMap || specifier.startsWith('#')) {
     return true;
@@ -96,8 +103,8 @@ export function canHaveServerFile(
   }
 
   return (
-    isFollowed(importer, { specifier, file }, followedPackages) &&
-    (nearestPackageOf(file)?.directory !== importerPackage?.directory ||
+    isFollowed(importer, { specifier, file }, scope) &&
+    (nearestPackageOf(file, scope.lookups)?.directory !== importerPackage?.directory ||
       packageNameIn(specifier) === importerPackage?.name)
   );
 }

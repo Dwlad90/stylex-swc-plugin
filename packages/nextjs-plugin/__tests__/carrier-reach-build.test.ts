@@ -1,4 +1,12 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -154,7 +162,7 @@ describe('a build with aliases and packages', () => {
     expect(usedColors(css, 'outline-color')).toEqual(['#070809']);
   });
 
-  // The loader of the rules variants has the list of packages, and the other one has not.
+  // The JavaScript loader and the loader of the stylesheet share one result.
   test.each(['aliased.js', 'card.js', 'part.js'])('compiles %s one time', name => {
     expect(runs[name]).toBe(1);
   });
@@ -317,33 +325,79 @@ test(
   BUILD_TEST_TIMEOUT
 );
 
-// Turbopack reads a request for `c#d.js` as a request for `c.js`.
-test.each([
-  { title: 'route', file: 'pages/c#d.js', decoy: 'pages/c.js' },
-  { title: 'file in a directory of routes', file: 'pages/c#d/index.js', decoy: 'pages/c.js' },
-  { title: 'route with a question mark', file: 'pages/c?d.js', decoy: 'pages/c.js' },
-  { title: 'extra root', file: 'modules/deep/c#d.js', decoy: 'modules/deep/c.js' },
-])(
-  'a $title whose path has a # or a ? stops the build, and no code of the user runs in a loader process',
-  async ({ file, decoy }) => {
+// Turbopack reads a request for `c#d.js` as a request for `c.js`. The build must not run
+// that module in a loader process.
+test(
+  'the roots can have a # or a ? in the path',
+  async () => {
+    const decoy =
+      "import { appendFileSync } from 'node:fs';\nappendFileSync('side-effects.log', `${process.argv[1]}\\n`);";
+
     await buildProject(
       'carrier',
       {
+        ...BASE,
         'settings.json': settings({ extractionRoots: ['modules/**/*.js'] }),
-        'pages/_app.js': APP,
-        'pages/index.js': styled(1),
-        [decoy]:
-          "import { appendFileSync } from 'node:fs';\nappendFileSync('side-effects.log', `${process.argv[1]}\\n`);\nexport default () => null;",
-        [file]: styled(2),
+        'app/page.js': styled(1),
+        'modules/c.js': decoy,
+        'modules/c#d.js': styled(2),
+        'modules/e#f/index.js': styled(3),
+        'modules/g?h.js': styled(4),
       },
-      ({ projectDir, succeeded, output }) => {
-        const log = path.join(projectDir, 'side-effects.log');
-
-        expect(succeeded).toBe(false);
-        expect(output).toContain(`${file}, because the path has a # or a ?`);
-        expect(existsSync(log) ? readFileSync(log, 'utf8') : '').not.toContain('webpack-loaders');
+      result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
+        expect(existsSync(path.join(result.projectDir, 'side-effects.log'))).toBe(false);
       }
     );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
+test(
+  'an import with a query is followed',
+  async () => {
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.js': styled(1, ['../modules/queried.js?variant']),
+        'modules/queried.js': styled(2),
+      },
+      result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2]);
+      }
+    );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
+// Without the check of the loader, Turbopack stops with a panic that does not name the cause.
+test(
+  'a root outside the root directory of Turbopack gives an error that names it',
+  async () => {
+    const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-outside-')));
+
+    try {
+      writeFileSync(path.join(outside, 'far.js'), styled(2));
+
+      await buildProject(
+        'carrier',
+        {
+          ...BASE,
+          'settings.json': settings({ extractionRoots: [`${outside}/*.js`] }),
+          'app/page.js': styled(1),
+        },
+        ({ succeeded, output }) => {
+          expect(succeeded).toBe(false);
+          expect(output).toMatch(/StyleX cannot read .*far\.js/);
+          expect(output).not.toContain('unexpected Turbopack error');
+        }
+      );
+    } finally {
+      rmSync(outside, { recursive: true });
+    }
   },
   BUILD_TEST_TIMEOUT
 );
@@ -412,10 +466,8 @@ test(
       },
       async result => {
         assertBuilt(result);
-        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
-        // Turbopack has no request for this file from a stylesheet.
-        expect(count(result.output, 'part.js can be absent from the stylesheet')).toBe(1);
-        expect(result.output).not.toContain('absent.js can be');
+        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        expect(result.output).not.toContain('absent.js');
 
         // The HTML has the class of the file that the server selected.
         const routes = ['/', '/client', '/fields', '/private', '/edge', '/edge-client'];

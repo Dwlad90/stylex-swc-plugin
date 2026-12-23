@@ -1,0 +1,112 @@
+/** Collects the rules of a build with a stand-in for the loader context of Turbopack. */
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { rulesOfGraph } from '../src/rules-graph';
+import type { GraphLoaderOptions, RulesGraphOptions } from '../src/rules-graph';
+
+/** The text of a module whose one style is `z-index: <mark>`. */
+export const styled = (mark: number, imports: readonly string[] = []): string =>
+  [
+    "import * as stylex from '@stylexjs/stylex';",
+    ...imports.map(specifier => `import ${JSON.stringify(specifier)};`),
+    `export const s${mark} = stylex.create({ root: { zIndex: ${mark} } });`,
+  ].join('\n');
+
+/** Writes files below a directory. */
+export function writeFiles(directory: string, files: Record<string, string>): void {
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(directory, name);
+
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
+}
+
+/**
+ * Gives the absolute path of an import, or `undefined` if there is no such file.
+ * It has the export conditions if the search is for the server.
+ */
+export type Resolve = (
+  directory: string,
+  specifier: string,
+  conditionNames?: string[]
+) => string | undefined;
+
+interface ResolveOptions {
+  conditionNames?: string[];
+  aliasFields?: string[];
+}
+
+interface Run extends Partial<RulesGraphOptions> {
+  roots: string[];
+  options?: Partial<GraphLoaderOptions>;
+  /** The default adds `.js` to a relative path. */
+  resolve?: Resolve;
+  /** Tells whether a file is in the root directory of Turbopack. */
+  isInRoot?: (file: string) => boolean;
+}
+
+export interface CollectedGraph {
+  /** The marks of all rules, sorted. A module that is visited two times gives two marks. */
+  marks: number[];
+  /** The number of modules that were visited. */
+  modules: number;
+  warnings: string[];
+  /** The files that run the loader again when they change. */
+  dependencies: string[];
+  /** The number of searches for an import that Turbopack did. */
+  searches: number;
+}
+
+const resolveRelative: Resolve = (directory, specifier) =>
+  specifier.startsWith('.') ? path.join(directory, `${specifier}.js`) : undefined;
+
+export async function runRulesGraph({
+  roots,
+  options,
+  followedPackages = [],
+  unusedGlobs = [],
+  resolve = resolveRelative,
+  isInRoot = () => true,
+}: Run): Promise<CollectedGraph> {
+  const warnings: string[] = [];
+  const dependencies: string[] = [];
+  let searches = 0;
+  const context = {
+    sourceMap: false,
+    mode: 'production',
+    addDependency: (file: string) => dependencies.push(file),
+    emitWarning: (warning: Error) => warnings.push(warning.message),
+    getResolve:
+      ({ conditionNames, aliasFields }: ResolveOptions = {}) =>
+      (directory: string, specifier: string) => {
+        // Only the check that Turbopack can read a file has these options.
+        const isCheck = aliasFields?.length === 0 && conditionNames === undefined;
+        const target = path.join(directory, specifier);
+        const file = isCheck
+          ? [target].find(isInRoot)
+          : resolve(directory, specifier, conditionNames);
+
+        searches += isCheck ? 0 : 1;
+
+        return file === undefined ? Promise.reject(new Error('not found')) : Promise.resolve(file);
+      },
+  };
+  const rules = await rulesOfGraph(
+    context as unknown as Parameters<typeof rulesOfGraph>[0],
+    { transport: 'graph', rsOptions: { dev: false }, ...options },
+    { roots, followedPackages, unusedGlobs }
+  );
+
+  return {
+    marks: Array.from(JSON.stringify(rules).matchAll(/z-index:(\d+)/g), match =>
+      Number(match[1])
+    ).sort((a, b) => a - b),
+    modules: rules.length,
+    warnings,
+    dependencies,
+    searches,
+  };
+}

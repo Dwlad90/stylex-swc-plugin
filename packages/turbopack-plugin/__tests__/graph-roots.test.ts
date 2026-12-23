@@ -1,0 +1,171 @@
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import { listGraphRoots } from '../src/carrier-setup';
+import type { GraphRootsOptions } from '../src/carrier-setup';
+import { writeFiles } from './run-rules-graph';
+
+let projectDir: string;
+
+beforeEach(() => {
+  // The name has characters that a glob library reads as a pattern.
+  projectDir = path.join(
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-roots-'))),
+    'a (b) [c]'
+  );
+});
+
+afterEach(() => {
+  rmSync(path.dirname(projectDir), { recursive: true, force: true });
+});
+
+const write = (...files: string[]): void =>
+  writeFiles(projectDir, Object.fromEntries(files.map(file => [file, ''])));
+
+/** The roots, as paths from the project with `/` separators. */
+const list = (options: Omit<GraphRootsOptions, 'projectDir'> = {}): string[] =>
+  listGraphRoots({ projectDir, ...options }).files.map(file =>
+    path.relative(projectDir, file).split(path.sep).join('/')
+  );
+
+describe('the route files', () => {
+  test('are the files of both routers with the default extensions of Next.js', () => {
+    write(
+      'app/layout.tsx',
+      'app/(group)/[id]/page.jsx',
+      'app/api/route.ts',
+      'app/global-not-found.js',
+      'app/helper.js',
+      'app/my-page.js',
+      'app/page.css',
+      'app/page.mdx',
+      'pages/_app.js',
+      'pages/deep/[...all].tsx',
+      'pages/style.css',
+      'modules/page.js'
+    );
+
+    expect(list()).toEqual([
+      'app/(group)/[id]/page.jsx',
+      'app/api/route.ts',
+      'app/global-not-found.js',
+      'app/layout.tsx',
+      'pages/_app.js',
+      'pages/deep/[...all].tsx',
+    ]);
+  });
+
+  test('have the extensions of the config', () => {
+    write('app/page.page.tsx', 'app/page.tsx', 'app/layout.mdx', 'pages/a.page.tsx', 'pages/b.tsx');
+
+    expect(list({ pageExtensions: ['page.tsx', 'mdx'] })).toEqual([
+      'app/layout.mdx',
+      'app/page.page.tsx',
+      'pages/a.page.tsx',
+    ]);
+  });
+
+  // Next.js ignores the directory in `src` if the other one is there.
+  test('are in src only if there is no other directory', () => {
+    write('src/app/page.js', 'src/pages/a.js');
+    expect(list()).toEqual(['src/app/page.js', 'src/pages/a.js']);
+
+    write('pages/b.js');
+    expect(list()).toEqual(['pages/b.js', 'src/app/page.js']);
+  });
+
+  // The route `/docs/next.js` has a directory with this name.
+  test('are not a directory whose name ends with an extension', () => {
+    write('pages/docs/next.js/index.tsx', 'app/page.js/page.tsx');
+
+    expect(list()).toEqual(['app/page.js/page.tsx', 'pages/docs/next.js/index.tsx']);
+  });
+
+  // An editor can make such a link as a lock file, and Next.js skips it.
+  test.skipIf(process.platform === 'win32')('can be links, but not links to nothing', () => {
+    write('pages/a.js', 'modules/real.js');
+    symlinkSync('user@host.1', path.join(projectDir, 'pages', '.#a.js'));
+    symlinkSync('../modules/real.js', path.join(projectDir, 'pages', 'b.js'));
+
+    expect(list()).toEqual(['modules/real.js', 'pages/a.js']);
+  });
+
+  test('are absent in an empty project', () => {
+    write('package.json');
+
+    expect(listGraphRoots({ projectDir })).toEqual({ files: [], unusedGlobs: [] });
+  });
+});
+
+describe('the files of extractionRoots', () => {
+  test.each([
+    ['modules/**/*.js', ['modules/a.js', 'modules/deep/b.js']],
+    ['./modules/a.js', ['modules/a.js']],
+    ['modules/{a,none}.js', ['modules/a.js']],
+    ['modules/*/*.js', ['modules/deep/b.js']],
+    ['modules/[id]/*.js', ['modules/[id]/y.js']],
+    ['modules/(group)/*.js', []],
+    ['modules/\\(group\\)/*.js', ['modules/(group)/z.js']],
+    ['node_modules/named/*.js', ['node_modules/named/index.js']],
+    ['../outside/*.js', ['../outside/c.js']],
+    ['modules/c#d/*.js', ['modules/c#d/x.js']],
+  ])('come from the glob %s', (glob, expected) => {
+    write(
+      'modules/a.js',
+      'modules/deep/b.js',
+      'modules/deep/style.css',
+      'modules/node_modules/nested/index.js',
+      'node_modules/named/index.js',
+      '../outside/c.js',
+      ...(glob.includes('#') ? ['modules/c#d/x.js'] : []),
+      ...(glob.includes('[id]') ? ['modules/[id]/y.js'] : []),
+      ...(glob.includes('group') ? ['modules/(group)/z.js'] : [])
+    );
+
+    expect(list({ extractionRoots: [glob] })).toEqual(expected);
+  });
+
+  test('come from an absolute path', () => {
+    write('modules/a.js');
+
+    // The user writes the characters of the path as they are.
+    expect(list({ extractionRoots: [path.join(projectDir, 'modules/a.js')] })).toEqual([
+      'modules/a.js',
+    ]);
+  });
+
+  test('do not have the files of a negative glob, which removes no route file', () => {
+    write('app/page.js', 'modules/a.js', 'modules/page.js');
+
+    expect(list({ extractionRoots: ['!**/page.js', 'modules/*.js'] })).toEqual([
+      'app/page.js',
+      'modules/a.js',
+    ]);
+  });
+
+  test('are in the list one time', () => {
+    write('app/page.js');
+
+    expect(list({ extractionRoots: ['app/*.js', '**/page.js'] })).toEqual(['app/page.js']);
+  });
+
+  test('name each glob that matches no file, and no negative glob', () => {
+    write('modules/a.js');
+
+    const extractionRoots = ['none/*.js', 'modules/*.js', '!other/*.js'];
+
+    expect(listGraphRoots({ projectDir, extractionRoots }).unusedGlobs).toEqual(['none/*.js']);
+    expect(listGraphRoots({ projectDir, extractionRoots: ['!a.js'] }).unusedGlobs).toEqual([]);
+  });
+
+  // The JavaScript loader gets the real path, and the two loaders share one compile.
+  test.skipIf(process.platform === 'win32')('have their real paths', () => {
+    write('packages/ui/index.js', 'node_modules/other/index.js');
+    symlinkSync('../packages/ui', path.join(projectDir, 'node_modules', 'ui'));
+
+    expect(list({ extractionRoots: ['node_modules/ui/*.js'] })).toEqual(['packages/ui/index.js']);
+  });
+});

@@ -9,7 +9,7 @@ export type SourceMap = AsyncFnParams['2'];
 
 /**
  * How the rules of a module reach the loader of the carrier stylesheet:
- * through the module graph in a build, or through files on disk in dev.
+ * through the rules graph in a build, or through files on disk in dev.
  */
 export type RuleTransport = 'graph' | 'ledger';
 

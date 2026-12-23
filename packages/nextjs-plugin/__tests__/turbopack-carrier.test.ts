@@ -35,6 +35,7 @@ const VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
 const GLOB = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
 const ANY_FILE_GLOB = '{*}';
 const CARRIER_GLOB = '*.{css}';
+const PAGES_APP_GLOB = '_app.*';
 /** The globs of the plugin, in the order that a build applies them. */
 const BUILD_GLOBS = [ANY_FILE_GLOB, CARRIER_GLOB, GLOB];
 
@@ -465,11 +466,11 @@ describe('the rules that make the stylesheet in a build', () => {
   });
 
   // Nothing requests a rules variant in dev.
-  test('are the rule of the carrier and the rule of the modules in dev', () => {
+  test('have no rule for a rules variant in dev', () => {
     const config = carrierConfig({ carrierCss: 'carrier.css' }, {}, PHASE_DEVELOPMENT_SERVER);
     const changeStamp = path.join(projectDir, '.stylexswc', 'stamp');
 
-    expect(Object.keys(rulesOf(config))).toEqual([CARRIER_GLOB, GLOB]);
+    expect(Object.keys(rulesOf(config))).toEqual([PAGES_APP_GLOB, CARRIER_GLOB, GLOB]);
     expect(loaderOptions(config)).toMatchObject({
       transport: 'ledger',
       distDir: path.join(projectDir, '.next', 'dev'),
@@ -483,6 +484,24 @@ describe('the rules that make the stylesheet in a build', () => {
       pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
       compilerVersion: versionOf('@stylexswc/rs-compiler'),
     });
+  });
+
+  test.each([
+    ['pages/_app.tsx', true],
+    ['apps/web/src/pages/_app.js', true],
+    ['pages/_app.page.tsx', true],
+    ['pages/_app.css', false],
+    ['modules/_app.js', false],
+    ['my-pages/_app.js', false],
+    ['pages/_app.js/index.js', false],
+  ])('select the `_app` file of the Pages Router in dev: %s', (file, isSelected) => {
+    const config = carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+    const [item] = itemsAt(config, PAGES_APP_GLOB);
+
+    const condition = item?.condition as { path: RegExp };
+
+    expect(condition.path.test(file)).toBe(isSelected);
+    expect(item?.loaders).toEqual(['@stylexswc/turbopack-plugin/pages-app-loader']);
   });
 
   // A new text would make the stylesheet again at each start.

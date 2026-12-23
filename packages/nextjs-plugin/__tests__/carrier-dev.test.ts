@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { describe, expect, test, vi } from 'vitest';
 
+import type { Settings } from './__fixtures__/carrier/next.config';
 import { BUILD_TEST_TIMEOUT, developProject, writeFiles } from './build-project';
 import type { DevServer, ProjectFiles } from './build-project';
 import { BASE, marksIn, styled } from './carrier-project';
@@ -123,10 +124,12 @@ describe.concurrent('the carrier setup in next dev', () => {
     'gives the styles of the Pages Router, with no app directory',
     async () => {
       const files: ProjectFiles = {
-        'pages/_app.js':
+        // A longer name shows that the plugin knows the `pageExtensions` of the user.
+        'settings.json': JSON.stringify({ pageExtensions: ['page.js'] } satisfies Settings),
+        'pages/_app.page.js':
           "import '@stylexswc/turbopack-plugin/stylex.css';\nexport default function A({ Component }) { return <Component />; }",
-        'pages/index.js': styled(1, ['../modules/shared']),
-        'pages/later.js': styled(3),
+        'pages/index.page.js': styled(1, ['../modules/shared']),
+        'pages/later.page.js': styled(3),
         'modules/shared.js': styled(2),
       };
 
@@ -137,6 +140,14 @@ describe.concurrent('the carrier setup in next dev', () => {
         writeFiles(server.projectDir, { 'modules/shared.js': styled(20) });
         await waitForMarks(server, [1, 3, 20]);
         expect(existsSync(path.join(server.projectDir, 'app'))).toBe(false);
+
+        // The browser gets the code that corrects the first load of a page.
+        const scripts = Array.from(
+          (await page(server)).matchAll(/src="([^"]+\.js[^"]*)"/g),
+          ([, source = '']) => fetch(new URL(source, server.address)).then(body => body.text())
+        );
+
+        expect((await Promise.all(scripts)).join('\n')).toContain('refreshStylesheets');
       });
     },
     BUILD_TEST_TIMEOUT

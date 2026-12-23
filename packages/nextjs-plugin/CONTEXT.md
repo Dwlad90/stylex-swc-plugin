@@ -51,9 +51,8 @@ The two values of `cssExtraction` on the Turbopack entry: who makes the
 stylesheet. In the PostCSS setup, the default, it is
 [@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md). In the carrier setup
 it is the loaders of this plugin, which write into the [carrier
-stylesheet](../plugin-shared/CONTEXT.md). The carrier setup is not complete: in
-`next dev` with the Pages Router, a page that the browser loads for the first
-time can have no styles until it is loaded again. Its config wrapper returns a
+stylesheet](../plugin-shared/CONTEXT.md). In `next dev`, the sheet has the
+styles of the modules that are compiled so far. Its config wrapper returns a
 function, because only a function gets the Next.js phase, and the phase selects
 the [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
 `next build --debug-prerender` sets it to `development`. The StyleX rule of the

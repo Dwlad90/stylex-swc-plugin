@@ -33,6 +33,11 @@
       "import": "./dist/source-map-options.js",
       "require": "./dist/source-map-options.js"
     },
+    "./stylesheet": {
+      "types": "./dist/stylesheet.d.ts",
+      "import": "./dist/stylesheet.js",
+      "require": "./dist/stylesheet.js"
+    },
     "./stylex-loader": {
       "types": "./dist/stylex-loader.d.ts",
       "import": "./dist/stylex-loader.js",

@@ -26,6 +26,9 @@ and
   StyleX rule bookkeeping, the Next.js App Router cross-compiler registry, and
   final CSS generation (`processStylexRules` + `transformCss` + asset
   replacement).
+- `buildStylesheet` — makes the text of the stylesheet from the rules of each
+  module. A loader can import it from `@stylexswc/plugin-shared/stylesheet`,
+  which loads no bundler and no plugin core.
 - `stylex-loader` — runs the `@stylexswc/rs-compiler` Rust transform on JS/TS
   modules, stores extracted rules on `module.buildInfo` (webpack transport), and
   appends a context-relative dummy CSS import carrying the rules in its query

@@ -1,6 +1,5 @@
 import path from 'path';
 
-import { processStylexRules } from '@stylexswc/rs-compiler';
 import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
 
 import {
@@ -13,6 +12,7 @@ import { withStylexImports } from './module-selection';
 import { mergeStyleXRulesInto, publishStyleXRules } from './nextjs-registry';
 import type { StyleXRulesMap } from './nextjs-registry';
 import { escapeRegExp } from './regexp';
+import { buildStylesheet } from './stylesheet';
 import { toTransformedOptions } from './transformed-options';
 import type {
   CSSTransformer,
@@ -347,9 +347,7 @@ export class StyleXPluginCore {
     }
 
     // Take styles for the modules that were included in the last compilation.
-    const allRules: StyleXRule[] = Array.from(this.stylexRules.values()).flat();
-
-    return processStylexRules(allRules, this.transformedOptions);
+    return buildStylesheet(this.stylexRules.values(), this.transformedOptions);
   }
 
   /**

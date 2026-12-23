@@ -73,28 +73,33 @@ describe('stylexTurbopackLoader', () => {
   });
 
   // Turbopack does not see the files that the compiler reads. This call tells it
-  // to run the loader again when an imported file moves.
-  test('resolves the relative imports in the carrier setup only', async () => {
+  // to run the loader again when a token file moves.
+  test('resolves the token files in the carrier setup only', async () => {
     const source = [
       "import * as stylex from '@stylexjs/stylex';",
-      "import { a } from './a';",
-      "import './missing';",
+      "import { a } from './a.stylex';",
+      "import 'package/b.stylex.const';",
+      "import './missing.stylex';",
+      "import './no-token';",
       "import 'package';",
       "export const styles = stylex.create({ red: { color: 'red' } });",
     ].join('\n');
     const resolve = vi.fn((_directory: string, specifier: string) =>
-      specifier === './a' ? Promise.resolve('/project/src/a.js') : Promise.reject(new Error('no'))
+      specifier === './a.stylex'
+        ? Promise.resolve('/project/src/a.stylex.js')
+        : Promise.reject(new Error('no'))
     );
     const context = {
       getLogger: () => ({ debug: () => undefined }),
       getResolve: () => resolve,
     };
 
-    const code = await runLoader({ rsOptions, transport: 'graph' }, source, context);
+    const code = await runLoader({ rsOptions, transport: 'ledger' }, source, context);
 
     expect(resolve.mock.calls.map(([, specifier]) => specifier).sort()).toEqual([
-      './a',
-      './missing',
+      './a.stylex',
+      './missing.stylex',
+      'package/b.stylex.const',
     ]);
     // The default setup has no such function, so a call would throw.
     await expect(runLoader({ rsOptions }, source)).resolves.toBe(code);

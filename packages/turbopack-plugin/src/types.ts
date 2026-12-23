@@ -13,8 +13,8 @@ export type SourceMap = AsyncFnParams['2'];
 export type RuleTransport = 'graph' | 'ledger';
 
 /**
- * No loader reads these. A new version changes the options, so Turbopack runs
- * each loader again.
+ * A new version changes the options, so Turbopack runs each loader again, and the
+ * compile memo does not use an old entry.
  */
 export interface LoaderVersions {
   pluginVersion?: string;

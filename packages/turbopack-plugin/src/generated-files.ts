@@ -14,20 +14,12 @@ function readIfPresent(file: string): string | undefined {
 }
 
 /**
- * Writes a file with a rename, so that a reader never sees a part of it.
- *
- * Next.js can evaluate its config in two processes at one time. The temporary
- * name is thus different for each write. A file with the same text is not
- * written again, because a watcher would see that as a change.
+ * Writes a file with a rename, so that a reader never sees a part of it. The
+ * temporary name is different for each write, because two processes can write one
+ * file at the same time.
  */
-export function writeGeneratedFile(file: string, text: string): void {
-  if (readIfPresent(file) === text) {
-    return;
-  }
-
+export function writeFileAtomic(file: string, text: string): void {
   const temporary = `${file}.${randomUUID()}.tmp`;
-
-  mkdirSync(path.dirname(file), { recursive: true });
 
   try {
     writeFileSync(temporary, text);
@@ -36,4 +28,17 @@ export function writeGeneratedFile(file: string, text: string): void {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * Writes a file that a watcher can see. A file with the same text is not written
+ * again, because a watcher would see that as a change.
+ */
+export function writeGeneratedFile(file: string, text: string): void {
+  if (readIfPresent(file) === text) {
+    return;
+  }
+
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileAtomic(file, text);
 }

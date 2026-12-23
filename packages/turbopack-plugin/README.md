@@ -71,18 +71,20 @@ Modify your `next.config.ts` to configure the loader for Turbopack:
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  experimental: {
-    turbo: {
-      rules: {
-        '*.tsx': {
-          loaders: ['@stylexswc/turbopack-plugin/loader'],
-          options: {
-            rsOptions: {
-              dev: process.env.NODE_ENV !== 'production',
-              // ... other StyleX options
+  turbopack: {
+    rules: {
+      '*.tsx': {
+        loaders: [
+          {
+            loader: '@stylexswc/turbopack-plugin/loader',
+            options: {
+              rsOptions: {
+                dev: process.env.NODE_ENV !== 'production',
+                // ... other StyleX options
+              },
             },
           },
-        },
+        ],
       },
     },
   },
@@ -109,7 +111,7 @@ export default nextConfig;
 
 ##### `rsOptions.include`
 
-- Type: `(string | RegExp)[]`
+- Type: `(string | { source: string, flags?: string })[]`
 - Optional
 - Description: Glob patterns or regular expressions selecting the files to
   transform. When specified, only files matching at least one pattern are
@@ -118,7 +120,7 @@ export default nextConfig;
 
 ##### `rsOptions.exclude`
 
-- Type: `(string | RegExp)[]`
+- Type: `(string | { source: string, flags?: string })[]`
 - Optional
 - Description: Glob patterns or regular expressions excluding files from the
   transform. A file matching any exclude pattern is skipped even if it matches
@@ -171,20 +173,22 @@ export default nextConfig;
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  experimental: {
-    turbo: {
-      rules: {
-        '*.tsx': {
-          loaders: ['@stylexswc/turbopack-plugin/loader'],
-          options: {
-            rsOptions: {
-              dev: process.env.NODE_ENV !== 'production',
-              include: ['app/**/*.{ts,tsx}', 'components/**/*.{ts,tsx}'],
-              exclude: ['**/*.test.*', '**/*.stories.*', '**/__tests__/**'],
+  turbopack: {
+    rules: {
+      '*.tsx': {
+        loaders: [
+          {
+            loader: '@stylexswc/turbopack-plugin/loader',
+            options: {
+              rsOptions: {
+                dev: process.env.NODE_ENV !== 'production',
+                include: ['app/**/*.{ts,tsx}', 'components/**/*.{ts,tsx}'],
+                exclude: ['**/*.test.*', '**/*.stories.*', '**/__tests__/**'],
+              },
+              stylexImports: ['@stylexjs/stylex'],
             },
-            stylexImports: ['@stylexjs/stylex'],
           },
-        },
+        ],
       },
     },
   },
@@ -194,6 +198,8 @@ export default nextConfig;
 ```
 
 ### Path Filtering Examples
+
+Put these `options` beside `loader`, as in the example above.
 
 Include only specific directories:
 
@@ -220,11 +226,16 @@ Using regular expressions (exclude always takes precedence over include):
 ```ts
 options: {
   rsOptions: {
-    include: [/app\/.*\.tsx$/, /components\/.*\.tsx$/],
-    exclude: [/\.test\./, /\.stories\./],
+    include: [{ source: 'app/.*\\.tsx$' }, { source: 'components/.*\\.tsx$' }],
+    exclude: [{ source: '\\.(test|stories)\\.', flags: 'i' }],
   },
 },
 ```
+
+Next.js accepts only JSON values in the options of a loader, and refuses a
+`RegExp` object. Write its `source` and `flags` as shown.
+[`@stylexswc/nextjs-plugin`](https://www.npmjs.com/package/@stylexswc/nextjs-plugin)
+accepts a `RegExp` object and does this for you.
 
 ## FAQ
 

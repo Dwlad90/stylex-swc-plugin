@@ -1,14 +1,23 @@
 /** The carrier setup in `next dev`. These tests load each page again, so they do not test HMR. */
 
-import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, test, vi } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
-import { BUILD_TEST_TIMEOUT, developProject, writeFiles } from './build-project';
+import { BUILD_TEST_TIMEOUT, developProject, withDevProject, writeFiles } from './build-project';
 import type { DevServer, ProjectFiles } from './build-project';
-import { BASE, marksIn, styled } from './carrier-project';
+import { BASE, PAGES_APP, marksIn, styled } from './carrier-project';
+import { LOG_ENVIRONMENT, compilerRuns, logFileOf, takeLogOf, threadsOf } from './compile-log';
 
 /** The first compile of a page is slow on a busy system. */
 const PAGE = { timeout: 20_000, interval: 100 };
@@ -45,6 +54,41 @@ const stampOf = ({ projectDir }: DevServer): string =>
 
 const page = async ({ address }: DevServer, route = '/'): Promise<string> =>
   (await fetch(address + route)).text();
+
+/**
+ * Turbopack writes its disk cache only after some seconds of work. A small project can
+ * have less work than that, and then its last compiles are never written.
+ */
+const WRITE_CACHE_SOON = { TURBO_ENGINE_SNAPSHOT_MIN_ACTIVE_TIME_MILLIS: '0' };
+
+/**
+ * Waits until the disk cache of Turbopack has the last compile. The server must run with
+ * `LOG_ENVIRONMENT` and `WRITE_CACHE_SOON`.
+ *
+ * Turbopack writes the cache about 2 seconds after its work stops, and replaces the file
+ * `CURRENT` at the end. If the server stops earlier, the next one runs each loader again.
+ * A write in the first second can be one that started before the compile.
+ */
+async function waitForDiskCache(server: DevServer): Promise<void> {
+  const cacheDir = path.join(server.projectDir, '.next', 'dev', 'cache', 'turbopack');
+  const lastCompile = statSync(logFileOf(server.projectDir)).mtimeMs;
+
+  await vi.waitFor(
+    async () => {
+      const times = globSync('*/CURRENT', { cwd: cacheDir }).map(
+        file => statSync(path.join(cacheDir, file)).mtimeMs
+      );
+
+      // Turbopack does not always write after its last work, so each check gives it some more.
+      await page(server);
+      expect(Math.max(0, ...times)).toBeGreaterThan(lastCompile + 1000);
+    },
+    { timeout: 40_000, interval: 3000 }
+  );
+}
+
+/** The runs of the compiler for `APP`, which has two files with the name `page.js`. */
+const ONE_RUN_EACH = { 'client.js': 1, 'page.js': 2, 'server-only.js': 1 };
 
 const APP: ProjectFiles = {
   ...BASE,
@@ -138,8 +182,7 @@ describe.concurrent('the carrier setup in next dev', () => {
       const files: ProjectFiles = {
         // A longer name shows that the plugin knows the `pageExtensions` of the user.
         'settings.json': JSON.stringify({ pageExtensions: ['page.js'] } satisfies Settings),
-        'pages/_app.page.js':
-          "import '@stylexswc/turbopack-plugin/stylex.css';\nexport default function A({ Component }) { return <Component />; }",
+        'pages/_app.page.js': PAGES_APP,
         'pages/index.page.js': styled(1, ['../modules/shared']),
         'pages/later.page.js': styled(3),
         'modules/shared.js': styled(2),
@@ -239,6 +282,99 @@ describe.concurrent('the carrier setup in next dev', () => {
         }, PAGE);
         await waitForMarks(server, [22, 44]);
       });
+    },
+    BUILD_TEST_TIMEOUT
+  );
+
+  test(
+    'gives all styles after the ledger is lost and the cache of Turbopack stays',
+    async () => {
+      const oldCache = ['.next', 'dev', 'cache', 'turbopack', 'v0.0.0-old'];
+
+      await withDevProject(
+        'carrier',
+        APP,
+        async (projectDir, develop) => {
+          const state = path.join(projectDir, '.next', 'dev', 'cache', 'stylexswc');
+          // After a server stops, Next.js reads the config again in a separate process, which
+          // can write into this directory.
+          const remove = (directory: string): void => {
+            rmSync(directory, { recursive: true, maxRetries: 5 });
+          };
+          // The loader also compiles a file of Next.js that has the text `sx`.
+          const takeRuns = (): Record<string, number> =>
+            compilerRuns(
+              takeLogOf(projectDir).filter(({ compiled }) => compiled?.startsWith(projectDir))
+            );
+
+          await develop(async server => {
+            await waitForMarks(server, [1, 2, 3]);
+            await waitForMarks(server, [1, 2, 3, 4], '/other');
+            await waitForDiskCache(server);
+          });
+          expect(takeRuns()).toEqual(ONE_RUN_EACH);
+
+          // This shows that the cache is good: no loader runs. Without the compile memo, each
+          // run would compile. Turbopack removes the caches of its old versions, and the state
+          // of this plugin must not be one of them.
+          remove(path.join(state, 'compile'));
+          mkdirSync(path.join(projectDir, ...oldCache), { recursive: true });
+          await develop(async server => {
+            await waitForMarks(server, [1, 2, 3, 4]);
+            await vi.waitFor(() => {
+              expect(existsSync(path.join(projectDir, ...oldCache))).toBe(false);
+            }, PAGE);
+          });
+          expect(takeRuns()).toEqual({});
+          expect(existsSync(path.join(state, 'ledger'))).toBe(true);
+
+          remove(state);
+          await develop(async server => {
+            // Next.js 16.4 also runs the loaders of the other route now, and 16.5 does not.
+            await vi.waitFor(async () => {
+              expect(marksIn(await cssOf(server))).toEqual(expect.arrayContaining([1, 2, 3]));
+            }, PAGE);
+            await waitForMarks(server, [1, 2, 3, 4], '/other');
+
+            expect(takeRuns()).toEqual(ONE_RUN_EACH);
+
+            // Turbopack can take the first sheet from its cache. An edit makes a new sheet, in
+            // which the modules with no edit must stay.
+            writeFiles(projectDir, { 'modules/client.js': styled(20, [], "'use client';") });
+            await waitForMarks(server, [1, 3, 4, 20]);
+          });
+        },
+        { ...LOG_ENVIRONMENT, ...WRITE_CACHE_SOON }
+      );
+    },
+    BUILD_TEST_TIMEOUT
+  );
+
+  test.each([undefined, 'forceWorkerThreads'] as const)(
+    'gives the styles of 200 modules that compile together, with the loader runtime %s',
+    async loaderRuntime => {
+      const marks = Array.from({ length: 200 }, (_, index) => index + 1);
+      const files: ProjectFiles = {
+        ...BASE,
+        'settings.json': JSON.stringify({ loaderRuntime } satisfies Settings),
+        'app/page.js': [
+          ...marks.map(mark => `import '../many/${mark}';`),
+          'export default function P() { return null; }',
+        ].join('\n'),
+        ...Object.fromEntries(marks.map(mark => [`many/${mark}.js`, styled(mark)])),
+      };
+
+      await withDevProject(
+        'carrier',
+        files,
+        async (projectDir, develop) => {
+          await develop(server => waitForMarks(server, marks));
+          expect(threadsOf(takeLogOf(projectDir))).toEqual(
+            new Set([loaderRuntime === undefined ? 'main' : 'worker'])
+          );
+        },
+        LOG_ENVIRONMENT
+      );
     },
     BUILD_TEST_TIMEOUT
   );

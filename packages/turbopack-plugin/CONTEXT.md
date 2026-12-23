@@ -104,11 +104,11 @@ cache and run no loader, and then the entry is correct again.
 _Avoid_: rule store, rule cache, manifest
 
 **Ledger id**:
-A random text in the rule ledger, which the config gives to each loader as an
-option. No loader uses it. A ledger that was deleted gets a new id, and Turbopack
-then runs each loader again, because its cache is only for the same options.
-Without the id, the cache would stay, no loader would write its entry, and the
-stylesheet would lose rules.
+A random text that is in the rule ledger and also in `.stylexswc/id`. The
+JavaScript loader of each module watches the second file. A loader that finds a
+ledger with no id gives both files a new id, and Turbopack then runs each loader
+again. Without the id, Turbopack would use its cache, no loader would write its
+entry, and the stylesheet would lose rules.
 _Avoid_: version, session id, hash
 
 **Change stamp**:

@@ -4,7 +4,7 @@ import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
 import { PLUGIN_NAME } from './constants';
-import { recordEntry } from './rule-ledger';
+import { recordEntry, watchedIdFileOf } from './rule-ledger';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
@@ -50,10 +50,15 @@ export default async function stylexTurbopackLoader(
 
     // Only the ledger transport has a change stamp.
     if (distDir !== undefined && changeStamp !== undefined) {
-      recordEntry(
-        { distDir, changeStamp },
-        { file: this.resourcePath, rules: metadata?.stylex ?? [], tokenFiles }
-      );
+      const ledger = { distDir, changeStamp };
+
+      // This is first, so that a new id also runs this loader again if the write fails.
+      this.addDependency(watchedIdFileOf(ledger));
+      recordEntry(ledger, {
+        file: this.resourcePath,
+        rules: metadata?.stylex ?? [],
+        tokenFiles,
+      });
     }
 
     // This loader does not write the CSS. In the PostCSS setup, PostCSS makes the

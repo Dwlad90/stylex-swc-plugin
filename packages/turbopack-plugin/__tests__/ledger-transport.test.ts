@@ -23,7 +23,6 @@ import stylexTurbopackLoader from '../src/turbopack-loader';
 let projectDir: string;
 let distDir: string;
 let changeStamp: string;
-let ledgerId: string;
 /** A file that the disk refuses to read. */
 let refusedFile: string | undefined;
 /** The files outside this directory are not in the root of Turbopack. */
@@ -32,11 +31,12 @@ let editTime: number;
 
 beforeEach(() => {
   refusedFile = undefined;
+  watchedByLoaders.clear();
   editTime = Date.now() + 10_000;
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
   turbopackRoot = projectDir;
   distDir = path.join(projectDir, '.next', 'dev');
-  ({ changeStamp, ledgerId } = openLedger(projectDir, distDir));
+  ({ changeStamp } = openLedger(projectDir, distDir));
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
   writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
 });
@@ -51,7 +51,6 @@ const loaderOptions = (rsOptions: object = {}) => ({
   transport: 'ledger' as const,
   distDir,
   changeStamp,
-  ledgerId,
 });
 
 const isInRoot = (file: string): boolean => !path.relative(turbopackRoot, file).startsWith('..');
@@ -84,6 +83,9 @@ const write = (name: string, source: string): string => {
   return file;
 };
 
+/** The files that the JavaScript loaders watch. */
+const watchedByLoaders = new Set<string>();
+
 /**
  * Writes a module, and runs the JavaScript loader on it.
  *
@@ -102,7 +104,7 @@ function load(
       context: path.dirname(file),
       resourcePath: file,
       sourceMap: false,
-      addDependency: () => undefined,
+      addDependency: (dependency: string) => watchedByLoaders.add(dependency),
       getLogger: () => ({ warn: () => undefined }),
       getOptions: () => loaderOptions(rsOptions),
       getResolve: () => resolve,
@@ -185,6 +187,11 @@ const marksIn = (css: string): number[] =>
 
 const ledgerDirectory = (): string => path.join(distDir, 'cache', 'stylexswc', 'ledger');
 
+/** The id that each JavaScript loader watches. A new text runs each loader again. */
+const watchedId = (): string => path.join(projectDir, '.stylexswc', 'id');
+
+const readId = (): string => readFileSync(watchedId(), 'utf8');
+
 /** The names of the saved entries. No other file than the id stays behind. */
 const savedEntries = (): string[] => readdirSync(ledgerDirectory()).filter(name => name !== 'id');
 
@@ -260,44 +267,136 @@ describe('the change stamp', () => {
   });
 });
 
-// The id is in the options of the loaders, so Turbopack runs each loader again for a new id.
 describe('the ledger id', () => {
-  const nextId = (): string => openLedger(projectDir, distDir).ledgerId;
+  const start = (): string => {
+    openLedger(projectDir, distDir);
 
-  test('is the same for each start while the ledger exists', async () => {
+    return readId();
+  };
+
+  test('is a file that the loader of each module watches', async () => {
     await load('a.js', styled(1));
 
-    expect(ledgerId).not.toBe('');
-    expect([nextId(), nextId()]).toEqual([ledgerId, ledgerId]);
+    expect(readId()).not.toBe('');
+    expect(watchedByLoaders).toContain(watchedId());
+  });
+
+  test('is the same for each start and each new rule while the ledger exists', async () => {
+    const id = readId();
+
+    await load('a.js', styled(1));
+    await load('a.js', styled(2));
+    expect([readId(), start(), start()]).toEqual([id, id, id]);
   });
 
   test('is new after the ledger is lost, and the next starts keep it', () => {
+    const lostId = readId();
+    const lostStamp = readStamp();
+
     rmSync(ledgerDirectory(), { recursive: true });
+    // The clock can have large steps, so a new ledger is not always newer than the stamp.
+    utimesSync(changeStamp, new Date(editTime), new Date(editTime));
 
-    const id = nextId();
+    const id = start();
 
-    expect(id).not.toBe(ledgerId);
-    expect(nextId()).toBe(id);
+    expect(id).not.toBe(lostId);
+    // The stylesheet in the cache of Turbopack is from the lost ledger.
+    expect(readStamp()).not.toBe(lostStamp);
+    expect(start()).toBe(id);
   });
 
-  // The loaders make the directory again, but the modules from before are not in it.
-  test('is new when the ledger was deleted while the server runs', async () => {
-    rmSync(ledgerDirectory(), { recursive: true });
+  test('is new one time when the ledger is deleted while the server runs', async () => {
+    const lostId = readId();
+
     await load('a.js', styled(1));
+    await load('b.js', styled(2));
+    rmSync(ledgerDirectory(), { recursive: true });
+    // An edit with no new rule is sufficient, because its entry is lost too.
+    await load('a.js', styled(1, '// edit'));
 
-    expect(nextId()).not.toBe(ledgerId);
-    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+    const id = readId();
+
+    expect(id).not.toBe(lostId);
+
+    // Turbopack now runs each loader again. This must not give one more id.
+    await load('a.js', styled(1, '// edit'));
+    await load('b.js', styled(2));
+    expect(readId()).toBe(id);
+    expect(marksIn((await makeSheet()).css)).toEqual([1, 2]);
+    expect(start()).toBe(id);
   });
 
-  // A system that stops during a write can leave an empty file.
-  test('is new when its file is empty', () => {
+  // An edit of the carrier or of a token file runs only the loader of the carrier.
+  test('is new when only the stylesheet is made after the ledger is deleted', async () => {
+    const lostId = readId();
+
+    await load('a.js', styled(1));
+    rmSync(ledgerDirectory(), { recursive: true });
+    await makeSheet();
+
+    const id = readId();
+
+    expect(id).not.toBe(lostId);
+
+    await load('a.js', styled(1));
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+    expect(readId()).toBe(id);
+  });
+
+  test('is new after the ledger is deleted and a module loses all its rules', async () => {
+    const lostId = readId();
+
+    await load('a.js', styled(1));
+    rmSync(ledgerDirectory(), { recursive: true });
+    await load('a.js', `${STYLEX}\nexport const p = 1;`);
+    expect(readId()).not.toBe(lostId);
+  });
+
+  // The process can stop between the two writes, and a system can leave an empty file.
+  test('is new when the copy in the ledger is empty', () => {
+    const lostId = readId();
+
     writeFileSync(path.join(ledgerDirectory(), 'id'), '');
 
-    const id = nextId();
+    const id = start();
 
-    expect(id).not.toBe('');
-    expect(id).not.toBe(ledgerId);
-    expect(nextId()).toBe(id);
+    expect(['', lostId]).not.toContain(id);
+    expect(start()).toBe(id);
+  });
+
+  // The ledger is complete, so its id is the correct one and no loader must run again.
+  test.each(['', 'different', undefined])(
+    'comes from the ledger when the watched file has the text %j',
+    text => {
+      const id = readId();
+
+      if (text === undefined) {
+        rmSync(path.dirname(watchedId()), { recursive: true });
+      } else {
+        writeFileSync(watchedId(), text);
+      }
+
+      expect(start()).toBe(id);
+    }
+  );
+
+  // Two servers can run in one project with different output directories.
+  test('does not change for a new rule when a different server wrote its id', async () => {
+    openLedger(projectDir, path.join(projectDir, 'other', 'dev'));
+
+    const id = readId();
+
+    await load('a.js', styled(1));
+    await makeSheet();
+    expect(readId()).toBe(id);
+  });
+
+  test('is watched also when the disk refuses the entry', async () => {
+    rmSync(ledgerDirectory(), { recursive: true });
+    writeFileSync(ledgerDirectory(), 'not a directory');
+
+    await expect(load('a.js', styled(1))).rejects.toThrow('ledger');
+    expect(watchedByLoaders).toContain(watchedId());
   });
 });
 

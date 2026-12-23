@@ -44,7 +44,6 @@ interface Run {
   /** The file that the resolver gives for each specifier. */
   tokens?: string;
   pluginVersion?: string;
-  ledgerId?: string;
   isPackageReadable?: boolean;
 }
 
@@ -54,7 +53,6 @@ const start = ({
   rsOptions = {},
   tokens = 'tokens.stylex.js',
   pluginVersion = '1.0.0',
-  ledgerId,
   isPackageReadable = true,
 }: Run = {}) => {
   const directory = path.join(projectDir, 'src');
@@ -78,7 +76,6 @@ const start = ({
     rsOptions: { dev: false, runtimeInjection: false, ...rsOptions },
     transport: 'graph',
     pluginVersion,
-    ledgerId,
     distDir: path.join(projectDir, '.next'),
   };
 
@@ -153,14 +150,6 @@ describe('a module that is compiled for a build', () => {
     markSavedResult();
 
     expect((await run()).code).toBe('saved');
-  });
-
-  // Each loader runs again for a new ledger, and it must only write its entry.
-  test('uses the saved result when only the ledger is new', async () => {
-    await run({ ledgerId: 'first' });
-    markSavedResult();
-
-    expect((await run({ ledgerId: 'second' })).code).toBe('saved');
   });
 
   test.each<[string, Run]>([

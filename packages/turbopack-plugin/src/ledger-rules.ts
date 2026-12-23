@@ -10,7 +10,7 @@ import { compileOtherFile } from './compile-module';
 import type { CompiledModule } from './compile-module';
 import { fileStateOf, readIfPresent } from './file-state';
 import { canRead } from './resolve-imports';
-import { readEntries } from './rule-ledger';
+import { readEntries, recoverLostLedger } from './rule-ledger';
 import type { RuleLedger, SavedEntry } from './rule-ledger';
 import type { StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
@@ -143,6 +143,9 @@ export async function rulesOfLedger(
   // This read must be first. A module that writes its entry later then starts the loader
   // of the stylesheet again.
   await readWatched(context, loaderOptions.changeStamp);
+  // An edit of the carrier or of a token file runs only this loader. If the ledger is lost,
+  // this stylesheet is not complete, and the other loaders start this one again.
+  recoverLostLedger(loaderOptions);
 
   const entries = await readCurrentEntries(context, loaderOptions);
   const rulesByFile = new Map(entries.map(({ file, rules }) => [file, rules]));

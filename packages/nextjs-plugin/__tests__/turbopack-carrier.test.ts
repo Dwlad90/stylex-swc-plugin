@@ -464,11 +464,43 @@ describe('the rules that make the stylesheet in a build', () => {
     );
   });
 
-  test('are absent in dev, and dev writes no file', () => {
-    const config = carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+  // Nothing requests a rules variant in dev.
+  test('are the rule of the carrier and the rule of the modules in dev', () => {
+    const config = carrierConfig({ carrierCss: 'carrier.css' }, {}, PHASE_DEVELOPMENT_SERVER);
+    const changeStamp = path.join(projectDir, '.stylexswc', 'stamp');
 
-    expect(Object.keys(rulesOf(config))).toEqual([GLOB]);
-    expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+    expect(Object.keys(rulesOf(config))).toEqual([CARRIER_GLOB, GLOB]);
+    expect(loaderOptions(config)).toMatchObject({
+      transport: 'ledger',
+      distDir: path.join(projectDir, '.next', 'dev'),
+      changeStamp,
+    });
+    // The loader of the carrier compiles token files, so it needs the same options.
+    expect(loaderOptions(config, CARRIER_GLOB, CARRIER_LOADER_PATH)).toEqual({
+      carrierPath: path.join(projectDir, 'carrier.css'),
+      sheetOptions: expect.any(Object) as object,
+      moduleLoader: loaderOptions(config),
+      pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
+      compilerVersion: versionOf('@stylexswc/rs-compiler'),
+    });
+  });
+
+  // A new text would make the stylesheet again at each start.
+  test('keep the change stamp of the run before, in a directory that git ignores', () => {
+    const stamp = path.join(projectDir, '.stylexswc', 'stamp');
+
+    carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+
+    const first = readFileSync(stamp, 'utf8');
+
+    carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+    expect(first).not.toBe('');
+    expect(readFileSync(stamp, 'utf8')).toBe(first);
+    expect(readdirSync(path.join(projectDir, '.stylexswc')).sort()).toEqual([
+      '.gitignore',
+      'stamp',
+    ]);
+    expect(readFileSync(path.join(projectDir, '.stylexswc', '.gitignore'), 'utf8')).toBe('*\n');
   });
 });
 
@@ -509,12 +541,17 @@ describe('the generated files', () => {
     );
   });
 
-  test('give an error that names the project when they cannot be written', () => {
-    // A file has the name of the directory, so the write fails for each user.
-    writeFileSync(path.join(projectDir, '.stylexswc'), '');
+  test.each([PHASE_PRODUCTION_BUILD, PHASE_DEVELOPMENT_SERVER])(
+    'give an error that names the project when they cannot be written in %s',
+    phase => {
+      // A file has the name of the directory, so the write fails for each user.
+      writeFileSync(path.join(projectDir, '.stylexswc'), '');
 
-    expect(() => carrierConfig()).toThrow(`cannot write to the project directory ${projectDir}`);
-  });
+      expect(() => carrierConfig({}, {}, phase)).toThrow(
+        `cannot write to the project directory ${projectDir}`
+      );
+    }
+  );
 
   test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'give the same error for a project that is read-only',
@@ -534,8 +571,8 @@ test('a build on Windows stops with an error, and dev does not', () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
 
   expect(() => carrierConfig()).toThrow(/does not support next build on Windows/);
-  expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toThrow();
   expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+  expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toThrow();
 });
 
 test('the types refuse an unknown option', () => {

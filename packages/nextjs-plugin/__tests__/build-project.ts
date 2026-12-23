@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   cpSync,
   mkdirSync,
@@ -47,6 +48,12 @@ export interface BuildOptions {
   bundler?: Bundler;
 }
 
+export interface DevServer {
+  /** The path of the project. It exists only during `inspect`. */
+  projectDir: string;
+  address: string;
+}
+
 /** Writes the files into a project. A text file replaces the file that exists. */
 export function writeFiles(projectDir: string, files: ProjectFiles): void {
   for (const [name, content] of Object.entries(files)) {
@@ -62,19 +69,11 @@ export function writeFiles(projectDir: string, files: ProjectFiles): void {
   }
 }
 
-/**
- * Runs `next build` on a new project, and always deletes the project.
- *
- * @param fixture - The directory in `__fixtures__` that the project starts from.
- * @param files - More files of the project.
- * @param inspect - Reads what the build made.
- * @param options - How the build runs.
- */
-export async function buildProject<T>(
+/** Makes a new project from a fixture and more files, and always deletes it. */
+async function withProject<T>(
   fixture: string,
   files: ProjectFiles,
-  inspect: (result: BuildResult) => T | Promise<T>,
-  options: BuildOptions = {}
+  use: (projectDir: string) => Promise<T>
 ): Promise<T> {
   // The project must be inside this package, so that Next.js is found from it.
   const projectDir = mkdtempSync(path.join(FIXTURES, '.build-'));
@@ -84,18 +83,36 @@ export async function buildProject<T>(
 
     writeFiles(projectDir, files);
 
+    return await use(projectDir);
+  } finally {
+    // A build that was stopped can still write a file for a short time.
+    rmSync(projectDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+/**
+ * Runs `next build` on a new project, and always deletes the project.
+ *
+ * @param fixture - The directory in `__fixtures__` that the project starts from.
+ * @param files - More files of the project.
+ * @param inspect - Reads what the build made.
+ * @param options - How the build runs.
+ */
+export const buildProject = <T>(
+  fixture: string,
+  files: ProjectFiles,
+  inspect: (result: BuildResult) => T | Promise<T>,
+  options: BuildOptions = {}
+): Promise<T> =>
+  withProject(fixture, files, async projectDir => {
     const build = async (): Promise<BuildResult> => ({
       projectDir,
       rebuild: build,
       ...(await runBuild(projectDir, options)),
     });
 
-    return await inspect(await build());
-  } finally {
-    // A build that was stopped can still write a file for a short time.
-    rmSync(projectDir, { recursive: true, force: true, maxRetries: 5 });
-  }
-}
+    return inspect(await build());
+  });
 
 /** Stops the test with the output of the build if the build failed. */
 export function assertBuilt({ succeeded, output }: BuildResult): void {
@@ -134,26 +151,29 @@ async function runBuild(
   }
 }
 
-/** Runs `next start` on a project that was built, and gives the address to `inspect`. */
-export async function serveProject<T>(
-  { projectDir }: BuildResult,
+/** Runs a server of Next.js in a project, and gives its address to `inspect`. */
+async function withServer<T>(
+  cwd: string,
+  command: readonly string[],
+  environment: BuildEnvironment,
   inspect: (address: string) => Promise<T>
 ): Promise<T> {
   const server = spawn(
     process.execPath,
-    [require.resolve('next/dist/bin/next'), 'start', '--port', '0'],
+    [require.resolve('next/dist/bin/next'), ...command, '--port', '0'],
     {
-      cwd: projectDir,
-      env: { ...process.env, NO_COLOR: '1' },
+      cwd,
+      env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', NO_COLOR: '1', ...environment },
       stdio: ['ignore', 'pipe', 'inherit'],
     }
   );
+  const lines = createInterface({ input: server.stdout });
 
   try {
     let address: string | undefined;
 
     // The system selects a free port, and the server prints it.
-    for await (const line of createInterface({ input: server.stdout })) {
+    for await (const line of lines) {
       address ??= /http:\/\/localhost:\d+/.exec(line)?.[0];
 
       if (line.includes('Ready')) {
@@ -162,14 +182,46 @@ export async function serveProject<T>(
     }
 
     if (address === undefined) {
-      throw new Error('next start printed no address');
+      throw new Error(`next ${command.join(' ')} printed no address`);
     }
+
+    // The server stops when nobody reads its messages and the pipe is full.
+    server.stdout.resume();
 
     return await inspect(address);
   } finally {
-    server.kill();
+    // The files of the project are deleted next, so the server must be gone.
+    if (server.exitCode === null && server.signalCode === null) {
+      const exit = once(server, 'exit');
+
+      server.kill();
+      await exit;
+    }
   }
 }
+
+/** Runs `next start` on a project that was built, and gives the address to `inspect`. */
+export const serveProject = <T>(
+  { projectDir }: BuildResult,
+  inspect: (address: string) => Promise<T>
+): Promise<T> => withServer(projectDir, ['start'], {}, inspect);
+
+/** Runs `next dev` on a new project, and always deletes the project. */
+export const developProject = <T>(
+  fixture: string,
+  files: ProjectFiles,
+  inspect: (server: DevServer) => Promise<T>,
+  environment: BuildEnvironment = {}
+): Promise<T> =>
+  withProject(fixture, files, projectDir =>
+    withServer(
+      projectDir,
+      ['dev', '--turbopack'],
+      // Vitest sets the value `test`, which Next.js does not expect.
+      { NODE_ENV: 'development', ...environment },
+      address => inspect({ projectDir, address })
+    )
+  );
 
 export interface LoaderRun {
   loader: string;

@@ -5,6 +5,7 @@ import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
+import { compileModule } from './compile-module';
 import { resolveImports } from './resolve-imports';
 import { printRulesVariant } from './rules-variant';
 import type { StyleXTurbopackLoaderOptions } from './types';
@@ -24,21 +25,14 @@ type Compiled = Partial<Pick<StyleXTransformResult, 'imports' | 'metadata'>>;
  * The compiler gives no import list for a file that `include` or `exclude`
  * skips, and a module with no StyleX does not get to the JavaScript loader. Such
  * a file has no rules, but it can import a file that has some. It is thus
- * compiled for its import list only.
+ * compiled for its import list only. That result is not in the compile memo,
+ * because the JavaScript loader must not get it.
  */
-function compile(context: Context, source: string): Compiled {
+async function compile(context: Context, source: string): Promise<Compiled> {
   const options = compilerOptionsOf(context.getOptions());
-  const generate = (compilerOptions: typeof options): StyleXTransformResult =>
-    generateStyleXOutput(
-      context.resourcePath,
-      source,
-      compilerOptions,
-      undefined,
-      context.sourceMap
-    );
 
   if (shouldProcessSource(source, options)) {
-    const result = generate(options);
+    const result = await compileModule(context, source);
 
     if (result.imports !== undefined) {
       return result;
@@ -48,7 +42,16 @@ function compile(context: Context, source: string): Compiled {
   const { include: _include, exclude: _exclude, ...unfiltered } = options;
 
   try {
-    return { imports: generate(unfiltered).imports };
+    // Nothing reads a source map here.
+    const { imports } = generateStyleXOutput(
+      context.resourcePath,
+      source,
+      unfiltered,
+      undefined,
+      false
+    );
+
+    return { imports };
   } catch (error) {
     // The user can skip a file because the compiler cannot read it.
     context.emitWarning(
@@ -61,6 +64,9 @@ function compile(context: Context, source: string): Compiled {
   }
 }
 
+/** Tells whether the graph follows an import. */
+const isFollowed = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
+
 /**
  * Makes the request for the rules variant of each import.
  *
@@ -68,10 +74,10 @@ function compile(context: Context, source: string): Compiled {
  * query of a request that names a directory (it keeps it from Next.js 16.6), and
  * the real module would then run in the loader process.
  */
-async function variantRequests(context: Context, specifiers?: string[]): Promise<string[]> {
+async function variantRequests(context: Context, specifiers: readonly string[]): Promise<string[]> {
   const requests: string[] = [];
 
-  for (const { specifier, file } of await resolveImports(context, specifiers)) {
+  for (const { specifier, file } of await resolveImports(context, specifiers.filter(isFollowed))) {
     if (file === undefined) {
       context.emitWarning(
         new Error(
@@ -102,7 +108,7 @@ export default async function rulesVariantLoader(
     return printRulesVariant();
   }
 
-  const { imports, metadata } = compile(this, source.toString());
+  const { imports = [], metadata } = await compile(this, source.toString());
 
   return printRulesVariant(metadata?.stylex, await variantRequests(this, imports));
 }

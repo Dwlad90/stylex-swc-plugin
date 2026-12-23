@@ -4,6 +4,7 @@
  */
 
 export type { CarrierLoaderOptions } from './carrier-loader';
+export { clearCompileMemo } from './compile-memo';
 export { RULES_QUERY } from './constants';
 export { writeGatherModule } from './gather-module';
 export type { GatherModuleOptions } from './gather-module';

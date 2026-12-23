@@ -60,3 +60,12 @@ The loader on the [carrier stylesheet](../plugin-shared/CONTEXT.md). It imports
 the gather module, collects the rules of each module that a route reaches, and
 puts the sheet after the content of the carrier.
 _Avoid_: CSS loader, sheet plugin
+
+**Compile memo**:
+The compile results on disk, in `cache/stylexswc/compile` of the Next.js output
+directory. In a build, the loader, the rules variant and each context
+(server, client, edge) read one result, so the compiler runs one time for each
+module. A lock file makes the other loaders wait. An entry is not used if a token
+file or a package that it depends on has a new name. It is an optimization only:
+without it, the output is the same.
+_Avoid_: compile cache, store, registry

@@ -2,10 +2,10 @@ import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import { LoaderInterpolateOption } from 'loader-utils';
 import type { LoaderContext } from 'webpack';
 
+import { compileModule } from './compile-module';
 import { PLUGIN_NAME } from './constants';
-import { resolveImports } from './resolve-imports';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
-import { compilerOptionsOf, generateStyleXOutput } from './utils';
+import { compilerOptionsOf } from './utils';
 
 export type { RuleTransport, StyleXTurbopackLoaderOptions } from './types';
 
@@ -19,10 +19,9 @@ export default async function stylexTurbopackLoader(
   const callback = this.async();
 
   const options = this.getOptions();
-  const isCarrierSetup = options.transport !== undefined;
 
   // The PostCSS setup writes no message, so the output of its builds stays the same.
-  const logger = isCarrierSetup ? this.getLogger(PLUGIN_NAME) : undefined;
+  const logger = options.transport === undefined ? undefined : this.getLogger(PLUGIN_NAME);
 
   if (!inputCode) {
     if (!skipWarnRegex.test(this.resourcePath)) {
@@ -34,31 +33,14 @@ export default async function stylexTurbopackLoader(
 
   const stringifiedInputCode = typeof inputCode === 'string' ? inputCode : inputCode.toString();
 
-  // The scan and the compiler read this one object, so they agree on which
-  // import sources a module can use.
-  const compilerOptions = compilerOptionsOf(options);
-
   // bail out early when the module mentions neither a StyleX import nor the
   // sx prop
-  if (!shouldProcessSource(stringifiedInputCode, compilerOptions)) {
+  if (!shouldProcessSource(stringifiedInputCode, compilerOptionsOf(options))) {
     return callback(null, stringifiedInputCode, inputSourceMap);
   }
 
   try {
-    const { code, map, metadata, imports } = generateStyleXOutput(
-      this.resourcePath,
-      stringifiedInputCode,
-      compilerOptions,
-      inputSourceMap,
-      this.sourceMap
-    );
-
-    // A class name can have the path of an imported token file in it. The compiler
-    // finds that file, and Turbopack does not see it. Without this call, a new
-    // file name would change the stylesheet and not the code of this module.
-    if (isCarrierSetup) {
-      await resolveImports(this, imports);
-    }
+    const { code, map, metadata } = await compileModule(this, stringifiedInputCode, inputSourceMap);
 
     // If metadata.stylex doesn't exist at all, we only need to return the transformed code
     if (

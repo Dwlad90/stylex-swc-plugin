@@ -595,11 +595,18 @@ describe('the generated files', () => {
       // A file has the name of the directory, so the write fails for each user.
       writeFileSync(path.join(projectDir, '.stylexswc'), '');
 
-      expect(() => carrierConfig({}, {}, phase)).toThrow(
-        `cannot write to the project directory ${projectDir}`
-      );
+      expect(() => carrierConfig({}, {}, phase)).toThrow(`cannot write to ${projectDir}`);
     }
   );
+
+  // In dev, the ledger is in the output directory, which can be in a different place.
+  test('give an error that also names the output directory in dev', () => {
+    writeFileSync(path.join(projectDir, 'out'), '');
+
+    expect(() => carrierConfig({}, { distDir: 'out' }, PHASE_DEVELOPMENT_SERVER)).toThrow(
+      `cannot write to ${projectDir} or to ${path.join(projectDir, 'out', 'dev')}.`
+    );
+  });
 
   test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'give the same error for a project that is read-only',
@@ -607,7 +614,7 @@ describe('the generated files', () => {
       chmodSync(projectDir, 0o555);
 
       try {
-        expect(() => carrierConfig()).toThrow('cannot write to the project directory');
+        expect(() => carrierConfig()).toThrow(`cannot write to ${projectDir}.`);
       } finally {
         chmodSync(projectDir, 0o755);
       }

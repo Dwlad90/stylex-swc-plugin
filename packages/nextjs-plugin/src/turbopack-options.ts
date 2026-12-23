@@ -139,13 +139,13 @@ function resolveCarrier(carrierCss: string | undefined): string {
   return realpathSync(carrierPath);
 }
 
-/** Writes generated files into the project, where Turbopack can read them. */
-function generate<T>(projectDir: string, write: () => T): T {
+/** Writes generated files into the directories. An error names all of them. */
+function generate<T>(directories: readonly string[], write: () => T): T {
   try {
     return write();
   } catch (error) {
     throw new Error(
-      `${PLUGIN_NAME}: cannot write to the project directory ${projectDir}. cssExtraction: 'carrier' keeps a generated file there.`,
+      `${PLUGIN_NAME}: cannot write to ${directories.join(' or to ')}. cssExtraction: 'carrier' keeps generated files there.`,
       { cause: error }
     );
   }
@@ -210,7 +210,7 @@ export function resolveCarrierSetup(
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
-      ...generate(projectDir, () => openLedger(projectDir, distDir)),
+      ...generate([projectDir, distDir], () => openLedger(projectDir, distDir)),
     };
 
     return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };
@@ -230,7 +230,7 @@ export function resolveCarrierSetup(
     },
     carrierLoader: {
       ...carrier,
-      gatherModule: generate(projectDir, () =>
+      gatherModule: generate([projectDir], () =>
         writeGatherModule({
           projectDir,
           pageExtensions: nextConfig.pageExtensions,

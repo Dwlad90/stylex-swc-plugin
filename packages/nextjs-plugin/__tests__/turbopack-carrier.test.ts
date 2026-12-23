@@ -526,10 +526,12 @@ describe('the rules that make the stylesheet in a build', () => {
 test('cleanBeforeBuild removes the saved results before a build only', () => {
   const memo = path.join(projectDir, 'out', 'cache', 'stylexswc', 'compile');
   const other = path.join(projectDir, 'out', 'cache', 'turbopack');
+  const ledgerOfDev = path.join(projectDir, 'out', 'dev', 'cache', 'stylexswc', 'ledger');
   const nextConfig = { distDir: 'out' };
 
   mkdirSync(memo, { recursive: true });
   mkdirSync(other);
+  mkdirSync(ledgerOfDev, { recursive: true });
   writeFileSync(path.join(memo, 'entry.json'), '{}');
 
   carrierConfig({}, nextConfig);
@@ -539,6 +541,8 @@ test('cleanBeforeBuild removes the saved results before a build only', () => {
   carrierConfig({ cleanBeforeBuild: true }, nextConfig);
   expect(existsSync(memo)).toBe(false);
   expect(existsSync(other)).toBe(true);
+  // A dev server can run during the build, and it needs these files.
+  expect(existsSync(ledgerOfDev)).toBe(true);
   // The directory is absent now, and that is not an error.
   expect(() => carrierConfig({ cleanBeforeBuild: true }, nextConfig)).not.toThrow();
 });

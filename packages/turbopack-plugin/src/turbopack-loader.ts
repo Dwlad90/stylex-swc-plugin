@@ -33,13 +33,13 @@ export default async function stylexTurbopackLoader(
 
   const stringifiedInputCode = typeof inputCode === 'string' ? inputCode : inputCode.toString();
 
-  // bail out early when the module mentions neither a StyleX import nor the
-  // sx prop
-  if (!shouldProcessSource(stringifiedInputCode, compilerOptionsOf(options))) {
-    return callback(null, stringifiedInputCode, inputSourceMap);
-  }
-
   try {
+    // bail out early when the module mentions neither a StyleX import nor the
+    // sx prop
+    if (!shouldProcessSource(stringifiedInputCode, compilerOptionsOf(options))) {
+      return callback(null, stringifiedInputCode, inputSourceMap);
+    }
+
     const { code, map, metadata } = await compileModule(this, stringifiedInputCode, inputSourceMap);
 
     // If metadata.stylex doesn't exist at all, we only need to return the transformed code

@@ -1,3 +1,4 @@
+import type { RegExpJson } from '@stylexswc/plugin-shared/regexp';
 import type { StyleXOptions } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
@@ -21,9 +22,18 @@ export interface LoaderVersions {
   compilerVersion?: string;
 }
 
+/** A glob or a regular expression. Next.js accepts only the JSON form of the second one. */
+export type PathPattern = string | RegExp | RegExpJson;
+
+/** The compiler options in the form that a loader gets. */
+export type LoaderCompilerOptions = Omit<Partial<StyleXOptions>, 'include' | 'exclude'> & {
+  include?: PathPattern[];
+  exclude?: PathPattern[];
+};
+
 export type StyleXTurbopackLoaderOptions = LoaderVersions & {
   stylexImports: StyleXOptions['importSources'];
-  rsOptions: Partial<StyleXOptions>;
+  rsOptions: LoaderCompilerOptions;
   /** Absent if PostCSS extracts the CSS. */
   transport?: RuleTransport;
   /**

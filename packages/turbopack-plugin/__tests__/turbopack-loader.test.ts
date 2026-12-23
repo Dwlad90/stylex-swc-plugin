@@ -57,6 +57,31 @@ describe('stylexTurbopackLoader', () => {
     expect(code).not.toContain('css.create');
   });
 
+  // The options of a loader are JSON, which has no regular expression.
+  test.each<[string, LoaderOptions['rsOptions'], boolean]>([
+    ['include that matches', { include: [{ source: 'STYLES', flags: 'i' }] }, true],
+    ['include that does not match', { include: [{ source: 'STYLES' }] }, false],
+    ['exclude that matches', { exclude: [{ source: '\\.js$' }] }, false],
+    ['exclude that does not match', { exclude: ['**/*.ts', { source: '\\.ts$' }] }, true],
+  ])('reads a regular expression in JSON form: %s', async (_name, filter, isCompiled) => {
+    const code = await runLoader(
+      { stylexImports: ['design-system'], rsOptions: { ...rsOptions, ...filter } },
+      CUSTOM_SOURCE_MODULE
+    );
+
+    expect(code.includes('css.create')).toBe(!isCompiled);
+  });
+
+  // A JavaScript config has no type check. Without this error, each module fails
+  // with a message that does not name the option.
+  test.each(['include', 'exclude'])('refuses %s without an array', async name => {
+    const options = { rsOptions: { ...rsOptions, [name]: { source: 'styles' } } };
+
+    await expect(
+      runLoader({ stylexImports: ['design-system'], ...options }, CUSTOM_SOURCE_MODULE)
+    ).rejects.toThrow(`rsOptions.${name} must be an array of globs or regular expressions.`);
+  });
+
   test('transforms a module that imports from a source set in rsOptions', async () => {
     const code = await runLoader(
       { rsOptions: { ...rsOptions, importSources: ['design-system'] } },

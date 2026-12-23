@@ -1,20 +1,45 @@
 import path from 'node:path';
 
 import { withStylexImports } from '@stylexswc/plugin-shared/module-selection';
+import { restoreRegExp } from '@stylexswc/plugin-shared/regexp';
 import { resolveSourceMapOptions } from '@stylexswc/plugin-shared/source-map-options';
 import { normalizeRsOptions, transform } from '@stylexswc/rs-compiler';
 import type { StyleXOptions, StyleXTransformResult } from '@stylexswc/rs-compiler';
 
-import type { SourceMap, StyleXTurbopackLoaderOptions } from './types';
+import type { PathPattern, SourceMap, StyleXTurbopackLoaderOptions } from './types';
 
 const DEFAULT_STYLEX_IMPORTS = ['stylex', '@stylexjs/stylex'];
+
+/** Reads `include` or `exclude`, whose regular expressions can be in the JSON form. */
+function pathPatternsOf(
+  name: 'include' | 'exclude',
+  patterns?: PathPattern[] | null
+): Array<string | RegExp> | undefined {
+  if (patterns == null) {
+    return undefined;
+  }
+
+  // The compiler would ignore a different value, and the filter would have no effect.
+  if (!Array.isArray(patterns)) {
+    throw new TypeError(`rsOptions.${name} must be an array of globs or regular expressions.`);
+  }
+
+  return patterns.map(restoreRegExp);
+}
 
 /** The compiler options of a module. Each loader must give the same options to the compiler. */
 export const compilerOptionsOf = ({
   stylexImports = DEFAULT_STYLEX_IMPORTS,
   rsOptions = {},
 }: Partial<StyleXTurbopackLoaderOptions>): Partial<StyleXOptions> =>
-  withStylexImports(rsOptions, stylexImports);
+  withStylexImports(
+    {
+      ...rsOptions,
+      include: pathPatternsOf('include', rsOptions.include),
+      exclude: pathPatternsOf('exclude', rsOptions.exclude),
+    },
+    stylexImports
+  );
 
 export function generateStyleXOutput(
   resourcePath: string,

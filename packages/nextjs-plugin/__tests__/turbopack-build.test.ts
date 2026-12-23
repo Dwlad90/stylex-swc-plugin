@@ -1,11 +1,7 @@
-import { execFile } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { promisify } from 'node:util';
+import { beforeAll, describe, expect, test } from 'vitest';
 
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-
-const FIXTURE = path.join(__dirname, '__fixtures__', 'content-condition');
+import { BUILD_TEST_TIMEOUT, buildAndCountRuns, loadersOf } from './build-project';
+import type { LoaderRun } from './build-project';
 
 /** Modules that StyleX must read. */
 const SELECTED: Record<string, string> = {
@@ -40,75 +36,17 @@ const IGNORED: Record<string, string> = {
   'ignored.mjs': 'export const v = 1;',
 };
 
-const MODULES = { ...SELECTED, ...IGNORED };
-
-interface LoaderRun {
-  loader: string;
-  module: string;
-}
-
-/** Each run of a loader on a module of the lists above, in the order of the build. */
-let runs: LoaderRun[];
-let projectDir: string;
-
-// Only a build shows that the engine of Turbopack reads the pattern as V8 does.
-beforeAll(async () => {
-  // The project must be inside this package, so that Next.js is found from it.
-  projectDir = mkdtempSync(path.join(path.dirname(FIXTURE), '.build-'));
-  cpSync(FIXTURE, projectDir, { recursive: true });
-  mkdirSync(path.join(projectDir, 'app'));
-
-  for (const [name, text] of Object.entries(MODULES)) {
-    writeFileSync(path.join(projectDir, name), text);
-  }
-
-  const names = Object.keys(MODULES);
-
-  writeFileSync(
-    path.join(projectDir, 'app', 'layout.js'),
-    'export default function L({ children }) { return <html><body>{children}</body></html>; }'
-  );
-  writeFileSync(
-    path.join(projectDir, 'app', 'page.js'),
-    [
-      ...names.map((name, index) => `import { v as v${index} } from '../${name}';`),
-      `export default function P() { return <p>{[${names.map((_n, index) => `v${index}`).join()}].length}</p>; }`,
-    ].join('\n')
-  );
-
-  await promisify(execFile)(
-    process.execPath,
-    [require.resolve('next/dist/bin/next'), 'build', '--turbopack'],
-    {
-      cwd: projectDir,
-      // Less than the time limit of this hook, so that no build stays behind.
-      timeout: 110_000,
-      env: {
-        ...process.env,
-        NEXT_TELEMETRY_DISABLED: '1',
-        NODE_ENV: 'production',
-      },
-    }
-  );
-
-  runs = readFileSync(path.join(projectDir, 'runs.log'), 'utf8')
-    .split('\n')
-    .map(line => {
-      const [loader = '', module = ''] = line.split(' ');
-
-      return { loader, module };
-    })
-    .filter(({ module }) => module in MODULES);
-}, 120_000);
-
-afterAll(() => {
-  rmSync(projectDir, { recursive: true, force: true });
-});
-
-const loadersOf = (name: string): string[] =>
-  runs.filter(run => run.module === name).map(run => run.loader);
-
 describe('a build with the carrier setup', () => {
+  let runs: LoaderRun[];
+
+  // Only a build shows that the engine of Turbopack reads the pattern as V8 does.
+  beforeAll(async () => {
+    runs = await buildAndCountRuns("export { default } from './carrier.config';", {
+      ...SELECTED,
+      ...IGNORED,
+    });
+  }, BUILD_TEST_TIMEOUT);
+
   test('gives the StyleX loader only the modules that can use StyleX, one time each', () => {
     const modules = runs.filter(run => run.loader === 'stylex').map(run => run.module);
 
@@ -116,12 +54,12 @@ describe('a build with the carrier setup', () => {
   });
 
   test('runs each loader of the user one time, after StyleX', () => {
-    expect(loadersOf('selected.mjs')).toEqual([
+    expect(loadersOf(runs, 'selected.mjs')).toEqual([
       'stylex',
       'user-same-glob',
       'user-other-glob',
       'user',
     ]);
-    expect(loadersOf('ignored.mjs')).toEqual(['user']);
+    expect(loadersOf(runs, 'ignored.mjs')).toEqual(['user']);
   });
 });

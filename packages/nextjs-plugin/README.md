@@ -177,20 +177,23 @@ export default withStylexTurbopack({
 The plugin adds one rule for each module extension it compiles: `js`, `jsx`,
 `mjs`, `cjs`, `ts`, `tsx`, `mts` and `cts`.
 
-A rule that you write in `turbopack.rules` keeps every one of its fields. When
-your rule uses one of those globs, the plugin adds the StyleX loader to that
-same rule. It does not add a second rule beside yours, because Turbopack reads a
-list of rules as a set of alternatives: it keeps the first rule whose condition
-agrees, and it drops the rest. A second rule would therefore lose one of the two
-loaders.
+You can also write rules of your own in `turbopack.rules`. Turbopack applies
+every rule that matches a module, in the order of your config, and gives each
+rule the output of the one before it. A `type` stops the rules after it. The
+plugin places StyleX so that it runs one time on a module, also when none of your
+conditions agree.
 
-Turbopack runs the loaders of one rule from right to left, the same as webpack.
-`loaderOrder` chooses which of your loaders StyleX runs against: `'first'`, the
-default, runs StyleX before your loaders, and `'last'` runs StyleX after them.
+`loaderOrder` selects the place. With `'first'`, the default, StyleX runs before
+your loaders. With `'last'`, it runs after them.
 
-When you give one glob a list of rules that all carry a `condition`, the plugin
-adds one more rule at the end of the list. That last rule has no condition, so
-StyleX still compiles the file when none of your conditions agree.
+The plugin adds the StyleX loader to your rule if that rule always applies and
+the place is correct. Turbopack then passes the source map between the loaders.
+In other cases StyleX gets a rule of its own, before or after all of your rules,
+and Turbopack does not join the source maps of the two rules.
+
+If your rule makes a new module with `as: '*.js'`, Turbopack matches the new name
+again. With `'first'`, StyleX then runs a second time, on code that it already
+compiled. This does not change the result.
 
 ## Plugin Options
 

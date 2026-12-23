@@ -6,16 +6,14 @@ import type {
   NextConfig,
   TurbopackLoaderItem,
   TurbopackLoaderOptions,
-  TurbopackRuleConfigCollection,
   TurbopackRuleConfigItem,
 } from 'next/dist/server/config-shared';
 
 import { PLUGIN_NAME, carrierLoaderOptions } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
+import { LOADER_PATH, addStyleXLoader, placeStyleXRule } from './turbopack-rules';
 
 export type { StyleXTurbopackOptions } from './turbopack-options';
-
-const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
 
 /**
  * One glob for all extensions that the loader transforms. It has no `/`, so
@@ -23,18 +21,6 @@ const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
  * is compared with the path in the project.
  */
 const TRANSFORMABLE_GLOB = `*.{${INCLUDE_EXTENSIONS.join(',')}}`;
-
-/** Tells whether a loader entry is the StyleX loader, in either of its forms. */
-const isStyleXLoader = (loader: TurbopackLoaderItem): boolean =>
-  typeof loader === 'string' ? loader === LOADER_PATH : loader.loader === LOADER_PATH;
-
-/**
- * A list item can be a loader name, or a loader with options, or a full rule.
- * The first two forms are short forms of the third. Expand them, so that the
- * merge below has one shape to work with.
- */
-const toRuleItem = (item: TurbopackLoaderItem | TurbopackRuleConfigItem): TurbopackRuleConfigItem =>
-  typeof item === 'string' || 'loader' in item ? { loaders: [item] } : item;
 
 /**
  * Writes the plugin options as JSON text.
@@ -88,84 +74,20 @@ const withPostcssSetup =
 
     const serializedOptions = serializeLoaderOptions(loaderOptions);
 
-    // Build a new loader entry for each rule. Reading the text again gives each
-    // rule its own deep copy, so a change to the options of one rule cannot
-    // reach another. A shared entry, or a shallow copy, would let it through.
-    const stylexLoader = (): TurbopackLoaderItem => createStyleXLoader(serializedOptions);
-
-    const stylexRule = (): TurbopackRuleConfigItem => ({ loaders: [stylexLoader()] });
-
-    /**
-     * Adds the StyleX loader to one rule. Turbopack runs the loaders of a rule
-     * from right to left, the same as webpack. The last place therefore runs
-     * first, which is what `loaderOrder: 'first'` asks for.
-     */
-    const withStyleXLoader = (
-      item: TurbopackLoaderItem | TurbopackRuleConfigItem
-    ): TurbopackRuleConfigItem => {
-      const rule = toRuleItem(item);
-      const loaders = rule.loaders ?? [];
-
-      // Do not add a second StyleX loader when the plugin runs twice over the
-      // same config. A second pass would compile output that is already
-      // compiled.
-      if (loaders.some(isStyleXLoader)) {
-        return rule;
-      }
-
-      return {
-        ...rule,
-        loaders:
-          loaderOrder === 'last' ? [stylexLoader(), ...loaders] : [...loaders, stylexLoader()],
-      };
-    };
-
-    const withStyleXRule = (
-      userRule: TurbopackRuleConfigCollection | undefined
-    ): TurbopackRuleConfigCollection => {
-      if (userRule === undefined) {
-        return stylexRule();
-      }
-
-      if (!Array.isArray(userRule)) {
-        return withStyleXLoader(userRule);
-      }
-
-      // Turbopack reads a list as a set of alternatives, not as a chain. It
-      // keeps the first item whose condition agrees and it discards the rest.
-      // Add the loader to every item, so that StyleX runs whichever item
-      // Turbopack keeps.
-      const items = userRule.map(withStyleXLoader);
-
-      // A condition can fail on all of the items. Close the list with a plain
-      // StyleX item, so that the file still reaches the loader.
-      return items.some(item => item.condition === undefined) ? items : [...items, stylexRule()];
-    };
-
-    // One rule for every extension the loader transforms. A shorter list would
-    // let StyleX in the extensions it leaves out reach the browser uncompiled.
-    const rules: Record<string, TurbopackRuleConfigCollection> = {
-      ...nextConfig?.turbopack?.rules,
-    };
-
-    for (const extension of INCLUDE_EXTENSIONS) {
-      const glob = `*.${extension}`;
-
-      rules[glob] = withStyleXRule(rules[glob]);
-    }
-
     return {
       ...nextConfig,
       turbopack: {
         ...nextConfig?.turbopack,
-        rules,
+        // Reading the text again gives each rule its own deep copy, so a change
+        // to the options of one rule cannot reach another.
+        rules: addStyleXLoader(
+          nextConfig?.turbopack?.rules,
+          () => createStyleXLoader(serializedOptions),
+          loaderOrder
+        ),
       },
     };
   };
-
-/** Tells whether a rule, or an item of a list of rules, has the StyleX loader. */
-const hasStyleXLoader = (rule: TurbopackRuleConfigCollection): boolean =>
-  [rule].flat().some(item => toRuleItem(item).loaders?.some(isStyleXLoader));
 
 /** The setup in which the loaders of this plugin make the stylesheet. */
 function withCarrierSetup(
@@ -178,14 +100,6 @@ function withCarrierSetup(
     throw new TypeError(
       `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
     );
-  }
-
-  const userRules = nextConfig.turbopack?.rules;
-  const sameGlob = userRules?.[TRANSFORMABLE_GLOB];
-
-  // The plugin can run two times over the same config.
-  if (sameGlob !== undefined && hasStyleXLoader(sameGlob)) {
-    return nextConfig;
   }
 
   const loaderOptions = carrierLoaderOptions(pluginOptions, nextConfig, phase);
@@ -204,14 +118,14 @@ function withCarrierSetup(
     ...nextConfig,
     turbopack: {
       ...nextConfig.turbopack,
-      // Turbopack applies every rule that matches, in this order, and gives each
-      // rule the output of the one before it. StyleX must read the source that
-      // the user wrote, so its rule is the first one.
-      rules: {
-        [TRANSFORMABLE_GLOB]: stylexRule,
-        ...userRules,
-        ...(sameGlob && { [TRANSFORMABLE_GLOB]: [stylexRule, sameGlob].flat() }),
-      },
+      // StyleX must read the source that the user wrote, so its rule is the
+      // first one.
+      rules: placeStyleXRule(
+        nextConfig.turbopack?.rules ?? {},
+        TRANSFORMABLE_GLOB,
+        stylexRule,
+        'first'
+      ),
     },
   };
 }

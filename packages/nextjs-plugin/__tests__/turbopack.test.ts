@@ -52,7 +52,7 @@ describe('turbopack rules', () => {
   test('registers one rule for every transformable extension', () => {
     const globs = Object.keys(buildRules());
 
-    // Compared as sets, because the order of the rules does not matter.
+    // Compared as sets, because no two of these globs match the same file.
     expect(new Set(globs)).toEqual(new Set(INCLUDE_EXTENSIONS.map(ext => `*.${ext}`)));
     expect(globs).toHaveLength(INCLUDE_EXTENSIONS.length);
   });
@@ -181,9 +181,9 @@ describe('loaderOrder', () => {
   });
 });
 
-// Turbopack reads a list of rules as a set of alternatives, not as a chain: it
-// keeps the first item whose condition agrees and it discards the rest. A merge
-// that only adds an item to the list would drop a loader.
+// Turbopack applies every rule that matches, in order. The StyleX loader must
+// run one time on each module, also when a condition of the user fails. The test
+// `turbopack-postcss-build.test.ts` shows the same in a real build.
 describe('turbopack rules that the user already wrote', () => {
   const userRule: TurbopackRuleConfigItem = { loaders: ['my-loader'] };
 
@@ -200,10 +200,8 @@ describe('turbopack rules that the user already wrote', () => {
     expect(ruleAt(rules, '*.js').loaders).toEqual(['my-loader', stylexLoader()]);
   });
 
-  test('keeps the condition, type and rename fields', () => {
+  test('keeps the type field', () => {
     const detailed: TurbopackRuleConfigItem = {
-      as: '*.js',
-      condition: 'browser',
       loaders: ['my-loader'],
       type: 'ecmascript',
     };
@@ -236,45 +234,124 @@ describe('turbopack rules that the user already wrote', () => {
     expect(rules['*.ts']).toEqual([{ loaders: [item, stylexLoader()] }]);
   });
 
-  test('adds the loader to every item of a list', () => {
-    const list = ['loader-a', { loader: 'loader-b' }, userRule];
-    const rules = buildRules({ turbopack: { rules: { '*.ts': list } } });
+  // The StyleX loader cannot be in these rules, so it gets a rule of its own.
+  // The glob matches the same files, but the rule can have a different place.
+  test.each<[string, TurbopackRuleConfigCollection]>([
+    ['one rule with a condition', { condition: 'browser', loaders: ['a'] }],
+    ['a rule that gives a new name', { as: '*.js', loaders: ['a'] }],
+    ['a list of conditions', [{ condition: 'browser', loaders: ['a'] }, { condition: 'node' }]],
+    ['a list with short forms', ['a', { loader: 'b' }, { loaders: ['c'] }]],
+    ['an empty list', []],
+  ])('leaves %s alone, and adds one rule', (_name, rule) => {
+    const config: NextConfig = { turbopack: { rules: { '*.ts': rule } } };
+    const first = buildRules(config);
+    const last = buildRules(config, { loaderOrder: 'last' });
 
-    expect(rules['*.ts']).toEqual([
-      { loaders: ['loader-a', stylexLoader()] },
-      { loaders: [{ loader: 'loader-b' }, stylexLoader()] },
-      { loaders: ['my-loader', stylexLoader()] },
-    ]);
+    for (const rules of [first, last]) {
+      expect(rules['*.ts']).toEqual(rule);
+      expect(rules['*.{ts}']).toEqual({ loaders: [stylexLoader()] });
+      expect(Object.keys(rules)).toHaveLength(INCLUDE_EXTENSIONS.length + 1);
+    }
+
+    expect(Object.keys(first).at(-1)).toBe('*.ts');
+    expect(Object.keys(last)[0]).toBe('*.ts');
   });
 
-  test('closes a list whose items all carry a condition', () => {
-    const list: TurbopackRuleConfigItem[] = [
-      { condition: 'browser', loaders: ['browser-loader'] },
-      { condition: 'node', loaders: ['node-loader'] },
-    ];
-    const rules = buildRules({ turbopack: { rules: { '*.mts': list } } });
+  // The rule of a different glob must not run between StyleX and its side.
+  test.each([
+    { globs: ['src/*.js', '*.js'], first: false, last: true },
+    { globs: ['*.js', 'src/*.js'], first: true, last: false },
+    { globs: ['*', '*.js'], first: false, last: true },
+    { globs: ['*.js', '*.{js,jsx}'], first: true, last: false },
+    // These globs cannot match a `.js` file.
+    { globs: ['*.svg', '*.js', '*.ts'], first: true, last: true },
+  ])('puts StyleX in the rule for *.js of $globs only if its place is correct', expected => {
+    const rules = Object.fromEntries(expected.globs.map(glob => [glob, userRule]));
 
-    expect(rules['*.mts']).toEqual([
-      { condition: 'browser', loaders: ['browser-loader', stylexLoader()] },
-      { condition: 'node', loaders: ['node-loader', stylexLoader()] },
-      { loaders: [stylexLoader()] },
-    ]);
+    for (const loaderOrder of ['first', 'last'] as const) {
+      const result = buildRules({ turbopack: { rules } }, { loaderOrder });
+      const keys = Object.keys(result);
+      const isMerged = ruleAt(result, '*.js').loaders?.length === 2;
+
+      expect(isMerged).toBe(expected[loaderOrder]);
+      expect('*.{js}' in result).toBe(!isMerged);
+
+      const stylexPlace = keys.indexOf('*.{js}');
+      const onWrongSide = expected.globs.filter(
+        glob => !isMerged && keys.indexOf(glob) < stylexPlace !== (loaderOrder === 'last')
+      );
+
+      expect(onWrongSide).toEqual([]);
+    }
   });
 
-  test('does not close a list that already has an item without a condition', () => {
-    const list: TurbopackRuleConfigItem[] = [
-      { condition: 'browser', loaders: ['browser-loader'] },
-      { loaders: ['every-loader'] },
-    ];
+  // Turbopack applies no rule after an item with a `type`.
+  describe('a rule that stops the StyleX rule at the end', () => {
+    const typed: TurbopackRuleConfigItem = { loaders: ['a'], type: 'typescript' };
+    const lastRules = (rules: Record<string, TurbopackRuleConfigCollection>) =>
+      buildRules({ turbopack: { rules } }, { loaderOrder: 'last' });
 
-    expect(buildRules({ turbopack: { rules: { '*.mts': list } } })['*.mts']).toHaveLength(2);
+    test('gets the loader if its glob matches only scripts', () => {
+      const conditional = { ...typed, condition: 'browser' as const };
+      const covered = { ...conditional, loaders: [stylexLoader(), 'a'] };
+
+      expect(lastRules({ 'src/*.ts': conditional })['src/*.ts']).toEqual(covered);
+      expect(lastRules({ '*.ts': [conditional, 'b'] })).toMatchObject({
+        '*.ts': [covered, { loaders: ['b'] }],
+        '*.{ts}': { loaders: [stylexLoader()] },
+      });
+    });
+
+    test('gets the loader for scripts only, if its glob can match other files', () => {
+      const isScript = { path: INCLUDE_REGEXP };
+      const conditional = { ...typed, condition: 'browser' as const };
+
+      expect(lastRules({ '*': typed })['*']).toEqual([
+        { ...typed, condition: isScript, loaders: [stylexLoader(), 'a'] },
+        typed,
+      ]);
+      expect(lastRules({ '*': conditional })['*']).toEqual([
+        { ...typed, condition: { all: ['browser', isScript] }, loaders: [stylexLoader(), 'a'] },
+        conditional,
+      ]);
+    });
+
+    test.each<[string, TurbopackRuleConfigCollection]>([
+      ['*.svg', typed],
+      // Turbopack matches the new name again, which gets to the StyleX rule.
+      ['src/*.ts', { as: '*.js', loaders: ['a'] }],
+      // These two do not give a new name.
+      ['src/*.ts', { as: '*', loaders: ['a'] }],
+      ['src/*.ts', { as: '*.txt' }],
+    ])('stays the same for %s with %o', (glob, rule) => {
+      expect(lastRules({ [glob]: rule })[glob]).toEqual(rule);
+    });
+
+    test('gets the loader if the new name is not a script', () => {
+      const rule = { as: '*.txt', loaders: ['a'] };
+
+      expect(lastRules({ 'src/*.ts': rule })['src/*.ts']).toEqual({
+        ...rule,
+        loaders: [stylexLoader(), 'a'],
+      });
+    });
+
+    test('does not change when StyleX runs first', () => {
+      expect(buildRules({ turbopack: { rules: { '*': typed } } })['*']).toEqual(typed);
+    });
   });
 
-  test('turns an empty list into the StyleX rule', () => {
-    expect(buildRules({ turbopack: { rules: { '*.cts': [] } } })['*.cts']).toEqual([
-      { loaders: [stylexLoader()] },
-    ]);
-  });
+  test.each(['first', 'last'] as const)(
+    'adds the rule for a glob that is undefined, with loaderOrder %s',
+    loaderOrder => {
+      // @ts-expect-error -- a config with no type check can have this value.
+      const nextConfig: NextConfig = { turbopack: { rules: { '*.js': undefined } } };
+
+      expect(buildRules(nextConfig, { loaderOrder })['*.js']).toEqual({
+        loaders: [stylexLoader()],
+      });
+    }
+  );
 
   test('does not change the object the user passed in', () => {
     const rules = { '*.js': userRule };
@@ -303,19 +380,47 @@ describe('a config that the plugin already changed', () => {
     expect(withStyleX()(once).turbopack?.rules).toEqual(once.turbopack?.rules);
   });
 
-  test('does not add a second closing item to a list of conditions', () => {
-    const config = {
-      turbopack: { rules: { '*.mts': [{ condition: 'browser' as const, loaders: ['a'] }] } },
-    };
-    const once = withStyleX()(config);
+  test.each(['first', 'last'] as const)(
+    'does not add a second loader to a config with each form of rule, with loaderOrder %s',
+    loaderOrder => {
+      const typed = { loaders: ['a'], type: 'typescript' as const };
+      const conditional = { condition: 'browser' as const, loaders: ['a'] };
+      const plugin = withStyleX({ loaderOrder });
+      const once = plugin({
+        turbopack: {
+          rules: {
+            '*.js': ['a'],
+            'src/*.ts': typed,
+            '*.ts': [conditional, typed],
+            '*.mts': [conditional, { ...conditional, ...typed }],
+            '*': [typed, conditional],
+            '*.cjs': conditional,
+          },
+        },
+      });
+      const twice = plugin(once);
 
-    expect(withStyleX()(once).turbopack?.rules).toEqual(once.turbopack?.rules);
+      expect(twice).toEqual(once);
+      expect(Object.keys(twice.turbopack?.rules ?? {})).toEqual(
+        Object.keys(once.turbopack?.rules ?? {})
+      );
+    }
+  );
+
+  // The user wrote the loader for one condition only.
+  test('adds a rule if the loader of the user does not always run', () => {
+    const rule = { condition: 'browser' as const, loaders: [LOADER_PATH] };
+
+    expect(buildRules({ turbopack: { rules: { '*.js': rule } } })).toMatchObject({
+      '*.js': rule,
+      '*.{js}': { loaders: [stylexLoader()] },
+    });
   });
 
   test('sees the loader written as a plain name', () => {
     const rules = buildRules({ turbopack: { rules: { '*.js': [LOADER_PATH] } } });
 
-    expect(rules['*.js']).toEqual([{ loaders: [LOADER_PATH] }]);
+    expect(rules['*.js']).toEqual([LOADER_PATH]);
   });
 
   test('stays stable over many passes', () => {
@@ -371,13 +476,9 @@ describe('unusual input', () => {
       loaders: [`loader-${index}`],
     }));
     const rules = buildRules({ turbopack: { rules: { '*.js': list } } });
-    const merged = rules['*.js'] as TurbopackRuleConfigItem[];
 
-    // Every item keeps its own loader, and the list gains one closing item.
-    expect(merged).toHaveLength(5_001);
-    expect(merged[0]?.loaders).toEqual(['loader-0', stylexLoader()]);
-    expect(merged[4_999]?.loaders).toEqual(['loader-4999', stylexLoader()]);
-    expect(merged[5_000]).toEqual({ loaders: [stylexLoader()] });
+    expect(rules['*.js']).toEqual(list);
+    expect(rules['*.{js}']).toEqual({ loaders: [stylexLoader()] });
   });
 
   test('handles many globs that StyleX does not claim', () => {

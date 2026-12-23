@@ -206,22 +206,34 @@ export const serveProject = <T>(
   inspect: (address: string) => Promise<T>
 ): Promise<T> => withServer(projectDir, ['start'], {}, inspect);
 
+/** Runs `next dev` in the project, and stops it after `inspect`. */
+export type Develop = <T>(inspect: (server: DevServer) => Promise<T>) => Promise<T>;
+
+/** Makes a new project in which `next dev` can run more than one time, and always deletes it. */
+export const withDevProject = <T>(
+  fixture: string,
+  files: ProjectFiles,
+  use: (projectDir: string, develop: Develop) => Promise<T>,
+  environment: BuildEnvironment = {}
+): Promise<T> =>
+  withProject(fixture, files, projectDir =>
+    use(projectDir, inspect =>
+      withServer(
+        projectDir,
+        ['dev', '--turbopack'],
+        // Vitest sets the value `test`, which Next.js does not expect.
+        { NODE_ENV: 'development', ...environment },
+        address => inspect({ projectDir, address })
+      )
+    )
+  );
+
 /** Runs `next dev` on a new project, and always deletes the project. */
 export const developProject = <T>(
   fixture: string,
   files: ProjectFiles,
-  inspect: (server: DevServer) => Promise<T>,
-  environment: BuildEnvironment = {}
-): Promise<T> =>
-  withProject(fixture, files, projectDir =>
-    withServer(
-      projectDir,
-      ['dev', '--turbopack'],
-      // Vitest sets the value `test`, which Next.js does not expect.
-      { NODE_ENV: 'development', ...environment },
-      address => inspect({ projectDir, address })
-    )
-  );
+  inspect: (server: DevServer) => Promise<T>
+): Promise<T> => withDevProject(fixture, files, (_projectDir, develop) => develop(inspect));
 
 export interface LoaderRun {
   loader: string;

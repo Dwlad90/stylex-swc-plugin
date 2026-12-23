@@ -7,7 +7,7 @@ import type { Settings } from './__fixtures__/carrier/next.config';
 import { BUILD_TEST_TIMEOUT, buildProject } from './build-project';
 import type { ProjectFiles } from './build-project';
 import { BASE, emittedCss, marksIn, styled } from './carrier-project';
-import { LOG_COMPILES, compilerRuns, takeLog } from './compile-log';
+import { LOG_COMPILES, compilerRuns, takeLog, threadsOf } from './compile-log';
 
 /** Without the cache of Turbopack, each build runs each loader. */
 const settings = (more: Settings = {}): string =>
@@ -136,7 +136,7 @@ describe('the compile memo', () => {
         result => {
           const log = takeLog(result);
 
-          expect(new Set(log.flatMap(({ thread }) => thread ?? []))).toEqual(new Set(['worker']));
+          expect(threadsOf(log)).toEqual(new Set(['worker']));
           expect(compilerRuns(log)).toEqual({ ...ONE_RUN_EACH, ...NOT_SAVED });
           expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
         },

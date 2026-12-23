@@ -25,6 +25,12 @@ export const LAYOUT = [
   'export default function L({ children }) { return <html><body>{children}</body></html>; }',
 ].join('\n');
 
+/** The text of `pages/_app`, with the default carrier stylesheet. */
+export const PAGES_APP = [
+  "import '@stylexswc/turbopack-plugin/stylex.css';",
+  'export default function A({ Component }) { return <Component />; }',
+].join('\n');
+
 export const BASE: ProjectFiles = {
   'app/carrier.css': '.own-content { color: red; }\n',
   'app/layout.js': LAYOUT,

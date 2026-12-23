@@ -7,21 +7,14 @@
  */
 
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
 
-import { readIfPresent, stateDirectory, writeFileAtomic } from './generated-files';
+import { fileStateOf, readIfPresent } from './file-state';
+import { stateDirectory, writeFileAtomic } from './generated-files';
 
 /**
  * The longest time that a loader waits for a process that runs. A compile takes some
@@ -145,7 +138,7 @@ function hasRunningOwner(lock: string): boolean {
  * loaders do this, both compile, and that is safe.
  */
 function removeAbandonedLock(lock: string): void {
-  const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+  const age = Date.now() - (fileStateOf(lock)?.changeTime ?? Date.now());
 
   // The time of the file can be in the future if the clock of the system changed.
   if (Math.abs(age) > LOCK_LIFETIME_MS || !hasRunningOwner(lock)) {

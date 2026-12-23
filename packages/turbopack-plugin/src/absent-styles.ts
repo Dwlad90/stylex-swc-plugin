@@ -6,7 +6,7 @@ import path from 'node:path';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { LoaderContext } from 'webpack';
 
-import { compileModule } from './compile-module';
+import { compileOtherFile } from './compile-module';
 import { namedPackageOf, packageNameIn } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
 import type { StyleXTurbopackLoaderOptions } from './types';
@@ -22,7 +22,7 @@ const hasStylesByFile = new Map<string, Promise<boolean>>();
  * file too, and the compile memo gives both the same result.
  */
 async function findStyles(
-  { getResolve, sourceMap }: Context,
+  context: Context,
   loaderOptions: StyleXTurbopackLoaderOptions,
   file: string
 ): Promise<boolean> {
@@ -33,11 +33,7 @@ async function findStyles(
       return false;
     }
 
-    const { metadata } = await compileModule(
-      { context: path.dirname(file), resourcePath: file, getResolve, sourceMap },
-      loaderOptions,
-      source
-    );
+    const { metadata } = await compileOtherFile(context, loaderOptions, file, source);
 
     return (metadata?.stylex?.length ?? 0) > 0;
   } catch {

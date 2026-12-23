@@ -32,6 +32,7 @@ export type CarrierLoaderOptions = LoaderVersions & {
 
 type Context = Pick<
   LoaderContext<CarrierLoaderOptions>,
+  | 'addDependency'
   | 'context'
   | 'emitWarning'
   | 'fs'

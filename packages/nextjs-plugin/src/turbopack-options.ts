@@ -4,7 +4,7 @@ import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
-import { writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
+import { clearCompileMemo, writeGatherModule } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { CarrierLoaderOptions } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
@@ -147,19 +147,30 @@ export function resolveCarrierSetup(
 ): CarrierSetup {
   assertCarrierSetup(options, phase);
 
-  const { rsOptions, stylexImports, carrierCss, useCSSLayers = false } = options;
+  const {
+    rsOptions,
+    stylexImports,
+    carrierCss,
+    useCSSLayers = false,
+    cleanBeforeBuild = false,
+  } = options;
+  const distDir = path.resolve(nextConfig.distDir ?? '.next');
   const carrierPath = resolveCarrier(carrierCss);
   const versions = {
     pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
     compilerVersion: versionOf('@stylexswc/rs-compiler'),
   };
 
+  if (cleanBeforeBuild && isBuild(phase)) {
+    clearCompileMemo(distDir);
+  }
+
   return {
     moduleLoader: {
       rsOptions,
       stylexImports,
       transport: isBuild(phase) ? 'graph' : 'ledger',
-      distDir: path.resolve(nextConfig.distDir ?? '.next'),
+      distDir,
       ...versions,
     },
     carrierLoader: isBuild(phase)

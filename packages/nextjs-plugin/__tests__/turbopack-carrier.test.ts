@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -403,6 +404,26 @@ describe('the rules that make the stylesheet in a build', () => {
     expect(Object.keys(rulesOf(config))).toEqual([GLOB]);
     expect(readdirSync(projectDir)).toEqual(['carrier.css']);
   });
+});
+
+test('cleanBeforeBuild removes the saved results before a build only', () => {
+  const memo = path.join(projectDir, 'out', 'cache', 'stylexswc', 'compile');
+  const other = path.join(projectDir, 'out', 'cache', 'turbopack');
+  const nextConfig = { distDir: 'out' };
+
+  mkdirSync(memo, { recursive: true });
+  mkdirSync(other);
+  writeFileSync(path.join(memo, 'entry.json'), '{}');
+
+  carrierConfig({}, nextConfig);
+  carrierConfig({ cleanBeforeBuild: true }, nextConfig, PHASE_DEVELOPMENT_SERVER);
+  expect(readdirSync(memo)).toEqual(['entry.json']);
+
+  carrierConfig({ cleanBeforeBuild: true }, nextConfig);
+  expect(existsSync(memo)).toBe(false);
+  expect(existsSync(other)).toBe(true);
+  // The directory is absent now, and that is not an error.
+  expect(() => carrierConfig({ cleanBeforeBuild: true }, nextConfig)).not.toThrow();
 });
 
 describe('the generated files', () => {

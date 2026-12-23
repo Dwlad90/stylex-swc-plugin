@@ -237,8 +237,20 @@ describe('the loader options of the carrier setup', () => {
     }
   });
 
+  // The webpack plugin does the same. The class names of dev are for dev only.
+  test.each([
+    [PHASE_DEVELOPMENT_SERVER, true],
+    [PHASE_PRODUCTION_BUILD, false],
+  ])('have the dev option of the phase %s, and not of the user', (phase, dev) => {
+    for (const options of [undefined, { rsOptions: { dev: !dev } }]) {
+      expect(loaderOptions(carrierConfig(options, {}, phase))).toMatchObject({
+        rsOptions: { dev },
+      });
+    }
+  });
+
   test('hold what the JavaScript loader reads, and no option of the sheet', () => {
-    const rsOptions = { dev: true, legacyDisableLayers: true };
+    const rsOptions = { debug: true, legacyDisableLayers: true };
     const config = carrierConfig({
       rsOptions,
       stylexImports: ['design-system'],
@@ -250,7 +262,7 @@ describe('the loader options of the carrier setup', () => {
     });
 
     expect(loaderOptions(config)).toEqual({
-      rsOptions: { ...rsOptions, enableFontSizePxToRem: true },
+      rsOptions: { ...rsOptions, enableFontSizePxToRem: true, dev: false },
       stylexImports: ['design-system'],
       transport: 'graph',
       distDir: path.join(projectDir, '.next'),
@@ -267,7 +279,7 @@ describe('the loader options of the carrier setup', () => {
     ];
     const withValue = (enableFontSizePxToRem: boolean): unknown[] =>
       Array.from({ length: 2 }, () =>
-        expect.objectContaining({ rsOptions: { enableFontSizePxToRem } })
+        expect.objectContaining({ rsOptions: { enableFontSizePxToRem, dev: false } })
       );
 
     expect(optionsOfLoaders()).toEqual(withValue(true));

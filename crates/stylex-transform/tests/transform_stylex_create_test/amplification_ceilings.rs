@@ -23,6 +23,7 @@
 //! are where the two part company, and each says which way.
 
 use crate::utils::{
+  allocations::assert_does_not_build,
   prelude::*,
   transform::{
     assert_folds, assert_refuses, assert_refuses_under, base_style_module as module,
@@ -410,34 +411,21 @@ fn a_declared_length_past_the_ceiling_refuses_whatever_reads_it() {
 ///
 /// This input refused before this work too, so a case asserting only the refusal
 /// would have passed against the failure it was written for — thirty-four seconds
-/// and four hundred megabytes of resident memory, then a diagnostic. The wall
-/// clock is what tells a bound in front of the engine from one behind it.
-///
-/// The ceiling is generous by three orders of magnitude rather than tight, which
-/// is what keeps a timing assertion out of the territory `PERFORMANCE.md` keeps
-/// for `bench:verdict`. That policy exists because cross-run noise is 16-34% and
-/// too coarse to read a 10-20% regression; this is not a comparison and does not
-/// need to be read that close. The guard answers in milliseconds, the failure it
-/// replaces took thirty-four seconds, and ten is between them by a factor of a
-/// thousand on one side and three on the other. A loaded machine moves the
-/// measurement by a few milliseconds, not by three seconds.
+/// and four hundred megabytes of resident memory, then a diagnostic. The largest
+/// block of memory is what tells a bound in front of the engine from one behind
+/// it. The load of the machine cannot change its size.
 #[test]
 fn a_refusal_arrives_before_the_array_is_built() {
-  let at = std::time::Instant::now();
+  // An element needs at least one byte.
+  const ARRAY_BYTES: usize = 100_000_000;
 
-  assert_refuses(
-    "",
-    "content: Array(100000000).fill(0).length,",
-    CANNOT_BOUND_ARRAY,
-  );
-
-  let took = at.elapsed();
-
-  assert!(
-    took < std::time::Duration::from_secs(10),
-    "expected the declaration to be refused before the array was built, which took {:?}",
-    took
-  );
+  assert_does_not_build(ARRAY_BYTES, || {
+    assert_refuses(
+      "",
+      "content: Array(100000000).fill(0).length,",
+      CANNOT_BOUND_ARRAY,
+    );
+  });
 }
 
 /// `Array.from` declares the same length one property along, off the array-like

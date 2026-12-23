@@ -40,6 +40,7 @@
 //! the ceiling.
 
 use crate::utils::{
+  allocations::assert_does_not_build,
   prelude::*,
   transform::{
     assert_folds, assert_folds_under, assert_refuses, assert_refuses_under,
@@ -69,8 +70,12 @@ fn array_of(count: usize, name: &str) -> String {
   format!("[{}]", elements)
 }
 
-/// The reported input: two hundred elements of nine hundred thousand characters,
-/// which join to 180,000,199 -- a hundred and eighty times the default ceiling.
+/// The length of the join of the reported array: two hundred elements of nine
+/// hundred thousand characters, and a separator between each two of them. This is
+/// a hundred and eighty times the default ceiling.
+const REPORTED_JOIN_BYTES: usize = 200 * 900_000 + 199;
+
+/// The reported input, which joins to [`REPORTED_JOIN_BYTES`].
 fn reported_array() -> String {
   format!(
     "const x = 'y'.repeat(900000);\nconst a = {};",
@@ -393,33 +398,24 @@ fn a_configured_zero_leaves_the_default_in_place() {
 /// milliseconds, having written the two elements that crossed the ceiling and
 /// nothing more.
 ///
-/// The threshold is an order of magnitude above the measurement rather than close
-/// to it, so the case tells a refusal that arrives on time from one that arrives
-/// after the allocation without turning into a benchmark of the machine it runs
-/// on.
+/// The case reads the size of the requested blocks and not the time, so the load
+/// of the machine cannot fail it.
 #[test]
 fn the_refusal_arrives_before_the_join_allocates() {
   let decls = reported_array();
 
   for body in ["width: `${a}`.length,", "width: ('' + a).length,"] {
     let source = module(&decls, body);
-    let started = std::time::Instant::now();
 
-    let refusal = std::panic::catch_unwind(|| {
-      stringify_js(&source, ts_syntax(), |tr| {
-        theme_import_transform(tr.comments.clone())
+    let refusal = assert_does_not_build(REPORTED_JOIN_BYTES, || {
+      std::panic::catch_unwind(|| {
+        stringify_js(&source, ts_syntax(), |tr| {
+          theme_import_transform(tr.comments.clone())
+        })
       })
     });
 
-    let elapsed = started.elapsed();
-
     assert!(refusal.is_err(), "expected `{}` to refuse", body);
-    assert!(
-      elapsed < std::time::Duration::from_secs(1),
-      "expected `{}` to refuse before the join allocated, took {:?}",
-      body,
-      elapsed
-    );
   }
 }
 
@@ -596,29 +592,21 @@ fn a_number_through_an_unreadable_element_keeps_its_own_refusal() {
 }
 
 /// The answer arrives before the join allocates. Measured, the reported array
-/// took 10.2 seconds through the number bridge before this change and 104
-/// milliseconds after it; the threshold sits between the two by an order of
-/// magnitude either way, so a loaded machine does not fail the case and a
-/// materialised join cannot pass it.
+/// took 10.2 seconds and a hundred and eighty megabytes through the number bridge
+/// before this change, and 104 milliseconds after it.
 #[test]
 fn the_number_arrives_before_the_join_allocates() {
   let source = module(&reported_array(), "width: +a,");
-  let started = std::time::Instant::now();
 
-  let output = stringify_js(&source, ts_syntax(), |tr| {
-    theme_import_transform(tr.comments.clone())
+  let output = assert_does_not_build(REPORTED_JOIN_BYTES, || {
+    stringify_js(&source, ts_syntax(), |tr| {
+      theme_import_transform(tr.comments.clone())
+    })
   });
-
-  let elapsed = started.elapsed();
 
   assert!(
     output.contains(".x1c9rq88{width:NaNpx}"),
     "expected the reported array to fold to `NaN`, got:\n{}",
     output
-  );
-  assert!(
-    elapsed < std::time::Duration::from_secs(3),
-    "expected the number to be reached before the join allocated, took {:?}",
-    elapsed
   );
 }

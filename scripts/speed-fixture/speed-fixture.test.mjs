@@ -59,7 +59,13 @@ const buildRun = (leg, coldBuildMs, buildMemory) => ({ leg, values: { coldBuildM
 /** A run in which each measure of the speed gate has the same value. */
 const gateRun = (leg, time) => ({
   leg,
-  values: { coldBuildMs: time, warmBuildMs: time, styleEditMs: time, allRoutesEditMs: time },
+  values: {
+    coldBuildMs: time,
+    warmBuildMs: time,
+    styleEditMs: time,
+    // The webpack leg does not have this measure.
+    ...(leg !== 'webpack' && { allRoutesEditMs: time }),
+  },
 });
 
 void describe('createApplication', () => {
@@ -345,6 +351,12 @@ void describe('formatGate', () => {
 
     assert.match(gate, /^Speed gate: red$/m);
     assert.equal(gate.match(/not faster/g).length, 2);
+  });
+
+  void it('compares the edit with all routes only with the PostCSS leg', () => {
+    const gate = formatGate([...others, gateRun('carrier', 30)]);
+
+    assert.match(gate, /^- Style edit, all routes compiled: faster than postcss$/m);
   });
 
   void it('gives no verdict if a leg or a measure is absent', () => {

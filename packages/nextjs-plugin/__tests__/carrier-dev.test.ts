@@ -1,6 +1,6 @@
 /** The carrier setup in `next dev`. These tests load each page again, so they do not test HMR. */
 
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, test, vi } from 'vitest';
@@ -86,6 +86,18 @@ describe.concurrent('the carrier setup in next dev', () => {
 
         writeFiles(server.projectDir, { 'modules/client.js': styled(20, [], "'use client';") });
         await waitForMarks(server, [1, 3, 4, 20]);
+
+        // No loader runs on these two files now, and their old styles must not stay.
+        writeFiles(server.projectDir, {
+          'app/page.js': styled(5, ['../modules/client']),
+          'modules/client.js': "'use client';\nexport default function C() { return null; }",
+        });
+        rmSync(path.join(server.projectDir, 'modules', 'server-only.js'));
+        await waitForMarks(server, [4, 5]);
+
+        // The text from before comes back.
+        writeFiles(server.projectDir, { 'modules/client.js': styled(20, [], "'use client';") });
+        await waitForMarks(server, [4, 5, 20]);
       });
     },
     BUILD_TEST_TIMEOUT
@@ -202,6 +214,17 @@ describe.concurrent('the carrier setup in next dev', () => {
         }, PAGE);
         writeFiles(server.projectDir, { 'modules/tokens.stylex.ts': tokenFile(44, 'five') });
         await waitForMarks(server, [22, 44]);
+
+        // The name of the package is a part of the names of the variables too.
+        const namesOfPackage = variablesOf(await cssOf(server));
+
+        writeFiles(server.projectDir, { 'package.json': '{ "name": "renamed-app" }' });
+        await vi.waitFor(async () => {
+          const names = variablesOf(await cssOf(server));
+
+          expect(names.used).not.toEqual(namesOfPackage.used);
+          expect(names.set).toEqual(expect.arrayContaining(names.used));
+        }, PAGE);
 
         // The path is a part of the names of the variables, so the code and the sheet must
         // both change.

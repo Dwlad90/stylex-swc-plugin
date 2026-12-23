@@ -65,7 +65,8 @@ export type StyleXTurbopackOptions = Omit<
    */
   extractionRoots?: string[];
   /**
-   * Deletes the saved state of this plugin before a build.
+   * Deletes the saved state of this plugin before a build. It keeps the state of
+   * `next dev`, because a dev server can run at the same time and would lose its styles.
    *
    * @default false
    */
@@ -203,13 +204,14 @@ export function resolveCarrierSetup(
   };
 
   if (!isBuild(phase)) {
+    // Next.js has the output and the cache of dev here. The two caches are thus deleted
+    // together, and a build does not replace the saved results of dev.
+    const distDir = path.join(outputDir, 'dev');
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
-      // Next.js has the output and the cache of dev here. The two caches are thus deleted
-      // together, and a build does not replace the saved results of dev.
-      distDir: path.join(outputDir, 'dev'),
-      changeStamp: generate(projectDir, () => createChangeStamp(projectDir)),
+      distDir,
+      changeStamp: generate(projectDir, () => createChangeStamp(projectDir, distDir)),
     };
 
     return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };

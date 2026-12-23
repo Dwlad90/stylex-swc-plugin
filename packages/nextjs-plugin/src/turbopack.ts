@@ -18,6 +18,7 @@ import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
   CARRIER_LOADER_PATH,
   LOADER_PATH,
+  PAGES_APP_LOADER_PATH,
   RULES_VARIANT_LOADER_PATH,
   addStyleXLoader,
   placeStyleXRule,
@@ -43,6 +44,13 @@ const PHASES_WITHOUT_COMPILE = new Set<string>([PHASE_PRODUCTION_SERVER, PHASE_T
  * in its place, so this glob has a different text.
  */
 const ANY_FILE_GLOB = '{*}';
+
+/**
+ * The `_app` file of the Pages Router, in `pages` or `src/pages`. With `pageExtensions`,
+ * its name can be `_app.page.tsx`.
+ */
+const PAGES_APP_GLOB = '_app.*';
+const PAGES_APP_PATH = /(?:^|\/)pages\/_app(?:\.\w+)*\.[cm]?[jt]sx?$/;
 
 /**
  * Writes the plugin options as JSON text.
@@ -162,6 +170,13 @@ function withCarrierSetup(
         ],
         type: 'ecmascript',
       },
+    ]);
+  } else {
+    // In dev. This rule only adds code to the end of the file, and it is before the
+    // StyleX rule because Turbopack does not join the source maps of two rules.
+    stylexRules.unshift([
+      PAGES_APP_GLOB,
+      { condition: { path: PAGES_APP_PATH }, loaders: [PAGES_APP_LOADER_PATH] },
     ]);
   }
 

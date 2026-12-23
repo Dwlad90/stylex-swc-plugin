@@ -115,6 +115,21 @@ describe('loader options', () => {
     ]);
   });
 
+  // Next.js refuses an option that JSON changes, and JSON makes `{}` of a RegExp.
+  test('gives a regular expression to the loader in a form that JSON keeps', () => {
+    const rsOptions = { include: ['app/**', /^lib\//], exclude: [/\.TEST\./i] };
+    const options = loaderOptionsAt(buildRules({}, { rsOptions }), '*.js');
+
+    expect(options).toEqual({
+      rsOptions: {
+        include: ['app/**', { source: '^lib\\/', flags: '' }],
+        exclude: [{ source: '\\.TEST\\.', flags: 'i' }],
+      },
+    });
+    expect(JSON.parse(JSON.stringify(options))).toEqual(options);
+    expect(rsOptions.exclude).toEqual([/\.TEST\./i]);
+  });
+
   test('keeps loaderOrder out of the loader options', () => {
     const rules = buildRules({}, { rsOptions: { dev: true }, loaderOrder: 'last' });
 

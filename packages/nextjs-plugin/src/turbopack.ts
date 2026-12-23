@@ -3,7 +3,7 @@ import path from 'node:path';
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import { selectionPattern, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
-import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
+import { escapeRegExp, writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
 import { RULES_QUERY } from '@stylexswc/turbopack-plugin/carrier-setup';
 import { PHASE_INFO, PHASE_PRODUCTION_SERVER, PHASE_TEST } from 'next/constants';
 import type {
@@ -53,7 +53,8 @@ const ANY_FILE_GLOB = '{*}';
  */
 const serializeLoaderOptions = (options: object): string => {
   try {
-    return JSON.stringify(options);
+    // The loader makes each RegExp again from this form.
+    return JSON.stringify(options, writeRegExpAsJson);
   } catch (error) {
     // A circular reference and a BigInt are the two values that stop the write.
     throw new Error(

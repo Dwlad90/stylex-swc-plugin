@@ -25,6 +25,11 @@ export type { StyleXRulesMap } from './nextjs-registry';
 // that assemble a stylesheet without pulling in the plugin core.
 export { toTransformedOptions } from './transformed-options';
 
+// Also available as `@stylexswc/plugin-shared/stylesheet`, for loaders that
+// build a stylesheet without pulling in the plugin core.
+export { buildStylesheet } from './stylesheet';
+export type { StylesheetOptions } from './stylesheet';
+
 // Also available as `@stylexswc/plugin-shared/module-selection`, for plugins
 // that want it without pulling in the plugin core.
 export { shouldProcessSource, withStylexImports } from './module-selection';

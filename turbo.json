@@ -96,6 +96,11 @@
       "outputs": ["**/.playwright-snapshots/**"],
       "outputLogs": "errors-only"
     },
+    "test:browser": {
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["PLAYWRIGHT_BROWSERS_PATH", "CI"],
+      "outputLogs": "errors-only"
+    },
     "do:nothing": {
       "outputs": [],
       "outputLogs": "errors-only"

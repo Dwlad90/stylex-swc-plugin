@@ -2598,6 +2598,9 @@ importers:
       next:
         specifier: catalog:frameworks
         version: 16.4.6(@babel/core@8.1.0)(@playwright/test@1.66.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      playwright:
+        specifier: catalog:testing
+        version: 1.66.1
       postcss:
         specifier: catalog:runtime
         version: 8.5.34

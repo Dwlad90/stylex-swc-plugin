@@ -417,6 +417,7 @@ jobs:
           allow-global-fallback: 'false'
 
       - name: Verify public package build cache
+        id: verify-cache
         env:
           RESTORED_TURBO_CACHE_KEY: ${{ steps.turbo-cache.outputs.preferred-cache-matched-key }}
         run: |
@@ -431,6 +432,15 @@ jobs:
         run:
           pnpm run test:visual --filter="./apps/*" --filter="!@stylexswc/rollup-large-example"
           --continue
+
+      # Firefox does not start if a different user owns the home directory. GitHub
+      # mounts its own one, and the user of the container is root.
+      # They also run when the visual tests fail, because the two are independent.
+      - name: Run browser tests
+        if: ${{ !cancelled() && steps.verify-cache.outcome == 'success' }}
+        env:
+          HOME: /root
+        run: pnpm run test:browser
 
       - name: Save turbo build cache
         if: always()

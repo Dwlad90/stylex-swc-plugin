@@ -40,6 +40,7 @@
     "speed:fixture": "node scripts/speed-fixture/run.mjs",
     "speed:fixture:all": "bash ./scripts/speed-fixture/measure-all.sh",
     "test": "turbo run test --continue",
+    "test:browser": "turbo run test:browser --continue",
     "test:coverage": "turbo run test:coverage --continue",
     "test:coverage:workspace": "cargo +nightly llvm-cov nextest --workspace --all-features --exclude stylex_logs --exclude stylex_rs_compiler --exclude stylex_test_parser --fail-uncovered-lines 0 --fail-uncovered-regions 0 --fail-under-functions 0 --ignore-filename-regex '(tests?|benches?|examples)/'",
     "test:crates:workspace": "turbo run test:crates:workspace:regular test:crates:workspace:doc --filter=// --continue",

@@ -9,7 +9,7 @@ const REPOSITORY = path.join(import.meta.dirname, '..', '..', '..');
 const COMPILER = path.join(REPOSITORY, 'crates', 'stylex-rs-compiler');
 const COMPILER_NAME = '@stylexswc/rs-compiler';
 
-/** The packages that the two setups load, and the packages that these need. */
+/** The packages that the setups load, and the packages that these need. */
 const PACKAGE_DIRS = {
   [COMPILER_NAME]: COMPILER,
   ...Object.fromEntries(

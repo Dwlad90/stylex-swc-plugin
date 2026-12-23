@@ -4,20 +4,12 @@ import { globSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { buildProject } from '../../turbopack-probes/lib/next.mjs';
+import { missingMarkers } from '../application.mjs';
 import { commandOf, distDirOf } from '../setup.mjs';
-import { clearOutput } from './output.mjs';
+import { prepareLeg } from './prepare.mjs';
 
 /** Only for a build that never ends. A slow build is a result, and not an error. */
 const BUILD_TIMEOUT_MS = 1_800_000;
-
-/** Returns the markers that no rule of the sheet has. */
-export function missingMarkers(css, markers) {
-  const found = new Set(
-    [...css.matchAll(/[{;\s]order:\s*(\d+)/g)].map(([, marker]) => Number(marker))
-  );
-
-  return markers.filter(marker => !found.has(marker));
-}
 
 function readCss(distDir) {
   const files = globSync('static/**/*.css', { cwd: distDir });
@@ -50,7 +42,7 @@ async function timeBuild(application, leg, name) {
 
 /** A build with no cache, one style edit, and a build with the cache. */
 export async function measureBuild(application, leg, monitor) {
-  clearOutput(application, leg);
+  prepareLeg(application, leg);
 
   const cold = await timeBuild(application, leg, 'cold');
 

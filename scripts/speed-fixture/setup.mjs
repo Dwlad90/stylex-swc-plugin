@@ -7,10 +7,14 @@
 export const LEGS = {
   webpack: ['--webpack'],
   postcss: ['--turbopack'],
+  carrier: ['--turbopack'],
 };
 
 /** The output directory of a leg. The legs thus share no cache. */
 export const distDirOf = leg => `.next-${leg}`;
+
+/** The directory in which the carrier setup keeps its generated modules. */
+export const GENERATED_DIR = '.stylexswc';
 
 /** What `next build` and `next dev` need to run one leg. */
 export const commandOf = leg => ({
@@ -27,7 +31,7 @@ const nextConfig = `import path from 'node:path';
 
 import { rsOptions } from './stylex.options.mjs';
 
-// Load only the entry of the leg, so that no leg pays for the other one.
+// Load only the entry of the leg, so that no leg pays for a different one.
 const plugins = {
   async webpack() {
     const { default: stylex } = await import('@stylexswc/nextjs-plugin');
@@ -44,6 +48,16 @@ const plugins = {
 
     return stylex({ rsOptions });
   },
+  async carrier() {
+    const { default: stylex } = await import('@stylexswc/nextjs-plugin/turbopack');
+
+    return stylex({
+      rsOptions,
+      cssExtraction: 'carrier',
+      useCSSLayers: true,
+      carrierCss: path.resolve('app/stylex.css'),
+    });
+  },
 };
 
 const withStyleX = await plugins[process.env.SPEED_LEG]();
@@ -51,6 +65,9 @@ const withStyleX = await plugins[process.env.SPEED_LEG]();
 export default withStyleX({
   distDir: process.env.SPEED_DIST_DIR,
   transpilePackages: ['@speed/ui'],
+  // With webpack, Next.js drops a route that no browser shows for one minute, and its
+  // styles with it. The edits after all routes are compiled need each route.
+  onDemandEntries: { maxInactiveAge: 3_600_000, pagesBufferLength: 1_000 },
   // The type check takes the same time in each leg. It would only hide the
   // difference between them.
   typescript: { ignoreBuildErrors: true },
@@ -71,7 +88,14 @@ const stylexOptions = `export const rsOptions = {
 };
 `;
 
-const postcssConfig = `import { rsOptions } from './stylex.options.mjs';
+/** The PostCSS config in the application. The carrier leg runs without it. */
+export const POSTCSS_CONFIG = 'postcss.config.mjs';
+
+/**
+ * The webpack leg needs the file with no plugin in it. Without the file, Next.js runs its
+ * own PostCSS plugins on the sheet of the webpack plugin, which takes more time.
+ */
+export const postcssConfig = `import { rsOptions } from './stylex.options.mjs';
 
 const extraction = {
   '@stylexswc/postcss-plugin': {
@@ -85,14 +109,14 @@ export default { plugins: process.env.SPEED_LEG === 'postcss' ? extraction : {} 
 `;
 
 /**
- * The webpack plugin adds the CSS to this file, and the PostCSS plugin replaces
- * the directive. A browser ignores the directive that the webpack plugin keeps.
+ * The webpack plugin and the carrier setup add the CSS to this file, and the PostCSS
+ * plugin replaces the directive. A browser ignores the directive that the others keep.
  */
 const carrier = '@stylex;\n';
 
 export const setupFiles = {
   'app/next.config.mjs': nextConfig,
-  'app/postcss.config.mjs': postcssConfig,
+  [`app/${POSTCSS_CONFIG}`]: postcssConfig,
   'app/stylex.options.mjs': stylexOptions,
   'app/app/stylex.css': carrier,
   [`app/public${READY_FILE}`]: 'ready\n',

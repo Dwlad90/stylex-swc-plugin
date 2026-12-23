@@ -40,6 +40,7 @@ export function openApplication({ install, browser, root, routes, edited }) {
     install,
     browser,
     appDir: install.appDir,
+    routePaths: routes.map(route => route.path),
     markers: () => routes.flatMap(route => current(route.markers)),
     // `edited` is in the first route.
     route: { path: routes[0].path, markers: () => current(routes[0].markers) },

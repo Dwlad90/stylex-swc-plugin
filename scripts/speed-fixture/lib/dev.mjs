@@ -3,8 +3,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withDevServer } from '../../turbopack-probes/lib/next.mjs';
+import { missingMarkers } from '../application.mjs';
 import { READY_FILE, commandOf } from '../setup.mjs';
-import { clearOutput } from './output.mjs';
+import { prepareLeg } from './prepare.mjs';
 import { summarize } from './statistics.mjs';
 
 const LOAD_TIMEOUT_MS = 600_000;
@@ -126,11 +127,42 @@ async function timeEdits(application, page) {
   return { styleEditMs: median('styleEditMs'), unstyledMs: median('unstyledMs') };
 }
 
-/** A dev server with no cache, one route, and some edits of one module. */
-export async function measureDev(application, leg, monitor) {
-  const { appDir, browser, install, route } = application;
+/** Compiles each route, as a long dev session does. The page of the edits stays open. */
+async function compileRoutes(url, paths) {
+  for (const path of paths) {
+    const response = await fetch(url + path, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) });
 
-  clearOutput(application, leg);
+    if (!response.ok) throw new Error(`${path} answered with status ${response.status}.`);
+
+    // The answer is complete only after the server rendered the route.
+    await response.text();
+  }
+}
+
+/** Checks that the page has the rules of each module, and not only of its own route. */
+async function assertFullSheet(page, markers) {
+  const css = await page.evaluate(() =>
+    [...document.styleSheets]
+      .flatMap(sheet => [...sheet.cssRules].map(rule => rule.cssText))
+      .join('\n')
+  );
+  const missing = missingMarkers(css, markers);
+
+  if (missing.length > 0) {
+    throw new Error(
+      `The sheet of dev has no rule for ${missing.length} modules, for example ${missing[0]}.`
+    );
+  }
+}
+
+/**
+ * A dev server with no cache, one route, and some edits of one module. Then the same
+ * edits again after each route is compiled, so that the sheet has all modules.
+ */
+export async function measureDev(application, leg, monitor) {
+  const { appDir, browser, install, route, routePaths, markers } = application;
+
+  prepareLeg(application, leg);
 
   return withDevServer(
     install,
@@ -145,12 +177,24 @@ export async function measureDev(application, leg, monitor) {
 
       try {
         const edits = await timeEdits(application, page);
+        const devMemory = monitor.peakMemory(pid);
+
+        monitor.endPhase();
+        await compileRoutes(url, routePaths);
+        monitor.endPhase();
+
+        const allRoutes = await timeEdits(application, page);
+
+        await assertFullSheet(page, markers());
 
         return {
           devStartMs,
           firstLoadMs,
           ...edits,
-          devMemory: monitor.peakMemory(pid),
+          devMemory,
+          allRoutesEditMs: allRoutes.styleEditMs,
+          allRoutesUnstyledMs: allRoutes.unstyledMs,
+          allRoutesMemory: monitor.peakMemory(pid),
         };
       } finally {
         await page.close();

@@ -5,7 +5,15 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after as afterAll, describe, it } from 'node:test';
@@ -18,12 +26,14 @@ import {
   createApplication,
   editMarkerOf,
   editModule,
+  missingMarkers,
 } from './application.mjs';
-import { missingMarkers } from './lib/build.mjs';
 import { compareProcesses, parseProcesses, worstLoad } from './lib/monitor.mjs';
 import { parseCommand } from './lib/options.mjs';
-import { formatReport } from './lib/report.mjs';
+import { prepareLeg } from './lib/prepare.mjs';
+import { formatGate, formatReport } from './lib/report.mjs';
 import { summarize } from './lib/statistics.mjs';
+import { LEGS, distDirOf } from './setup.mjs';
 
 const stylexModules = files =>
   Object.entries(files).filter(([, text]) => text.includes("from '@stylexjs/stylex'"));
@@ -45,6 +55,12 @@ const parse = text => parseCommand(text.split(' ').filter(Boolean));
 const row = (pid, parent, group, cpu) => ({ pid, parent, group, cpu, memory: 0 });
 
 const buildRun = (leg, coldBuildMs, buildMemory) => ({ leg, values: { coldBuildMs, buildMemory } });
+
+/** A run in which each measure of the speed gate has the same value. */
+const gateRun = (leg, time) => ({
+  leg,
+  values: { coldBuildMs: time, warmBuildMs: time, styleEditMs: time, allRoutesEditMs: time },
+});
 
 void describe('createApplication', () => {
   void it('gives the same files for the same seed, and other files for another seed', () => {
@@ -167,11 +183,11 @@ void describe('parseCommand', () => {
     });
   });
 
-  void it('measures both legs five times by default', () => {
+  void it('measures each leg five times by default', () => {
     assert.deepEqual(parse('measure --next 16.5.3'), {
       command: 'measure',
       version: '16.5.3',
-      legs: ['webpack', 'postcss'],
+      legs: ['webpack', 'postcss', 'carrier'],
       runs: 5,
       modules: 5_000,
       seed: 1,
@@ -195,7 +211,7 @@ void describe('parseCommand', () => {
     ['generate', /--out is missing/],
     ['measure', /--next is missing/],
     ['measure --next ^16', /version or a dist-tag/],
-    ['measure --next 16 --leg rspack', /webpack, postcss. Got "rspack"/],
+    ['measure --next 16 --leg rspack', /webpack, postcss, carrier. Got "rspack"/],
     ['measure --next 16 --runs 1', /--runs must be an integer from 2 to/],
     ['measure --next 16 --runs x', /--runs must be an integer from 2 to/],
     ['generate --out /tmp/app --modules 1e3', /--modules must be an integer/],
@@ -293,6 +309,79 @@ void describe('report', () => {
       '| Cold build | 85.00 s (80.00 to 90.00) | 12.34 s (12.34 to 12.34) |',
       '| Peak memory of a build | 2.00 GiB (1.00 to 3.00) | 1.00 GiB (1.00 to 1.00) |',
     ]);
+  });
+});
+
+void describe('formatGate', () => {
+  const others = [
+    gateRun('webpack', 90),
+    gateRun('webpack', 80),
+    gateRun('postcss', 50),
+    gateRun('postcss', 40),
+  ];
+
+  void it('is green if each range is below the ranges of the other legs', () => {
+    const gate = formatGate([...others, gateRun('carrier', 30), gateRun('carrier', 39)]);
+
+    assert.match(gate, /^Speed gate: green$/m);
+    assert.doesNotMatch(gate, /not faster/);
+  });
+
+  void it('is red if two ranges overlap or touch, and names the measure and the leg', () => {
+    for (const slowest of [40, 45, 60]) {
+      const gate = formatGate([...others, gateRun('carrier', 30), gateRun('carrier', slowest)]);
+
+      assert.match(gate, /^Speed gate: red$/m);
+      assert.match(gate, /^- Cold build: faster than webpack, not faster than postcss$/m);
+    }
+  });
+
+  void it('is red if one measure of four is slow', () => {
+    const slowEdit = gateRun('carrier', 10);
+
+    slowEdit.values.styleEditMs = 1_000;
+
+    const gate = formatGate([...others, slowEdit]);
+
+    assert.match(gate, /^Speed gate: red$/m);
+    assert.equal(gate.match(/not faster/g).length, 2);
+  });
+
+  void it('gives no verdict if a leg or a measure is absent', () => {
+    assert.equal(formatGate([]), undefined);
+    assert.equal(formatGate(others), undefined);
+    assert.equal(formatGate([gateRun('webpack', 90), gateRun('carrier', 1)]), undefined);
+    assert.equal(formatGate([...others, buildRun('carrier', 1, 1)]), undefined);
+  });
+});
+
+void describe('prepareLeg', () => {
+  const appDir = mkdtempSync(path.join(tmpdir(), 'prepare-leg-'));
+  const postcssConfig = path.join(appDir, 'postcss.config.mjs');
+
+  afterAll(() => rmSync(appDir, { recursive: true, force: true }));
+
+  void it('removes the PostCSS config only for the carrier leg, in each order of the legs', () => {
+    for (const leg of ['carrier', 'postcss', 'webpack', 'postcss', 'carrier', 'carrier']) {
+      prepareLeg({ appDir }, leg);
+      assert.equal(existsSync(postcssConfig), leg !== 'carrier', leg);
+    }
+  });
+
+  void it('removes the output and the generated files, and keeps the output of other legs', () => {
+    const legs = Object.keys(LEGS);
+
+    for (const dir of [...legs.map(distDirOf), '.stylexswc']) {
+      mkdirSync(path.join(appDir, dir, 'cache'), { recursive: true });
+    }
+
+    prepareLeg({ appDir }, 'carrier');
+
+    assert.ok(!existsSync(path.join(appDir, '.stylexswc')));
+    assert.deepEqual(
+      legs.filter(leg => existsSync(path.join(appDir, distDirOf(leg)))),
+      ['webpack', 'postcss']
+    );
   });
 });
 

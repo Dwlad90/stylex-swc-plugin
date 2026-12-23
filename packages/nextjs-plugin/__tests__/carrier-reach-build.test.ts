@@ -4,7 +4,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
-import { BUILD_TEST_TIMEOUT, buildProject, serveProject } from './build-project';
+import { BUILD_TEST_TIMEOUT, assertBuilt, buildProject, serveProject } from './build-project';
 import type { BuildResult } from './build-project';
 import { BASE, emittedCss, marksIn, styled } from './carrier-project';
 import { LOG_COMPILES, compilerRuns, takeLog } from './compile-log';
@@ -13,12 +13,6 @@ const settings = (values: Settings): string => JSON.stringify(values);
 
 const manifest = (name: string, more: object = {}): string =>
   JSON.stringify({ name, version: '1.0.0', ...more });
-
-function assertBuilt({ succeeded, output }: BuildResult): void {
-  if (!succeeded) {
-    throw new Error(output);
-  }
-}
 
 /** How many times a text is in the output of a build. */
 const count = (output: string, text: string): number => output.split(text).length - 1;

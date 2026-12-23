@@ -4,12 +4,15 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type { BuildEnvironment, BuildResult } from './build-project';
+import { assertBuilt } from './build-project';
+import type { BuildOptions, BuildResult } from './build-project';
 
 const PRELOAD = pathToFileURL(path.join(__dirname, '__fixtures__', 'log-compiles.mjs')).href;
 
-/** A build with this environment writes the log. */
-export const LOG_COMPILES: BuildEnvironment = { NODE_OPTIONS: `--import ${PRELOAD}` };
+/** A build with these options writes the log. */
+export const LOG_COMPILES: BuildOptions = {
+  environment: { NODE_OPTIONS: `--import ${PRELOAD}` },
+};
 
 /** One line of the log. See `log-compiles.mjs`. */
 export interface LogEntry {
@@ -19,12 +22,10 @@ export interface LogEntry {
 }
 
 /** Reads and removes the log of a good build, so that the next build starts a new one. */
-export function takeLog({ projectDir, succeeded, output }: BuildResult): LogEntry[] {
-  if (!succeeded) {
-    throw new Error(output);
-  }
+export function takeLog(result: BuildResult): LogEntry[] {
+  assertBuilt(result);
 
-  const file = path.join(projectDir, 'compiles.log');
+  const file = path.join(result.projectDir, 'compiles.log');
   const lines = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [];
 
   rmSync(file, { force: true });

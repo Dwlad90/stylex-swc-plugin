@@ -36,9 +36,13 @@ _Avoid_: output path, css entry
 
 **Turbopack entry**:
 The separate `turbopack` export, served by a loader from
-[@stylexswc/turbopack-plugin](../turbopack-plugin/CONTEXT.md). Turbopack reads a
-rule list as alternatives rather than as a chain, so the loader is added to
-every item, and `loaderOrder: 'first'` means last in the array.
+[@stylexswc/turbopack-plugin](../turbopack-plugin/CONTEXT.md). Turbopack applies
+every rule that matches, in order, and does not select one of them. A `type`
+stops the rules after it. The StyleX loader is therefore placed so that it runs
+one time on a module, on the side that `loaderOrder` asks for: in the rule of the
+user if that rule always applies and has the correct place, and in a separate
+rule in other cases. In one rule, loaders run from right to left, so there
+`loaderOrder: 'first'` means last in the array.
 _Avoid_: turbo mode, alternative build
 
 **PostCSS setup**, **carrier setup**:
@@ -51,7 +55,7 @@ complete: its config is here, and the loader that writes the CSS is not. Its
 config wrapper returns a function, because only a function gets the Next.js
 phase, and the phase selects the
 [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
-`next build --debug-prerender` sets it to `development`. Turbopack applies every
-rule that matches, in the order of the config, so the StyleX rule of this setup
-is separate and comes first. It thus reads the source that the user wrote.
+`next build --debug-prerender` sets it to `development`. The StyleX rule of the
+carrier setup is always separate and comes first, so it reads the source that
+the user wrote.
 _Avoid_: carrier mode, extraction mode

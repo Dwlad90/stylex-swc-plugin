@@ -6,10 +6,8 @@ import type {
   TurbopackLoaderOptions,
 } from 'next/dist/server/config-shared';
 
-import withStyleX from '../../../src/turbopack';
-
 /** The loader that writes its runs to the file that the test reads. */
-const countingLoader = (
+export const countingLoader = (
   count: string,
   options: TurbopackLoaderOptions = {}
 ): TurbopackLoaderItem => ({
@@ -23,30 +21,8 @@ const countRuns = (loader: TurbopackLoaderItem): TurbopackLoaderItem =>
     ? countingLoader('stylex', loader.options)
     : loader;
 
-export default (phase: string): NextConfig => {
-  const config = withStyleX({
-    cssExtraction: 'carrier',
-    stylexImports: [{ from: '@acme/design.system', as: 'acmeStyles' }],
-    rsOptions: { dev: false, runtimeInjection: false },
-  })({
-    turbopack: {
-      root: path.join(__dirname, '../../../../..'),
-      resolveAlias: {
-        '@stylexjs/stylex': './stylex-runtime.js',
-        '@acme/design.system': './stylex-runtime.js',
-      },
-      rules: {
-        // The glob of the StyleX rule, so the two rules are in one list.
-        '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}': {
-          condition: { path: /selected\.mjs$/ },
-          loaders: [countingLoader('user-same-glob')],
-        },
-        'selected.*': { loaders: [countingLoader('user-other-glob')] },
-        '*.mjs': { loaders: [countingLoader('user')] },
-      },
-    },
-  })(phase);
-
+/** Counts the runs of the StyleX loader in each rule of a config. */
+export function countStyleXRuns(config: NextConfig): NextConfig {
   for (const rule of Object.values(config.turbopack?.rules ?? {})) {
     for (const item of [rule].flat()) {
       if (typeof item === 'object' && 'loaders' in item) {
@@ -56,4 +32,13 @@ export default (phase: string): NextConfig => {
   }
 
   return config;
+}
+
+/** The Turbopack options that each project needs. */
+export const turbopackOptions = {
+  root: path.join(__dirname, '../../../../..'),
+  resolveAlias: {
+    '@stylexjs/stylex': './stylex-runtime.js',
+    '@acme/design.system': './stylex-runtime.js',
+  },
 };

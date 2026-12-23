@@ -84,7 +84,8 @@ _Avoid_: CSS loader, sheet plugin
 The compile results on disk, in `cache/stylexswc/compile` of the Next.js output
 directory. In a build, the loader, the rules variant and each context
 (server, client, edge) read one result, so the compiler runs one time for each
-module. A lock file makes the other loaders wait. An entry is not used if a token
-file or a package that it depends on has a new name. It is an optimization only:
-without it, the output is the same.
+module. A lock file makes the other loaders wait. It has the number of the
+process that made it, so the next build does not wait for a process that
+stopped. An entry is not used if a token file or a package that it depends on
+has a new name. It is an optimization only: without it, the output is the same.
 _Avoid_: compile cache, store, registry

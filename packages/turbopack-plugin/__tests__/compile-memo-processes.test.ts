@@ -69,12 +69,7 @@ test('processes that ask for the same modules at one time share the results', as
 
   expect(reports.flatMap(({ wrong }) => wrong)).toEqual([]);
 
-  // Exactly one compile for each module is usual. On a busy machine, a process can
-  // stop for longer than the life of its lock, and a second one then compiles too.
-  const compiles = reports.reduce((sum, report) => sum + report.compiles, 0);
-
-  expect(compiles).toBeGreaterThanOrEqual(MODULE_COUNT);
-  expect(compiles).toBeLessThan(MODULE_COUNT * 1.5);
+  expect(reports.reduce((sum, report) => sum + report.compiles, 0)).toBe(MODULE_COUNT);
 
   // No lock and no temporary file stays.
   const files = readdirSync(path.join(distDir, 'cache', 'stylexswc', 'compile'));

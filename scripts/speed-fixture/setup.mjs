@@ -10,6 +10,12 @@ export const LEGS = {
   carrier: ['--turbopack'],
 };
 
+/**
+ * Tells whether the dev server can compile all routes of the application. The webpack
+ * dev server needs more time for each further route: 100 seconds for the first 18 of 50.
+ */
+export const canCompileAllRoutes = leg => leg !== 'webpack';
+
 /** The output directory of a leg. The legs thus share no cache. */
 export const distDirOf = leg => `.next-${leg}`;
 
@@ -65,9 +71,6 @@ const withStyleX = await plugins[process.env.SPEED_LEG]();
 export default withStyleX({
   distDir: process.env.SPEED_DIST_DIR,
   transpilePackages: ['@speed/ui'],
-  // With webpack, Next.js drops a route that no browser shows for one minute, and its
-  // styles with it. The edits after all routes are compiled need each route.
-  onDemandEntries: { maxInactiveAge: 3_600_000, pagesBufferLength: 1_000 },
   // The type check takes the same time in each leg. It would only hide the
   // difference between them.
   typescript: { ignoreBuildErrors: true },

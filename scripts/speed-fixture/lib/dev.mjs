@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { withDevServer } from '../../turbopack-probes/lib/next.mjs';
 import { missingMarkers } from '../application.mjs';
-import { READY_FILE, commandOf } from '../setup.mjs';
+import { READY_FILE, canCompileAllRoutes, commandOf } from '../setup.mjs';
 import { prepareLeg } from './prepare.mjs';
 import { summarize } from './statistics.mjs';
 
@@ -155,12 +155,26 @@ async function assertFullSheet(page, markers) {
   }
 }
 
-/**
- * A dev server with no cache, one route, and some edits of one module. Then the same
- * edits again after each route is compiled, so that the sheet has all modules.
- */
+/** The same edits again after each route is compiled, so that the sheet has all modules. */
+async function measureAllRoutes({ url, pid, page }, application, monitor) {
+  monitor.endPhase();
+  await compileRoutes(url, application.routePaths);
+  monitor.endPhase();
+
+  const { styleEditMs, unstyledMs } = await timeEdits(application, page);
+
+  await assertFullSheet(page, application.markers());
+
+  return {
+    allRoutesEditMs: styleEditMs,
+    allRoutesUnstyledMs: unstyledMs,
+    allRoutesMemory: monitor.peakMemory(pid),
+  };
+}
+
+/** A dev server with no cache, one route, and some edits of one module. */
 export async function measureDev(application, leg, monitor) {
-  const { appDir, browser, install, route, routePaths, markers } = application;
+  const { appDir, browser, install, route } = application;
 
   prepareLeg(application, leg);
 
@@ -178,24 +192,11 @@ export async function measureDev(application, leg, monitor) {
       try {
         const edits = await timeEdits(application, page);
         const devMemory = monitor.peakMemory(pid);
+        const allRoutes = canCompileAllRoutes(leg)
+          ? await measureAllRoutes({ url, pid, page }, application, monitor)
+          : {};
 
-        monitor.endPhase();
-        await compileRoutes(url, routePaths);
-        monitor.endPhase();
-
-        const allRoutes = await timeEdits(application, page);
-
-        await assertFullSheet(page, markers());
-
-        return {
-          devStartMs,
-          firstLoadMs,
-          ...edits,
-          devMemory,
-          allRoutesEditMs: allRoutes.styleEditMs,
-          allRoutesUnstyledMs: allRoutes.unstyledMs,
-          allRoutesMemory: monitor.peakMemory(pid),
-        };
+        return { devStartMs, firstLoadMs, ...edits, devMemory, ...allRoutes };
       } finally {
         await page.close();
       }

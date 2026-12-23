@@ -85,13 +85,15 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
 
 The two edit times and the memory of dev are measured two times: after one route is
 open, and again after the server compiled each route. The second time, the page must
-have the rule of each module, so the sheet of dev has its full size.
+have the rule of each module, so the sheet of dev has its full size. The `webpack` leg
+does not do the second part, because its dev server takes too long for 50 routes.
 
 ## The speed gate
 
 If all three legs are measured on a quiet machine, the command prints a verdict. It is green if the
 `carrier` leg is faster than each other leg in the cold build, in the warm build and
-in both style edits. A leg is faster only if its slowest run is faster than the fastest
+in the style edit. After each route is compiled, the edit must be faster than with the
+`postcss` leg. A leg is faster only if its slowest run is faster than the fastest
 run of the other leg.
 
 ## A quiet machine

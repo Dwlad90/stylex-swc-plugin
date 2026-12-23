@@ -1,6 +1,6 @@
 /** Turns the values of all runs into one Markdown table. */
 
-import { LEGS } from '../setup.mjs';
+import { LEGS, canCompileAllRoutes } from '../setup.mjs';
 import { summarize } from './statistics.mjs';
 
 const seconds = value => (value / 1000).toFixed(2);
@@ -33,8 +33,15 @@ const MEASURES = {
 /** The leg that the speed gate is for. */
 const GATED_LEG = 'carrier';
 
-/** The measures in which that leg must be faster than each other leg. */
-const GATED_MEASURES = ['coldBuildMs', 'warmBuildMs', 'styleEditMs', 'allRoutesEditMs'];
+const OTHER_LEGS = Object.keys(LEGS).filter(leg => leg !== GATED_LEG);
+
+/** The measures of the gate, and the legs that the gated leg must be faster than. */
+const GATED_MEASURES = Object.entries({
+  coldBuildMs: OTHER_LEGS,
+  warmBuildMs: OTHER_LEGS,
+  styleEditMs: OTHER_LEGS,
+  allRoutesEditMs: OTHER_LEGS.filter(canCompileAllRoutes),
+});
 
 /** The values of one measure in all runs of a leg. */
 const valuesOf = (runs, leg, name) =>
@@ -76,20 +83,21 @@ export function formatReport(runs) {
  * @returns {string | undefined} Nothing if a leg or a measure of the gate is absent.
  */
 export function formatGate(runs) {
-  const others = Object.keys(LEGS).filter(leg => leg !== GATED_LEG);
-  const isComplete = GATED_MEASURES.every(name =>
-    Object.keys(LEGS).every(leg => valuesOf(runs, leg, name).length > 0)
+  const isComplete = GATED_MEASURES.every(([name, others]) =>
+    [GATED_LEG, ...others].every(leg => valuesOf(runs, leg, name).length > 0)
   );
 
   if (!isComplete) return undefined;
 
   const isFaster = (name, other) =>
     summarize(valuesOf(runs, GATED_LEG, name)).max < summarize(valuesOf(runs, other, name)).min;
-  const isGreen = GATED_MEASURES.every(name => others.every(other => isFaster(name, other)));
+  const isGreen = GATED_MEASURES.every(([name, others]) =>
+    others.every(other => isFaster(name, other))
+  );
 
   return [
     `Speed gate: ${isGreen ? 'green' : 'red'}`,
-    ...GATED_MEASURES.map(name => {
+    ...GATED_MEASURES.map(([name, others]) => {
       const verdicts = others.map(
         other => `${isFaster(name, other) ? 'faster' : 'not faster'} than ${other}`
       );

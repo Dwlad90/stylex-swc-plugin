@@ -35,6 +35,13 @@ export const VIRTUAL_ENTRYPOINT_CSS_PATTERN = /[\\/]stylex\.css$/;
 export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN = /stylex-virtual\.css/;
 
 /**
+ * The compiler options that a plugin sets if the user does not, and that change
+ * the sheet. The webpack and Rspack plugins and the carrier setup of Turbopack
+ * read this one value, so a project gets the same sheet from each of them.
+ */
+export const DEFAULT_SHEET_RS_OPTIONS = { enableFontSizePxToRem: true } as const;
+
+/**
  * Every file extension that the StyleX loader transforms.
  *
  * This list is the one source for the set. A plugin that matches on a path

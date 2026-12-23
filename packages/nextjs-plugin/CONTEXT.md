@@ -58,5 +58,7 @@ phase, and the phase selects the
 [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
 `next build --debug-prerender` sets it to `development`. The StyleX rule of the
 carrier setup is always separate and comes first, so it reads the source that
-the user wrote.
+the user wrote. The carrier setup gives the same sheet as the webpack plugin, so
+`enableFontSizePxToRem` is on by default, as it is there. In the PostCSS setup it
+is off by default.
 _Avoid_: carrier mode, extraction mode

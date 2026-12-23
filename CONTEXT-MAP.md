@@ -98,8 +98,8 @@ layering between crates is in [Project Structure](./guidelines/STRUCTURE.md).
 - **nextjs-plugin** ([CONTEXT.md](./packages/nextjs-plugin/CONTEXT.md)) -- the
   Next.js config wrapper, and the App Router's three-compiler problem.
 - **turbopack-plugin**
-  ([CONTEXT.md](./packages/turbopack-plugin/CONTEXT.md)) -- a bare Turbopack
-  loader; extraction happens elsewhere.
+  ([CONTEXT.md](./packages/turbopack-plugin/CONTEXT.md)) -- the Turbopack
+  loaders; PostCSS makes the stylesheet, or a loader on the carrier does.
 - **postcss-plugin** ([CONTEXT.md](./packages/postcss-plugin/CONTEXT.md)) --
   extraction driven from the CSS side, finding its own source files.
 - **rollup-plugin** ([CONTEXT.md](./packages/rollup-plugin/CONTEXT.md)) --

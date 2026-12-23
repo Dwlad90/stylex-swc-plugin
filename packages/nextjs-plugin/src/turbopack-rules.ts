@@ -20,10 +20,14 @@ type Rules = Record<string, TurbopackRuleConfigCollection>;
 type LoaderOrder = 'first' | 'last';
 
 export const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
+export const RULES_VARIANT_LOADER_PATH = '@stylexswc/turbopack-plugin/rules-variant-loader';
+export const CARRIER_LOADER_PATH = '@stylexswc/turbopack-plugin/carrier-loader';
 
-/** Tells whether a loader entry is the StyleX loader, in either of its forms. */
+const STYLEX_LOADER_PATHS = new Set([LOADER_PATH, RULES_VARIANT_LOADER_PATH, CARRIER_LOADER_PATH]);
+
+/** Tells whether a loader entry is a loader of this plugin, in either of its forms. */
 const isStyleXLoader = (loader: TurbopackLoaderItem): boolean =>
-  typeof loader === 'string' ? loader === LOADER_PATH : loader.loader === LOADER_PATH;
+  STYLEX_LOADER_PATHS.has(typeof loader === 'string' ? loader : loader.loader);
 
 /**
  * A list item can be a loader name, or a loader with options, or a full rule.

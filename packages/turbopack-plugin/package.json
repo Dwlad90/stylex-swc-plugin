@@ -28,6 +28,11 @@
       "import": "./dist/carrier-loader.js",
       "require": "./dist/carrier-loader.js"
     },
+    "./pages-app-loader": {
+      "types": "./dist/pages-app-loader.d.ts",
+      "import": "./dist/pages-app-loader.js",
+      "require": "./dist/pages-app-loader.js"
+    },
     "./carrier-setup": {
       "types": "./dist/carrier-setup.d.ts",
       "import": "./dist/carrier-setup.js",

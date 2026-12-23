@@ -114,3 +114,11 @@ of the variables and often does not use the import. Turbopack then drops the
 import and runs no loader on the file. In dev, the carrier loader thus compiles
 each token file that the ledger names. An edit of a token file runs the carrier
 loader and not each module that imports the file. _Avoid_: theme file, vars file
+
+**Stylesheet refresh**:
+The code that the plugin adds to `pages/_app` in dev. It requests each stylesheet of
+the page again after the start, and replaces one that has new rules. Without it, the
+first load of a page in the Pages Router has no styles: Turbopack writes the
+stylesheet before all modules are in the rule ledger, and Next.js sends only the
+changes that come after the browser connects. The App Router does not need it.
+_Avoid_: live reload, polling, runtime injection

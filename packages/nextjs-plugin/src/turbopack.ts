@@ -58,21 +58,11 @@ const createStyleXLoader = (serializedOptions: string): TurbopackLoaderItem => (
 
 /** The setup in which `@stylexswc/postcss-plugin` makes the stylesheet. */
 const withPostcssSetup =
-  (pluginOptions: StyleXTurbopackOptions) =>
+  ({ rsOptions, stylexImports, loaderOrder = 'first' }: StyleXTurbopackOptions) =>
   (nextConfig: NextConfig = {}): NextConfig => {
-    // `loaderOrder` puts the loader in its place, so the loader itself does not
-    // need it. Next.js also refuses loader options that JSON cannot carry. The
-    // other names that stay out belong to the carrier setup.
-    const {
-      loaderOrder = 'first',
-      cssExtraction: _cssExtraction,
-      extractionPackages: _extractionPackages,
-      extractionRoots: _extractionRoots,
-      cleanBeforeBuild: _cleanBeforeBuild,
-      ...loaderOptions
-    } = pluginOptions;
-
-    const serializedOptions = serializeLoaderOptions(loaderOptions);
+    // Only the options that the loader reads. Turbopack runs each loader again
+    // when its options change, so a different option must not be here.
+    const serializedOptions = serializeLoaderOptions({ rsOptions, stylexImports });
 
     return {
       ...nextConfig,

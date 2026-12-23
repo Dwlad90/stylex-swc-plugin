@@ -535,7 +535,7 @@ describe('loader options that JSON cannot hold', () => {
   });
 
   test('drops a key whose value is a function, as JSON does', () => {
-    const rules = buildWithUnsupportedValue({ rsOptions: { dev: true }, transformCss: () => '' })();
+    const rules = buildWithUnsupportedValue({ rsOptions: { dev: true, test: () => '' } })();
 
     expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
   });

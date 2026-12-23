@@ -96,6 +96,8 @@ describe('the PostCSS setup', () => {
     const config = withStyleX({
       ...options,
       cssExtraction: 'postcss',
+      useCSSLayers: true,
+      carrierCss: 'missing.css',
       extractionPackages: ['ui'],
       extractionRoots: ['src/**/*.mdx'],
       cleanBeforeBuild: true,

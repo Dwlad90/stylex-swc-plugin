@@ -21,8 +21,8 @@ import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-impo
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
 import type { ImportLists } from './import-lists';
-import { cacheResolves, canRead, resolveImports, serverResolveOptions } from './resolve-imports';
-import type { ResolvedImport } from './resolve-imports';
+import { cacheResolves, canRead, importResolveOptions, resolveImports } from './resolve-imports';
+import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
 import type { StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf, errorMessage, limitConcurrency } from './utils';
 
@@ -36,6 +36,8 @@ export interface RulesGraphOptions {
   followedPackages: string[];
   /** The globs of the user that match no file. Each one gives a warning. */
   unusedGlobs: string[];
+  /** The export conditions that the Next.js config adds to the usual ones. */
+  extraConditions: string[];
 }
 
 type LoaderOfGraph = Pick<
@@ -63,6 +65,7 @@ interface Run extends FollowScope {
   readonly loader: LoaderOfGraph;
   readonly loaderOptions: GraphLoaderOptions;
   readonly importLists: ImportLists;
+  readonly resolveOptions: ImportResolveOptions;
   /** Runs a compile when there is a free place for it. */
   readonly whenFree: ReturnType<typeof limitConcurrency>;
 }
@@ -113,13 +116,14 @@ async function compile(
 
 /** Finds the files of the imports, for the browser and for the server. */
 async function findImportedFiles(
-  scope: FollowScope,
+  run: Run,
   context: Context,
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
-  const forBrowser = await resolveImports(context, specifiers);
+  const { browser, servers } = run.resolveOptions;
+  const forBrowser = await resolveImports(context, specifiers, browser);
   const serverSpecifiers = forBrowser
-    .filter(found => canHaveServerFile(context.resourcePath, found, scope))
+    .filter(found => canHaveServerFile(context.resourcePath, found, run))
     .map(({ specifier }) => specifier);
 
   if (serverSpecifiers.length === 0) {
@@ -127,9 +131,7 @@ async function findImportedFiles(
   }
 
   const forServer = await Promise.all(
-    serverResolveOptions(context.mode).map(options =>
-      resolveImports(context, serverSpecifiers, options)
-    )
+    servers.map(options => resolveImports(context, serverSpecifiers, options))
   );
 
   return [...forBrowser, ...forServer.flat()];
@@ -238,7 +240,7 @@ async function assertReadable(loader: LoaderOfGraph, root: string): Promise<void
 export async function rulesOfGraph(
   loader: LoaderOfGraph,
   loaderOptions: GraphLoaderOptions,
-  { roots, followedPackages, unusedGlobs }: RulesGraphOptions
+  { roots, followedPackages, unusedGlobs, extraConditions }: RulesGraphOptions
 ): Promise<Array<readonly StyleXRule[]>> {
   if (roots.length === 0) {
     throw new Error(
@@ -270,6 +272,7 @@ export async function rulesOfGraph(
     followedPackages: new Set(followedPackages),
     lookups: new Map(),
     importLists: openImportLists(loaderOptions),
+    resolveOptions: importResolveOptions(loader.mode, extraConditions),
     whenFree: limitConcurrency(MAX_COMPILES),
   };
   const rulesPerModule: Array<readonly StyleXRule[]> = [];

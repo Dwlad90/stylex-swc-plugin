@@ -409,7 +409,7 @@ test(
       'carrier',
       {
         'settings.json': settings({
-          transpilePackages: ['conditional', 'fields', 'mapped', 'edge'],
+          transpilePackages: ['conditional', 'fields', 'mapped', 'edge', 'kinds'],
         }),
         'app/layout.js': `${DEFAULT_CARRIER}\nexport default function L({ children }) { return <html><body>{children}</body></html>; }`,
         'app/page.js': "export { default } from 'conditional';",
@@ -417,6 +417,7 @@ test(
         'app/fields/page.js': "'use client';\nexport { default } from 'fields';",
         'app/mapped/page.js': "'use client';\nexport { default } from 'mapped';",
         'app/private/page.js': "'use client';\nexport { default } from '#private';",
+        'app/kinds/page.js': "'use client';\nexport { default } from 'kinds';",
         'app/edge/page.js': "export const runtime = 'edge';\nexport { default } from 'edge';",
         'app/edge-client/page.js':
           "import P from './client';\nexport const runtime = 'edge';\nexport default function Page() { return <P />; }",
@@ -463,10 +464,16 @@ test(
         'node_modules/edge/server.js': styled(9),
         'node_modules/edge/light.js': styled(10),
         'node_modules/edge/default.js': styled(11),
+        // An import never gets the file for `require`, also if the package names it first.
+        'node_modules/kinds/package.json': manifest('kinds', {
+          exports: { require: './required.js', import: './imported.js' },
+        }),
+        'node_modules/kinds/required.js': styled(12),
+        'node_modules/kinds/imported.js': styled(13),
       },
       async result => {
         assertBuilt(result);
-        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]);
         expect(result.output).not.toContain('absent.js');
 
         // The HTML has the class of the file that the server selected.
@@ -477,6 +484,41 @@ test(
             Promise.all(routes.map(route => zIndexOn(address, route)))
           )
         ).toEqual(['1', '3', '4', '8', '9', '10']);
+      }
+    );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
+// With `cacheComponents`, Next.js also uses the export condition `next-js`.
+test(
+  'a package with a different file for `cacheComponents` has the rules of that file',
+  async () => {
+    const nextOnly = (name: string, condition: string) =>
+      manifest(name, {
+        exports: { [condition]: { 'next-js': './next.js' }, default: './other.js' },
+      });
+
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'settings.json': settings({
+          cacheComponents: true,
+          transpilePackages: ['client', 'server'],
+        }),
+        'app/page.js': "export { default } from 'server';",
+        'app/client/page.js': "'use client';\nexport { default } from 'client';",
+        'node_modules/client/package.json': nextOnly('client', 'browser'),
+        'node_modules/client/next.js': styled(1),
+        'node_modules/client/other.js': styled(2),
+        'node_modules/server/package.json': nextOnly('server', 'react-server'),
+        'node_modules/server/next.js': styled(3),
+        'node_modules/server/other.js': styled(4),
+      },
+      result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
       }
     );
   },

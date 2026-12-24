@@ -148,6 +148,13 @@ function generate<T>(directories: readonly string[], write: () => T): T {
   }
 }
 
+/**
+ * Tells whether Next.js adds the export condition `next-js`. The option was in
+ * `experimental` before. Next.js still reads it there, and that value wins.
+ */
+const hasCacheComponents = ({ cacheComponents, experimental }: NextConfig): boolean =>
+  experimental?.cacheComponents ?? cacheComponents ?? false;
+
 export interface CarrierSetup {
   /** For the loader that compiles each module. */
   moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
@@ -231,6 +238,7 @@ export function resolveCarrierSetup(
         roots,
         followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
         unusedGlobs,
+        extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
       },
     },
   };

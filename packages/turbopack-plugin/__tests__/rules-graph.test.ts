@@ -109,6 +109,31 @@ describe('the rules graph', () => {
     expect(await collect({ 'page.js': '' })).toMatchObject({ marks: [], warnings: [] });
   });
 
+  test('searches with the conditions of each runtime, and with those of the config', async () => {
+    const searches = new Set<string>();
+
+    await collect(
+      { 'page.js': "import 'ui';" },
+      {
+        extraConditions: ['next-js'],
+        resolve: (_directory, _specifier, conditionNames = []) => {
+          searches.add(conditionNames.join(' '));
+
+          return undefined;
+        },
+      }
+    );
+
+    expect([...searches]).toEqual([
+      'browser import module production next-js',
+      'node import module production next-js',
+      'react-server node import module production next-js',
+      // Next.js does not add them for the edge runtime.
+      'edge-light browser import module production',
+      'react-server edge-light browser import module production',
+    ]);
+  });
+
   test('asks Turbopack one time for each specifier of a directory', async () => {
     const names = Array.from({ length: 50 }, (_value, index) => `m${index}`);
     const { marks, searches } = await collect({

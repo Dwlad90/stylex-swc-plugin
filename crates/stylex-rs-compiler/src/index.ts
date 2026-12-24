@@ -280,3 +280,17 @@ export function transform(
     inputSourceMap,
   });
 }
+
+// ── moduleImports ───────────────────────────────────────────────────
+
+/**
+ * Lists the modules that `source` imports: each static import, each re-export, and each
+ * dynamic import with a literal specifier. An import of a type is not in the list.
+ *
+ * For a module that does not use StyleX, this is the `imports` field of `transform`, for less
+ * work: there is no StyleX transform and no output code. A syntax error throws the same error
+ * as `transform`. There is no file filter, and `swcPlugins` do not run.
+ */
+export function moduleImports(filename: string, source: string): string[] {
+  return nativeBinding.moduleImports(filename, source);
+}

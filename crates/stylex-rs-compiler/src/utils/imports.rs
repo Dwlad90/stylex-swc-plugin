@@ -18,7 +18,7 @@ use swc_core::{
 /// with a literal specifier. It does not have a `require` call. The strip
 /// changes `import a = require('./a')` to such a call, so that form is not in
 /// the list.
-pub(crate) fn module_imports(program: &Program) -> Vec<String> {
+pub(crate) fn collect_imports(program: &Program) -> Vec<String> {
   let mut collector = ImportCollector::default();
   program.visit_with(&mut collector);
 

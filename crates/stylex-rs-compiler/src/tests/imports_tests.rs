@@ -3,36 +3,14 @@
 
 use std::{fmt::Write, path::Path};
 
-use swc_core::{
-  common::{FileName, GLOBALS, Globals, Mark, SourceMap},
-  ecma::ast::EsVersion,
-};
-use swc_ecma_parser::{Parser, StringInput, lexer::Lexer};
-
-use super::*;
-use crate::strip_types;
+use crate::read_imports;
 
 /// Reads the list the way the addon does: parse by file name, strip, collect.
 fn imports_of_file(path: &str, code: &str) -> Vec<String> {
-  let source_map = SourceMap::default();
-  let path = Path::new(path);
-  let file = source_map.new_source_file(FileName::Real(path.into()).into(), code.to_owned());
-
-  let mut parser = Parser::new_from(Lexer::new(
-    stylex_utils::swc::syntax_for_file(path),
-    EsVersion::latest(),
-    StringInput::from(&*file),
-    None,
-  ));
-
-  let program = match parser.parse_program() {
-    Ok(program) => program,
+  match read_imports(Path::new(path), code.to_owned()) {
+    Ok(imports) => imports,
     Err(error) => panic!("the test source must parse: {error:?}"),
-  };
-
-  GLOBALS.set(&Globals::default(), || {
-    module_imports(&strip_types(program, path, Mark::new(), Mark::new()))
-  })
+  }
 }
 
 fn imports_of(code: &str) -> Vec<String> {
@@ -288,4 +266,32 @@ fn reads_a_module_with_many_imports() {
   assert_eq!(imports.len(), COUNT * 2);
   assert_eq!(imports.first().map(String::as_str), Some("./static-0"));
   assert_eq!(imports.last().map(String::as_str), Some("./lazy-19999"));
+}
+
+#[test]
+fn reads_the_syntax_of_each_extension() {
+  let generic_arrow = "import './a'; const same = <T>(value: T) => value;";
+  let element = "import './a'; const page = <p>text</p>;";
+
+  for path in ["page.ts", "page.mts", "page.cts", "/dir/PAGE.TS"] {
+    assert_eq!(imports_of_file(path, generic_arrow), ["./a"], "{path}");
+  }
+  for path in [
+    "page.tsx", "page.js", "page.jsx", "page.mjs", "page.cjs", "page",
+  ] {
+    assert_eq!(imports_of_file(path, element), ["./a"], "{path}");
+  }
+}
+
+#[test]
+fn names_the_file_in_a_syntax_error() {
+  let message = match read_imports(Path::new("dir/page.ts"), "import {".to_owned()) {
+    Ok(imports) => panic!("the source has a syntax error, but gives {imports:?}"),
+    Err(error) => error.reason,
+  };
+
+  assert!(
+    message.starts_with("Failed to parse file `dir/page.ts`: "),
+    "{message}"
+  );
 }

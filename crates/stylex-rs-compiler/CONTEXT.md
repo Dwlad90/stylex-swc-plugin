@@ -16,7 +16,9 @@ The `imports` field of the transform result: the specifiers of the modules that
 the source imports, read after the import elision and before the StyleX
 transform. So it has no type-only import and no import that the transform adds.
 With `swcPlugins`, it describes the output of the plugins. It is absent when the
-file filter skips the file.
+file filter skips the file. `moduleImports` gives the same list without a StyleX
+transform and without output code, for a caller that knows that the module does
+not use StyleX. It does not run `swcPlugins` and has no file filter.
 _Avoid_: dependencies, dependency graph, module requests
 
 **Metadata tuple**:
@@ -95,10 +97,11 @@ _Avoid_: tree shaking, dead import removal, pruning
 The `#[global_allocator]` a published `.node` links, which is a property of the
 target rather than of the code. `swc_malloc` chooses one for six of the eight
 targets `napi.targets` lists and declines every musl target, so the addon names
-mimalloc itself for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`.
-`src/tests/allocator_tests.rs` holds the declaration to the published list, and
-the workspace manifest carries the measurement. Adding a musl target is a
-decision, not a copied line: mimalloc segfaulted on ARM64 musl before v2.0.5.
+mimalloc itself for `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`. `src/tests/allocator_tests.rs` holds the
+declaration to the published list, and the workspace manifest carries the
+measurement. Adding a musl target is a decision, not a copied line: mimalloc
+segfaulted on ARM64 musl before v2.0.5.
 _Avoid_: memory allocator setting, malloc flag, mimalloc feature
 
 **glibc floor**:

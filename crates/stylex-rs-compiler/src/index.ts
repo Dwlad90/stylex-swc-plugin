@@ -207,6 +207,26 @@ export function admitsJsx(filename: string): boolean {
  */
 const JAVASCRIPT_MODULE = /[^/\\]\.(?:jsx?|[mc]js)$/i;
 
+/** The first release with each option that the pass for the SWC plugins needs. */
+const OLDEST_SWC_CORE = '1.13.5';
+
+/**
+ * Loads `@swc/core`. An older release gives an error about its own options, which does not
+ * tell the user what to do.
+ */
+function loadSwcCore(): typeof import('@swc/core') {
+  // oxlint-disable-next-line typescript/no-require-imports
+  const swc = require('@swc/core') as typeof import('@swc/core');
+
+  if (swc.version.localeCompare(OLDEST_SWC_CORE, 'en', { numeric: true }) < 0) {
+    throw new Error(
+      `swcPlugins needs @swc/core ${OLDEST_SWC_CORE} or later. The installed version is ${swc.version}.`
+    );
+  }
+
+  return swc;
+}
+
 // ── transform ───────────────────────────────────────────────────────
 
 /**
@@ -231,9 +251,6 @@ export function transform(
   let inputSourceMap = options.inputSourceMap;
 
   if (options.swcPlugins?.length) {
-    // oxlint-disable-next-line typescript/no-require-imports
-    const swc = require('@swc/core');
-
     // Always request an external map: it chains `inputSourceMap` and the
     // plugins' own edits, so the positions handed to the native transform
     // keep describing the code it actually receives. The native transform
@@ -241,7 +258,7 @@ export function transform(
     // The intermediate map becomes the native transform's `orig`, and a
     // chained map keeps whatever `sourcesContent` it arrives with — so it has
     // to carry the authored text from here.
-    const result = swc.transformSync(transformedCode, {
+    const result = loadSwcCore().transformSync(transformedCode, {
       filename,
       sourceMaps: true,
       inlineSourcesContent: options.inlineSourcesContent ?? true,
@@ -258,7 +275,7 @@ export function transform(
           verbatimModuleSyntax: JAVASCRIPT_MODULE.test(filename),
         },
         // Without the attributes, `import data from './data.json'` fails in Node.js.
-        experimental: { plugins: options.swcPlugins, keepImportAttributes: true },
+        experimental: { plugins: options.swcPlugins, keepImportAssertions: true },
       },
     });
     transformedCode = result.code;

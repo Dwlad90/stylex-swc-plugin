@@ -73,16 +73,19 @@ describe('the swcPlugins pre-pass', () => {
   }
 
   const realSwc = require(swcCore) as {
+    version: string;
     transformSync: (code: string, options: PrePassOptions) => { code: string; map?: string };
   };
 
   /** Runs `transform` with a plugin list, and gives its code and the parser options of the pre-pass. */
   function transformWithPlugins(
     filename: string,
-    source = 'export const padding = 16;\n'
+    source = 'export const padding = 16;\n',
+    version = realSwc.version
   ): { code: string; parser: unknown } {
     const handed: PrePassOptions[] = [];
     const standIn = {
+      version,
       transformSync(code: string, options: PrePassOptions) {
         handed.push(options);
         const { plugins: _plugins, ...experimental } = options.jsc.experimental ?? {};
@@ -180,6 +183,16 @@ export default data;
     expect(code).toContain('<p>');
     expect(code).not.toContain('Label');
     expect(code).not.toContain('Props');
+  });
+
+  test.each(['1.13.5', '1.13.5-nightly-20250901', '1.100.0'])('accepts @swc/core %s', version => {
+    expect(() => transformWithPlugins('/abs/path/a.js', undefined, version)).not.toThrow();
+  });
+
+  test.each(['1.0.0', '1.9.3', '1.13.4'])('names the version that it needs with %s', version => {
+    expect(() => transformWithPlugins('/abs/path/a.js', undefined, version)).toThrow(
+      `swcPlugins needs @swc/core 1.13.5 or later. The installed version is ${version}.`
+    );
   });
 
   describe('with a real plugin', () => {

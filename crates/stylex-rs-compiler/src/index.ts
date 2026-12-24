@@ -200,6 +200,13 @@ export function admitsJsx(filename: string): boolean {
   return !TYPESCRIPT_WITHOUT_JSX.test(filename);
 }
 
+/**
+ * Finds a JavaScript module, by the same rule as the native transform
+ * (`is_javascript_input`). An import that such a module does not use is not a type, so the
+ * two passes keep it.
+ */
+const JAVASCRIPT_MODULE = /[^/\\]\.(?:jsx?|[mc]js)$/i;
+
 // ── transform ───────────────────────────────────────────────────────
 
 /**
@@ -242,6 +249,13 @@ export function transform(
       jsc: {
         parser: { syntax: 'typescript', tsx: admitsJsx(filename) },
         target: 'es2022',
+        // This pass must change only what the plugins change. By default, SWC also compiles
+        // JSX to `React.createElement`, but most modules do not import `React`. With the JSX
+        // kept, the import of a JSX runtime looks unused, and SWC would remove it.
+        transform: {
+          react: { runtime: 'preserve' },
+          verbatimModuleSyntax: JAVASCRIPT_MODULE.test(filename),
+        },
         experimental: { plugins: options.swcPlugins },
       },
     });

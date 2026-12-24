@@ -102,6 +102,7 @@
       "outputLogs": "errors-only"
     },
     "do:nothing": {
+      "dependsOn": ["^do:nothing"],
       "outputs": [],
       "outputLogs": "errors-only"
     },

@@ -373,6 +373,7 @@ describe('the rules that make the stylesheet in a build', () => {
       roots: [],
       followedPackages: ['ui', 'extra', '@scope/extra'],
       unusedGlobs: [],
+      extraConditions: [],
     });
     expect(loaderOptions(carrierConfig(options, nextConfig))).toEqual(
       loaderOptions(carrierConfig())
@@ -394,7 +395,18 @@ describe('the rules that make the stylesheet in a build', () => {
       roots: files.map(file => path.join(projectDir, file)),
       followedPackages: [],
       unusedGlobs: ['none/*.js'],
+      extraConditions: [],
     });
+  });
+
+  test.each<[NextConfig, string[]]>([
+    [{ cacheComponents: true }, ['next-js']],
+    [{ cacheComponents: false }, []],
+    // The old place of the option. Next.js still reads it, and it wins.
+    [{ experimental: { cacheComponents: true } }, ['next-js']],
+    [{ cacheComponents: true, experimental: { cacheComponents: false } }, []],
+  ])('give the condition of %j to the loader of the carrier', (nextConfig, extraConditions) => {
+    expect(graphOf({}, nextConfig)).toMatchObject({ extraConditions });
   });
 
   test('select the carrier by its full file name', () => {
@@ -422,7 +434,7 @@ describe('the rules that make the stylesheet in a build', () => {
 
     expect(carrierOptions(config)).toEqual({
       carrierPath: path.join(projectDir, 'carrier.css'),
-      graph: { roots: [], followedPackages: [], unusedGlobs: [] },
+      graph: { roots: [], followedPackages: [], unusedGlobs: [], extraConditions: [] },
       moduleLoader: loaderOptions(carrierConfig(config)),
       sheetOptions: {
         useLayers: { prefix: 'app' },

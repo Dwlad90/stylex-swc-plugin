@@ -26,7 +26,7 @@ export function writeFiles(directory: string, files: Record<string, string>): vo
 
 /**
  * Gives the absolute path of an import, or `undefined` if there is no such file.
- * It has the export conditions if the search is for the server.
+ * `conditionNames` tells which runtime the search is for.
  */
 export type Resolve = (
   directory: string,
@@ -68,6 +68,7 @@ export async function runRulesGraph({
   options,
   followedPackages = [],
   unusedGlobs = [],
+  extraConditions = [],
   resolve = resolveRelative,
   isInRoot = () => true,
 }: Run): Promise<CollectedGraph> {
@@ -97,7 +98,7 @@ export async function runRulesGraph({
   const rules = await rulesOfGraph(
     context as unknown as Parameters<typeof rulesOfGraph>[0],
     { transport: 'graph', rsOptions: { dev: false }, ...options },
-    { roots, followedPackages, unusedGlobs }
+    { roots, followedPackages, unusedGlobs, extraConditions }
   );
 
   return {

@@ -13,6 +13,7 @@ export interface Settings {
   /** With `webpack`, the config has the webpack plugin. The default is `turbopack`. */
   bundler?: Bundler;
   aliases?: Record<string, string[]>;
+  cacheComponents?: boolean;
   cleanBeforeBuild?: boolean;
   extractionPackages?: string[];
   extractionRoots?: string[];
@@ -50,6 +51,7 @@ const nextConfig: NextConfig = {
     turbopackFileSystemCacheForBuild: settings.turbopackCache ?? true,
     turbopackPluginRuntimeStrategy: settings.loaderRuntime,
   },
+  cacheComponents: settings.cacheComponents,
   pageExtensions: settings.pageExtensions,
   transpilePackages: settings.transpilePackages,
   typescript: { ignoreBuildErrors: true },

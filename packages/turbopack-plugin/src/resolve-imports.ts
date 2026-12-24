@@ -12,26 +12,50 @@ export interface ResolvedImport {
 
 type ResolveOptions = Parameters<LoaderContext<unknown>['getResolve']>[0];
 
+/** How Next.js finds the file of an `import` in JavaScript. */
+export interface ImportResolveOptions {
+  browser: ResolveOptions;
+  /**
+   * In Node.js and in the edge runtime, each time for the HTML and for the server
+   * components. A package can have a different file for each of the four.
+   */
+  servers: ResolveOptions[];
+}
+
 /**
- * How Next.js finds a file for the server: in Node.js and in the edge runtime, each
- * time for the HTML and for the server components. A package can have a different
- * file for each of the four.
+ * Makes the options for each runtime, because the usual search of a stylesheet loader
+ * is not the one of JavaScript: it also accepts the condition `require`. A package that
+ * names `require` before `import` would then give a file that the browser does not get.
  *
- * A loader of a stylesheet always finds the file for the browser. These lists replace
- * the conditions and the fields of the browser. The edge runtime keeps the fields.
+ * The loader has the fields of the browser. The options for Node.js replace them. The
+ * edge runtime keeps them.
+ *
+ * @param extraConditions - The conditions that the Next.js config adds. A list of
+ *   conditions replaces the usual one, so it must have them. Next.js does not add them
+ *   for the edge runtime.
  */
-export const serverResolveOptions = (mode: string): ResolveOptions[] => {
+export function importResolveOptions(
+  mode: string,
+  extraConditions: readonly string[]
+): ImportResolveOptions {
   const shared = ['import', 'module', mode];
   const runtimes = [
-    { conditionNames: ['node', ...shared], mainFields: ['module', 'main'], aliasFields: [] },
+    {
+      conditionNames: ['node', ...shared, ...extraConditions],
+      mainFields: ['module', 'main'],
+      aliasFields: [],
+    },
     { conditionNames: ['edge-light', 'browser', ...shared] },
   ];
 
-  return runtimes.flatMap(options => [
-    options,
-    { ...options, conditionNames: ['react-server', ...options.conditionNames] },
-  ]);
-};
+  return {
+    browser: { conditionNames: ['browser', ...shared, ...extraConditions] },
+    servers: runtimes.flatMap(options => [
+      options,
+      { ...options, conditionNames: ['react-server', ...options.conditionNames] },
+    ]),
+  };
+}
 
 /**
  * How the compiler finds a token file: the conditions and the fields of `RESOLVER` in the
@@ -74,7 +98,7 @@ export function cacheResolves({ getResolve }: { getResolve: GetResolve }): GetRe
 }
 
 /**
- * Finds the file of each import. With no options, it is the file for the browser.
+ * Finds the file of each import.
  *
  * Turbopack records each call of `resolve`. If a file moves, for example from
  * `tokens.stylex.js` to `tokens.stylex.ts`, it runs the loader again.
@@ -82,7 +106,7 @@ export function cacheResolves({ getResolve }: { getResolve: GetResolve }): GetRe
 export async function resolveImports(
   loader: Pick<LoaderContext<unknown>, 'context' | 'getResolve'>,
   specifiers: readonly string[],
-  options?: ResolveOptions
+  options: ResolveOptions
 ): Promise<ResolvedImport[]> {
   const resolve = loader.getResolve(options);
 

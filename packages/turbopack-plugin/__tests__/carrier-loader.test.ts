@@ -45,7 +45,7 @@ function runLoader(resourcePath = carrierPath): Promise<string> {
       carrierPath,
       sheetOptions: {},
       moduleLoader: { transport: 'graph' as const, rsOptions: { dev: false } },
-      graph: { roots: [page], followedPackages: [], unusedGlobs: [] },
+      graph: { roots: [page], followedPackages: [], unusedGlobs: [], extraConditions: [] },
     }),
   };
 

@@ -50,12 +50,13 @@ permissions:
 #
 #   build-public-packages  25 min   slowest  8.9
 #   basic-checks           10 min   slowest  1.6
-#   checks                 25 min   slowest  7.5 (Tests Rust code)
+#   checks                 25 min   slowest  8.5 (Tests Node.js)
 #   parity-sweep           20 min   slowest  4.4
 #   playwright-image       10 min   slowest  0.1
-#   visual-tests           15 min   slowest  3.2
+#   visual-tests           15 min   slowest  3.5
 #   benchmark              45 min   slowest 21.4
-#   turbopack-probes       25 min   not yet measured in CI
+#   turbopack-probes       25 min   slowest  2.8
+#   nextjs-versions        60 min   not yet measured in CI
 #   pr-validation          10 min   slowest  0.1
 #   dependabot             10 min   slowest  0.2
 #
@@ -396,10 +397,11 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
+      # No `ref`, for the reason that `glibc-shim-x64` gives. This job writes the
+      # Turbo cache.
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ env.CHECKOUT_REF }}
           fetch-depth: 0
           fetch-tags: false
 
@@ -881,6 +883,50 @@ jobs:
           pnpm run probe:turbopack --next ${{ matrix.next }} ${{ matrix.options }} --summary
           "$GITHUB_STEP_SUMMARY"
 
+  # The suites of the Next.js plugin on the oldest Next.js that CI tests and on the
+  # current release. Each pull request runs them on the version of the lockfile only.
+  # A new Next.js release can break them with no change here, so this job runs at
+  # night and does not block a pull request.
+  nextjs-versions:
+    name: Next.js plugin suites (next@${{ matrix.next }})
+    if: github.event_name == 'schedule' && github.ref_name == 'develop'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    needs:
+      - build-public-packages
+    strategy:
+      fail-fast: false
+      matrix:
+        next: ['16.4.6', 'latest']
+    steps:
+      # No `ref`, for the reason that `glibc-shim-x64` gives.
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # No lockfile pins this Next.js version. The job thus does not write a cache,
+      # for the reason that `turbopack-probes` gives.
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          setup-rust: 'false'
+          cache: 'false'
+
+      # Read only. It has the packages that `build-public-packages` built, so this
+      # job does not compile Rust.
+      - name: Restore the built packages
+        uses: ./.github/actions/turbo
+        with:
+          cache-scope: build-public-packages
+          allow-global-fallback: 'false'
+
+      - name: Install the browsers
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Run the suites
+        run: pnpm run test:next-version --next ${{ matrix.next }}
+
   pr-validation:
     name: PR Validation
     if:
@@ -900,6 +946,8 @@ jobs:
       - parity-sweep
       - glibc-shim-x64
       - turbopack-probes
+      # Also nightly only, so it reports `skipped` on a pull request.
+      - nextjs-versions
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -911,7 +959,7 @@ jobs:
 
           jobs="basic-checks checks build-public-packages playwright-image"
           jobs="$jobs visual-tests benchmark parity-sweep glibc-shim-x64"
-          jobs="$jobs turbopack-probes"
+          jobs="$jobs turbopack-probes nextjs-versions"
 
           for job in $jobs; do
             result=$(echo "$NEEDS_JSON" | jq -r --arg job "$job" '.[$job].result')

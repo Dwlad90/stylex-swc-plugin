@@ -40,8 +40,8 @@ export function start(command, args, options = {}) {
   const chunks = [];
 
   running.add(child);
-  child.stdout.on('data', chunk => chunks.push(chunk));
-  child.stderr.on('data', chunk => chunks.push(chunk));
+  child.stdout?.on('data', chunk => chunks.push(chunk));
+  child.stderr?.on('data', chunk => chunks.push(chunk));
 
   const exited = new Promise((resolve, reject) => {
     child.once('error', reject);

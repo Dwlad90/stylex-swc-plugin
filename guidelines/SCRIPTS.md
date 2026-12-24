@@ -46,19 +46,29 @@ it into dash on Linux, where its bashisms fail.
   because they need `pnpm exec playwright install chromium firefox webkit`. CI
   runs them in the `visual-tests` job.
 - `pnpm test:scripts` -- `node --test` over `.github/scripts`, `scripts/git`,
-  `scripts/speed-fixture` and `scripts/turbopack-probes`.
+  `scripts/next-suites`, `scripts/packages/check`, `scripts/speed-fixture` and
+  `scripts/turbopack-probes`.
   It runs outside Turbo: CI runs it as the `ci-script-tests` leg of
   `basic-checks`, and `pre-push` runs it when the push touches those
   directories.
 - `pnpm probe:turbopack --next <version>` -- tests the behaviour of Next.js that
   CSS extraction under Turbopack depends on. See
   [the README](../scripts/turbopack-probes/README.md).
+- `pnpm test:next-version --next <version>` -- runs `test` and `test:browser` of
+  `@stylexswc/nextjs-plugin` on a different Next.js version, for example
+  `latest`. It builds the packages, copies the workspace to a temporary
+  directory and changes the catalog there. `--suite` selects one suite, and
+  `--keep` keeps the copy. CI runs it each night on the oldest tested version
+  and on `latest`.
+- `pnpm check:artifacts` -- tests that each package has its build output, and
+  that a published package ships each file that its `package.json` names. The
+  build of a package also runs it, and so does the release.
 - `pnpm speed:fixture measure --next <version>` -- times a generated Next.js
   application of 5,000 StyleX modules with the webpack plugin, with the
-  PostCSS setup and with the carrier setup. It needs `pnpm build` first and a quiet machine.
-  `pnpm speed:fixture:all <directory>` does this on each Next.js version of the
-  speed gate. See
-  [the README](../scripts/speed-fixture/README.md).
+  PostCSS setup and with the carrier setup. It needs `pnpm build` first and a
+  quiet machine. `pnpm speed:fixture:all <directory>` does this on each Next.js
+  version of the speed gate. See [the
+  README](../scripts/speed-fixture/README.md).
 - `pnpm lint:shell` -- shellchecks every tracked `*.sh`; the CI counterpart of
   the pre-commit `shell` job. Folded into `lint` and `lint:check` but
   deliberately not `lint:node` -- CI runs it as its own build-free

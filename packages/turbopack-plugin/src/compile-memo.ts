@@ -1,0 +1,345 @@
+/**
+ * The compile memo: compile results on disk, so that all loaders and all their
+ * processes compile a module one time.
+ *
+ * If the disk refuses a read or a write, the loader compiles the module itself.
+ *
+ * The memo is also the record of the modules that a build compiled. The check for missing
+ * styles reads it after the build.
+ */
+
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
+import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
+
+import { UnreadableFileError, fileStateOf, readIfPresent } from './file-state';
+import {
+  ID_NAME,
+  entryNameOf,
+  hashOf,
+  isEntryName,
+  savedIdIn,
+  stateDirectory,
+  writeFileAtomic,
+  writeGeneratedFile,
+} from './generated-files';
+
+/**
+ * The longest time that a loader waits for a process that runs. A compile takes some
+ * milliseconds, but a busy system can stop the process for some seconds. The limit is
+ * for a lock that nobody removes while its process number is in use: the process hangs,
+ * only its worker thread stopped, or a different process got the same number.
+ */
+const LOCK_LIFETIME_MS = 10_000;
+
+const POLL_INTERVAL_MS = 5;
+
+interface MemoEntry {
+  /** The absolute path of the module. */
+  readonly file: string;
+  /**
+   * Whether the module had a file. A rule of the user can make a module with a new name from
+   * a different file, for example `icon.svg.js` from `icon.svg`.
+   */
+  readonly wasOnDisk: boolean;
+  /** The hash of `MemoRequest.inputs`. */
+  readonly inputs: string;
+  /** What the result needs from other files. */
+  readonly dependencies: string;
+  readonly result: StyleXTransformResult;
+}
+
+/** The other files that a result needs. */
+export interface Dependencies<Files> {
+  /** A text that changes when one of the files changes the result. */
+  readonly key: string;
+  readonly files: Files;
+}
+
+export interface MemoRequest<Files> {
+  /** The directory where Next.js writes its output. */
+  readonly stateDir: string;
+  /** The path of the module, which has one entry. */
+  readonly file: string;
+  /** The source text, and each option that changes the result. */
+  readonly inputs: unknown;
+  /** Finds the files that a result names. Thus they are not a part of the inputs. */
+  readonly dependenciesOf: (result: StyleXTransformResult) => Promise<Dependencies<Files>>;
+  readonly compile: () => StyleXTransformResult;
+}
+
+/** A result, and the files that `dependenciesOf` found for it. */
+export interface MemoizedResult<Files> {
+  readonly result: StyleXTransformResult;
+  readonly files: Files;
+}
+
+export const memoDirectory = (stateDir: string): string => stateDirectory(stateDir, 'compile');
+
+const hasRules = (metadata: unknown): boolean =>
+  typeof metadata === 'object' &&
+  metadata !== null &&
+  (!('stylex' in metadata) || Array.isArray(metadata.stylex));
+
+const isEntry = (value: unknown): value is MemoEntry =>
+  typeof value === 'object' &&
+  value !== null &&
+  'file' in value &&
+  typeof value.file === 'string' &&
+  'wasOnDisk' in value &&
+  typeof value.wasOnDisk === 'boolean' &&
+  'inputs' in value &&
+  'dependencies' in value &&
+  'result' in value &&
+  typeof value.result === 'object' &&
+  value.result !== null &&
+  'metadata' in value.result &&
+  hasRules(value.result.metadata);
+
+/** An entry that is absent or damaged gives `undefined`. */
+function readEntry(file: string): MemoEntry | undefined {
+  try {
+    const entry: unknown = JSON.parse(readFileSync(file, 'utf8'));
+
+    return isEntry(entry) ? entry : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The memo must not stop a build. Without the entry, the next loader compiles the module, and
+ * the check for missing styles does not know the module.
+ */
+export function ignoreDiskError(change: () => void): void {
+  try {
+    change();
+  } catch {
+    // See above.
+  }
+}
+
+/**
+ * Tries to make the lock file, which only one process can do. The file has the number
+ * of the process, so that the other processes know if it still runs.
+ *
+ * @throws If the disk refuses the file.
+ */
+function takeLock(lock: string): boolean {
+  let descriptor: number;
+
+  try {
+    descriptor = openSync(lock, 'wx');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      return false;
+    }
+
+    throw error;
+  }
+
+  // A full disk can refuse the number. The lock is good without it, and this loader
+  // removes it as usual.
+  ignoreDiskError(() => {
+    writeFileSync(descriptor, String(process.pid));
+  });
+  closeSync(descriptor);
+
+  return true;
+}
+
+/** Tells whether the process that made the lock can still remove it. */
+function hasRunningOwner(lock: string): boolean {
+  const owner = Number(readIfPresent(lock));
+
+  // The file is empty before the process writes its number, or if the disk is full.
+  if (!Number.isInteger(owner) || owner <= 0) {
+    return true;
+  }
+
+  try {
+    // The signal 0 does not go to the process. It only checks that the process exists.
+    process.kill(owner, 0);
+
+    return true;
+  } catch (error) {
+    // A different error, such as EPERM, is for a process that exists.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/**
+ * Removes a lock that its process left, for example in a build that was stopped. If two
+ * loaders do this, both compile, and that is safe.
+ */
+function removeAbandonedLock(lock: string): void {
+  const age = Date.now() - (fileStateOf(lock)?.changeTime ?? Date.now());
+
+  // The time of the file can be in the future if the clock of the system changed.
+  if (Math.abs(age) > LOCK_LIFETIME_MS || !hasRunningOwner(lock)) {
+    rmSync(lock, { force: true });
+  }
+}
+
+/** Writes an entry into the directory of the memo, which must exist. */
+function writeEntry(file: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
+  const wasOnDisk = existsSync(entry.file);
+
+  writeFileAtomic(
+    file,
+    JSON.stringify({ ...entry, wasOnDisk } satisfies MemoEntry, writeConstantAsText)
+  );
+}
+
+/** Gives the saved result of a compile, or compiles and saves the result. */
+export async function memoizeCompile<Files>(
+  request: MemoRequest<Files>
+): Promise<MemoizedResult<Files>> {
+  const { dependenciesOf } = request;
+  const directory = memoDirectory(request.stateDir);
+  const file = path.join(directory, entryNameOf(request.file));
+  const lock = `${file}.lock`;
+  const inputs = hashOf(request.inputs);
+
+  const readResult = async (): Promise<MemoizedResult<Files> | undefined> => {
+    const entry = readEntry(file);
+
+    if (entry?.inputs !== inputs) {
+      return undefined;
+    }
+
+    const { key, files } = await dependenciesOf(entry.result);
+
+    return entry.dependencies === key ? { result: entry.result, files } : undefined;
+  };
+
+  for (;;) {
+    const saved = await readResult();
+
+    if (saved !== undefined) {
+      return saved;
+    }
+
+    try {
+      mkdirSync(directory, { recursive: true });
+
+      if (!takeLock(lock)) {
+        removeAbandonedLock(lock);
+        await wait(POLL_INTERVAL_MS);
+        continue;
+      }
+    } catch {
+      const result = request.compile();
+
+      return { result, files: (await dependenciesOf(result)).files };
+    }
+
+    try {
+      // A different loader can write the entry before this one takes the lock.
+      const written = await readResult();
+
+      if (written !== undefined) {
+        return written;
+      }
+
+      const result = request.compile();
+      const { key: dependencies, files } = await dependenciesOf(result);
+
+      ignoreDiskError(() => {
+        writeEntry(file, { file: request.file, inputs, dependencies, result });
+      });
+
+      return { result, files };
+    } finally {
+      ignoreDiskError(() => {
+        rmSync(lock, { force: true });
+      });
+    }
+  }
+}
+
+export interface CompiledRules {
+  /** The absolute path of the module. */
+  readonly file: string;
+  readonly rules: readonly StyleXRule[];
+}
+
+/** Records the rules of a module whose result no other loader can use. */
+export function recordRules(stateDir: string, { file, rules }: CompiledRules): void {
+  const directory = memoDirectory(stateDir);
+
+  mkdirSync(directory, { recursive: true });
+  writeEntry(path.join(directory, entryNameOf(file)), {
+    file,
+    // No hash is an empty text, so `memoizeCompile` does not use this entry.
+    inputs: '',
+    dependencies: '',
+    result: { code: '', metadata: { stylex: Array.from(rules) } },
+  });
+}
+
+/** @throws `UnreadableFileError` if the memo is lost. */
+function entryNamesIn(directory: string): string[] {
+  try {
+    return readdirSync(directory).filter(isEntryName);
+  } catch (error) {
+    throw new UnreadableFileError(directory, error);
+  }
+}
+
+/**
+ * Gives the rules of each module in the memo, without the modules in `skipped` and those
+ * whose file is deleted. The entry of a deleted file stays on the disk: if the same text comes
+ * back, Turbopack uses its cache, and no loader writes the entry again.
+ *
+ * @throws `UnreadableFileError` if the memo is lost.
+ */
+export function compiledRulesWithout(stateDir: string, skipped: Iterable<string>): CompiledRules[] {
+  const directory = memoDirectory(stateDir);
+  const skippedNames = new Set(Array.from(skipped, entryNameOf));
+
+  return entryNamesIn(directory)
+    .filter(name => !skippedNames.has(name))
+    .flatMap(name => {
+      const entry = readEntry(path.join(directory, name));
+
+      return entry === undefined || (entry.wasOnDisk && !existsSync(entry.file))
+        ? []
+        : { file: entry.file, rules: entry.result.metadata.stylex ?? [] };
+    });
+}
+
+/**
+ * Makes the memo if there is none, and gives its id, which is a random text.
+ *
+ * The id is in the options of each loader. If the memo is lost, the new one has a new id,
+ * so Turbopack runs each loader again and the memo gets all its entries. With the old
+ * options, Turbopack would use its cache, and the memo would not have these modules.
+ */
+export function openCompileMemo(stateDir: string): string {
+  const idFile = path.join(memoDirectory(stateDir), ID_NAME);
+  const id = savedIdIn(idFile) ?? randomUUID();
+
+  writeGeneratedFile(idFile, id);
+
+  return id;
+}
+
+/** Removes all saved results. */
+export function clearCompileMemo(stateDir: string): void {
+  // A loader can write an entry at the same time, thus the retries.
+  rmSync(memoDirectory(stateDir), { recursive: true, force: true, maxRetries: 5 });
+}

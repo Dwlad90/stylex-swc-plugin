@@ -29,6 +29,7 @@
 //! can configure away by raising the ceiling.
 
 use crate::utils::{
+  allocations::assert_does_not_build,
   prelude::*,
   transform::{
     assert_folds, assert_folds_under, assert_refuses, assert_refuses_under,
@@ -360,27 +361,22 @@ fn a_length_is_counted_in_code_units() {
 /// eight hundred thousand characters and nothing more -- measured at 0.11s
 /// against the 3.05s before.
 ///
-/// The threshold is an order of magnitude above the measurement rather than close
-/// to it, so the case tells a refusal that arrives on time from one that arrives
-/// after the allocation without turning into a benchmark of the machine it runs
-/// on.
+/// The case reads the size of the requested blocks and not the time, so the load
+/// of the machine cannot fail it.
 #[test]
 fn the_refusal_arrives_before_the_allocation() {
-  let source = module(&doubling_chain(100_000, 10), "width: a10.length,");
-  let started = std::time::Instant::now();
+  // Ten doublings of a hundred thousand characters.
+  const LAST_LINK_BYTES: usize = 100_000 << 10;
 
-  let refusal = std::panic::catch_unwind(|| {
-    stringify_js(&source, ts_syntax(), |tr| {
-      theme_import_transform(tr.comments.clone())
+  let source = module(&doubling_chain(100_000, 10), "width: a10.length,");
+
+  let refusal = assert_does_not_build(LAST_LINK_BYTES, || {
+    std::panic::catch_unwind(|| {
+      stringify_js(&source, ts_syntax(), |tr| {
+        theme_import_transform(tr.comments.clone())
+      })
     })
   });
 
-  let elapsed = started.elapsed();
-
   assert!(refusal.is_err(), "expected the chain to refuse");
-  assert!(
-    elapsed < std::time::Duration::from_secs(2),
-    "expected the refusal before the allocation, took {:?}",
-    elapsed
-  );
 }

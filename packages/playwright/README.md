@@ -79,11 +79,16 @@ pnpm test:visual:update check
 
 The package includes the following default configuration:
 
-- Tests run in Chrome desktop and mobile viewports
+- Tests run in Chrome with a desktop viewport (`Chrome Desktop`), and in WebKit
+  as an iPhone (`WebKit Mobile`)
 - Screenshots are saved to OS-specific `.playwright-snapshots/<platform>`
   directories
 - CI-specific settings when the CI environment variable is set
 - Strict screenshot comparisons with no diff tolerance
+- A new browser for each test, so that one test does not change the screenshot of
+  the next
+- In WebKit, `toHaveScreenshot` discards two captures first, because WebKit can
+  draw a large blur differently in them
 - A dev server started with `pnpm run serve`
 
 ## Advanced Configuration

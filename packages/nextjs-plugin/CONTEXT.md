@@ -31,12 +31,38 @@ The `carrierCss` option, naming which stylesheet the extracted CSS is appended
 to — the Next.js-side selection of
 [plugin-shared's carrier stylesheet](../plugin-shared/CONTEXT.md). Resolved to
 an absolute path once and shared by the CSS rule's `test` and the plugin, so the
-two cannot disagree. It defaults to the webpack plugin's copy.
+two cannot disagree. It defaults to the webpack plugin's copy, and on the
+Turbopack entry to the copy of the turbopack plugin.
 _Avoid_: output path, css entry
 
 **Turbopack entry**:
 The separate `turbopack` export, served by a loader from
-[@stylexswc/turbopack-plugin](../turbopack-plugin/CONTEXT.md). Turbopack reads a
-rule list as alternatives rather than as a chain, so the loader is added to
-every item, and `loaderOrder: 'first'` means last in the array.
+[@stylexswc/turbopack-plugin](../turbopack-plugin/CONTEXT.md). Turbopack applies
+every rule that matches, in order, and does not select one of them. A `type`
+stops the rules after it. The StyleX loader is therefore placed so that it runs
+one time on a module, on the side that `loaderOrder` asks for: in the rule of
+the user if that rule always applies and has the correct place, and in a
+separate rule in other cases. In one rule, loaders run from right to left, so
+there `loaderOrder: 'first'` means last in the array.
 _Avoid_: turbo mode, alternative build
+
+**PostCSS setup**, **carrier setup**:
+The two values of `cssExtraction` on the Turbopack entry: who makes the
+stylesheet. In the PostCSS setup, the default, it is
+[@stylexswc/postcss-plugin](../postcss-plugin/CONTEXT.md). In the carrier setup
+it is the loaders of this plugin, which write into the [carrier
+stylesheet](../plugin-shared/CONTEXT.md). In `next dev`, the sheet has the
+styles of the modules that are compiled so far. Its config wrapper returns a
+function, because only a function gets the Next.js phase, and the phase selects
+the [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
+`next build --debug-prerender` sets it to `development`. The StyleX rule of the
+carrier setup is always separate and comes first, so it reads the source that
+the user wrote. The sheet of a build has all rules of the webpack plugin, in the
+same order, and sometimes more; the README gives the limits. As with that
+plugin, `enableFontSizePxToRem` is on by default. `dev` comes from the Next.js
+phase, not from the user. In the PostCSS setup, `enableFontSizePxToRem` is off
+by default, and `dev` comes from the user. After the compile, a build with the
+carrier setup looks for [missing styles](../turbopack-plugin/CONTEXT.md), and
+`missingStyles` selects an error or a warning. A page without the stylesheet,
+when a different page has it, always gives a warning.
+_Avoid_: carrier mode, extraction mode

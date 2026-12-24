@@ -14,3 +14,5 @@ if [ ! -f "$artifacts_path" ]; then
   echo "Artifacts not found at $artifacts_path"
   exit 1
 fi
+
+node "$(dirname "$0")/packed-targets.mjs"

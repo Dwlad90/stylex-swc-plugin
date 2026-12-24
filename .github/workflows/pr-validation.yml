@@ -50,11 +50,13 @@ permissions:
 #
 #   build-public-packages  25 min   slowest  8.9
 #   basic-checks           10 min   slowest  1.6
-#   checks                 25 min   slowest  7.5 (Tests Rust code)
+#   checks                 25 min   slowest  8.5 (Tests Node.js)
 #   parity-sweep           20 min   slowest  4.4
 #   playwright-image       10 min   slowest  0.1
-#   visual-tests           15 min   slowest  3.2
+#   visual-tests           15 min   slowest  3.5
 #   benchmark              45 min   slowest 21.4
+#   turbopack-probes       25 min   slowest  2.8
+#   nextjs-versions        60 min   not yet measured in CI
 #   pr-validation          10 min   slowest  0.1
 #   dependabot             10 min   slowest  0.2
 #
@@ -395,10 +397,11 @@ jobs:
     env:
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
+      # No `ref`, for the reason that `glibc-shim-x64` gives. This job writes the
+      # Turbo cache.
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ env.CHECKOUT_REF }}
           fetch-depth: 0
           fetch-tags: false
 
@@ -416,6 +419,7 @@ jobs:
           allow-global-fallback: 'false'
 
       - name: Verify public package build cache
+        id: verify-cache
         env:
           RESTORED_TURBO_CACHE_KEY: ${{ steps.turbo-cache.outputs.preferred-cache-matched-key }}
         run: |
@@ -430,6 +434,15 @@ jobs:
         run:
           pnpm run test:visual --filter="./apps/*" --filter="!@stylexswc/rollup-large-example"
           --continue
+
+      # Firefox does not start if a different user owns the home directory. GitHub
+      # mounts its own one, and the user of the container is root.
+      # They also run when the visual tests fail, because the two are independent.
+      - name: Run browser tests
+        if: ${{ !cancelled() && steps.verify-cache.outcome == 'success' }}
+        env:
+          HOME: /root
+        run: pnpm run test:browser
 
       - name: Save turbo build cache
         if: always()
@@ -809,6 +822,145 @@ jobs:
       - name: Test the glibc shim
         run: cargo nextest run --all-features -p stylex_rs_compiler --lib glibc_compat
 
+  # The behaviour of Next.js that CSS extraction under Turbopack depends on. No
+  # document of Next.js promises it. A pull request tests the oldest version that
+  # the extraction supports and the current release, and each of the two blocks.
+  # The nightly run also tests the canary, on Linux and on Windows. A red canary
+  # shows on its own job and does not block. The Windows job runs the graph probe.
+  # See `scripts/turbopack-probes/README.md`.
+  turbopack-probes:
+    name: Turbopack probes (next@${{ matrix.next }}, ${{ matrix.host }})
+    if: >-
+      (github.event_name != 'schedule' || github.ref_name == 'develop') &&
+      (github.event.pull_request.number == null || !github.event.pull_request.draft)
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    continue-on-error: ${{ matrix.next == 'canary' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        next: >-
+          ${{ fromJSON(github.event_name == 'schedule' && '["16.4.6", "latest", "canary"]' ||
+          '["16.4.6", "latest"]') }}
+        host:
+          - ubuntu-24.04-arm
+        # Only the graph probe in the default runtime uses the paths of Windows.
+        include: >-
+          ${{ fromJSON(github.event_name == 'schedule' && '[{"next": "canary", "host":
+          "windows-latest", "options": "--probe graph --runtime childProcesses"}]' || '[]') }}
+    steps:
+      # Some snapshot paths are longer than the limit of Windows.
+      - name: Enable long path support
+        if: ${{ matrix.host == 'windows-latest' }}
+        run: git config --system core.longpaths true
+
+      # No `ref`, for the reason that `glibc-shim-x64` gives.
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # This job runs a Next.js version that no lockfile pins. With the shared
+      # cache, that code could write to the pnpm store that the release builds
+      # restore.
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          setup-rust: 'false'
+          cache: 'false'
+
+      - name: Install the browser
+        if: ${{ !matrix.options }}
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      # The limit of the step is lower than the limit of the job. A step that
+      # stops is a failure, and `continue-on-error` covers a failure.
+      - name: Run the probes
+        shell: bash
+        timeout-minutes: 15
+        run:
+          pnpm run probe:turbopack --next ${{ matrix.next }} ${{ matrix.options }} --summary
+          "$GITHUB_STEP_SUMMARY"
+
+  # The suites of the Next.js plugin on the oldest Next.js that CI tests and on the
+  # current release. Each pull request runs them on the version of the lockfile only.
+  # A new Next.js release can break them with no change here, so this job runs at
+  # night and does not block a pull request.
+  nextjs-versions:
+    name: Next.js plugin suites (next@${{ matrix.next }})
+    if: github.event_name == 'schedule' && github.ref_name == 'develop'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    needs:
+      - build-public-packages
+    strategy:
+      fail-fast: false
+      matrix:
+        next: ['16.4.6', 'latest']
+    steps:
+      # No `ref`, for the reason that `glibc-shim-x64` gives.
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # No lockfile pins this Next.js version. The job thus does not write a cache,
+      # for the reason that `turbopack-probes` gives.
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          setup-rust: 'false'
+          cache: 'false'
+
+      # Read only. It has the packages that `build-public-packages` built, so this
+      # job does not compile Rust.
+      - name: Restore the built packages
+        uses: ./.github/actions/turbo
+        with:
+          cache-scope: build-public-packages
+          allow-global-fallback: 'false'
+
+      - name: Install the browsers
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Run the suites
+        run: pnpm run test:next-version --next ${{ matrix.next }}
+
+  # The suites that build with Turbopack, on Windows. A pull request does not run them,
+  # because the job compiles the Rust code and takes about 50 minutes.
+  nextjs-windows:
+    name: Next.js plugin suites (Windows)
+    if: github.event_name == 'schedule' && github.ref_name == 'develop'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      # Some snapshot paths are longer than the limit of Windows.
+      - name: Enable long path support
+        run: git config --system core.longpaths true
+
+      # No `ref`, for the reason that `glibc-shim-x64` gives.
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          rust-target: x86_64-pc-windows-msvc
+
+      - name: Build the packages
+        run: pnpm run build --filter "@stylexswc/nextjs-plugin..."
+
+      - name: Run the suites of the Turbopack plugin
+        working-directory: packages/turbopack-plugin
+        run: pnpm run test
+
+      - name: Run the suites of the Next.js plugin
+        if: ${{ !cancelled() }}
+        working-directory: packages/nextjs-plugin
+        run: pnpm run test
+
   pr-validation:
     name: PR Validation
     if:
@@ -827,6 +979,10 @@ jobs:
       # generated sweeps for that reason: one job to list rather than two.
       - parity-sweep
       - glibc-shim-x64
+      - turbopack-probes
+      # Also nightly only, so they report `skipped` on a pull request.
+      - nextjs-versions
+      - nextjs-windows
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -838,6 +994,7 @@ jobs:
 
           jobs="basic-checks checks build-public-packages playwright-image"
           jobs="$jobs visual-tests benchmark parity-sweep glibc-shim-x64"
+          jobs="$jobs turbopack-probes nextjs-versions nextjs-windows"
 
           for job in $jobs; do
             result=$(echo "$NEEDS_JSON" | jq -r --arg job "$job" '.[$job].result')

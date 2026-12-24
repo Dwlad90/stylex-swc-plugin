@@ -1,0 +1,308 @@
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
+
+/** Has the application in `app` and other packages beside it. */
+let workspace: string;
+
+/** The files that `follow` wrote. The mark of a file is its place in this list. */
+let markedFiles: string[];
+
+const write = (name: string, text: string): void => writeFiles(workspace, { [name]: text });
+
+const writePackage = (directory: string, name?: unknown, more: object = {}): void => {
+  write(`${directory}/package.json`, JSON.stringify({ name, type: 'module', ...more }));
+};
+
+beforeEach(() => {
+  // The answers of `package-of.ts` stay for the life of the process, so each test
+  // has a new directory.
+  workspace = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-followed-')));
+  markedFiles = [];
+  writePackage('.', 'workspace-root');
+  writePackage('app', 'app');
+});
+
+afterEach(() => {
+  rmSync(workspace, { recursive: true, force: true });
+});
+
+interface Followed {
+  /** The files whose rules are in the stylesheet, from the root of the workspace. Sorted. */
+  files: string[];
+  warnings: string[];
+}
+
+const STYLED = styled(0);
+
+/** The message for a package with styles that is in no list. */
+const notInList = (name: string): string =>
+  `The package "${name}" has styles that are not in the stylesheet. Add the package to extractionPackages.`;
+
+interface Options {
+  followedPackages?: string[];
+  /** The module that has the import. */
+  importer?: string;
+  /** What the import resolves to on the server, by the first condition that matches. */
+  serverFiles?: Record<string, string>;
+}
+
+/**
+ * Collects the rules from a module with one import.
+ *
+ * @param file - What the import resolves to. Absent if there is no such file. If a test did
+ *   not write it, it has no style, and imports a module with one. The style is thus in the
+ *   sheet only if the graph goes through the file.
+ */
+async function follow(
+  specifier: string,
+  file?: string,
+  {
+    followedPackages = ['ui', '@scope/theme'],
+    importer = 'app/page.js',
+    serverFiles = {},
+  }: Options = {}
+): Promise<Followed> {
+  for (const name of [file, ...Object.values(serverFiles)]) {
+    if (name !== undefined && !existsSync(path.join(workspace, name))) {
+      const mark = markedFiles.push(name) - 1;
+
+      write(name, `import './mark-${mark}';`);
+      write(`marks/mark-${mark}.js`, styled(mark));
+    }
+  }
+
+  write(importer, `import ${JSON.stringify(specifier)};`);
+
+  const { marks, warnings } = await runRulesGraph({
+    roots: [path.join(workspace, importer)],
+    followedPackages,
+    resolve: (_directory, request, conditionNames = []) => {
+      if (request.startsWith('./mark-')) {
+        return path.join(workspace, 'marks', `${request}.js`);
+      }
+
+      if (request !== specifier) {
+        return undefined;
+      }
+
+      const condition = conditionNames.find(name => name in serverFiles);
+      const found = condition === undefined ? file : serverFiles[condition];
+
+      return found === undefined ? undefined : path.join(workspace, found);
+    },
+  });
+
+  return { warnings, files: marks.flatMap(mark => markedFiles[mark] ?? []).sort() };
+}
+
+describe('the imports whose rules are in the stylesheet', () => {
+  test.each([
+    ['a relative path', './button', 'app/button.js'],
+    ['a relative path to a different package', '../lib/button', 'lib/button.js'],
+    ['an alias in the application', '@/button', 'app/src/button.tsx'],
+    ['an alias that looks like a package', 'components/button', 'app/components/button.js'],
+    ['an alias with one character', '~', 'app/index.js'],
+    ['an import of the package itself', 'app/button', 'app/button.js'],
+    ['a private import of the package', '#button', 'app/button.js'],
+    ['an alias to the source of a workspace package', '@lib/button', 'lib/src/button.ts'],
+    ['an alias with the name of a package that is not linked', 'lib', 'lib/src/index.ts'],
+    ['a package of the list', 'ui', 'node_modules/ui/index.js'],
+    ['a file of a package of the list', 'ui/deep/button', 'node_modules/ui/deep/button.js'],
+    ['a package of the list with a scope', '@scope/theme', 'node_modules/@scope/theme/index.js'],
+    ['a workspace package of the list', 'ui/button', 'packages/ui/button.js'],
+    ['an alias to a package of the list', 'design', 'node_modules/ui/index.js'],
+  ])('follow %s', async (_title, specifier, file) => {
+    writePackage('lib', 'lib');
+    writePackage('packages/ui', 'ui');
+    writePackage('node_modules/ui', 'ui');
+    writePackage('node_modules/@scope/theme', '@scope/theme');
+
+    expect(await follow(specifier, file)).toEqual({ files: [file], warnings: [] });
+  });
+
+  test.each([
+    ['a package', 'other', 'node_modules/other/index.js'],
+    ['a file of a package', 'other/button', 'node_modules/other/button.js'],
+    ['a package whose name starts with a name of the list', 'ui-kit', 'node_modules/ui-kit/i.js'],
+    ['a different package of a scope', '@scope/other', 'node_modules/@scope/other/index.js'],
+    ['an alias to a package', 'compat', 'node_modules/other/index.js'],
+    ['a linked workspace package', 'lib', 'lib/index.js'],
+    ['a link with a different name', '@scope/lib-link/button', 'lib/button.js'],
+    [
+      'a directory of node_modules with no package.json',
+      '.generated',
+      'node_modules/.generated/i.js',
+    ],
+    ['an image', '@/icon.svg', 'app/icon.svg'],
+    ['a stylesheet of a package of the list', 'ui/style.css', 'node_modules/ui/style.css'],
+  ])('do not follow %s', async (_title, specifier, file) => {
+    writePackage('lib', 'lib');
+    writePackage('node_modules/ui', 'ui');
+    writePackage('node_modules/other', 'other');
+    writePackage('node_modules/ui-kit', 'ui-kit');
+    writePackage('node_modules/@scope/other', '@scope/other');
+    // Stand for the links that a package manager makes.
+    writePackage('node_modules/lib', 'lib');
+    writePackage('app/node_modules/@scope/lib-link', 'lib');
+
+    expect(await follow(specifier, file)).toEqual({ files: [], warnings: [] });
+  });
+
+  test('stop at a package that a package of the list imports', async () => {
+    writePackage('node_modules/ui', 'ui');
+    writePackage('node_modules/other', 'other');
+
+    const importer = 'node_modules/ui/index.js';
+
+    expect((await follow('other', 'node_modules/other/index.js', { importer })).files).toEqual([]);
+    expect((await follow('#own', 'node_modules/ui/own.js', { importer })).files).toEqual([
+      'node_modules/ui/own.js',
+    ]);
+  });
+
+  test('add each file that the server gets from a package', async () => {
+    writePackage('node_modules/ui', 'ui');
+
+    const serverFiles = {
+      'react-server': 'node_modules/ui/react-server.js',
+      node: 'node_modules/ui/node.js',
+    };
+
+    expect((await follow('ui', 'node_modules/ui/browser.js', { serverFiles })).files).toEqual([
+      'node_modules/ui/browser.js',
+      'node_modules/ui/node.js',
+      'node_modules/ui/react-server.js',
+    ]);
+    // The package has no file for the browser.
+    expect(await follow('ui', undefined, { serverFiles })).toEqual({
+      files: ['node_modules/ui/node.js', 'node_modules/ui/react-server.js'],
+      warnings: [],
+    });
+  });
+
+  test.each(['./a', '@/a'])(
+    'add one file for %s, which no package.json changes',
+    async specifier => {
+      const serverFiles = { node: 'app/server.js' };
+
+      expect((await follow(specifier, 'app/a.js', { serverFiles })).files).toEqual(['app/a.js']);
+    }
+  );
+
+  // For example a directory whose `package.json` has a `main` and a `browser` field.
+  test('add the server file of a relative import of a different package', async () => {
+    writePackage('app/button');
+
+    expect(
+      (
+        await follow('./button', 'app/button/browser.js', {
+          serverFiles: { node: 'app/button/main.js' },
+        })
+      ).files
+    ).toEqual(['app/button/browser.js', 'app/button/main.js']);
+  });
+
+  test('add a file that the `browser` field replaces, which the server gets', async () => {
+    writePackage('node_modules/ui', 'ui', { browser: { './a.js': './b.js' } });
+
+    expect(
+      await follow('./a.js', 'node_modules/ui/b.js', {
+        importer: 'node_modules/ui/index.js',
+        serverFiles: { node: 'node_modules/ui/a.js' },
+      })
+    ).toEqual({ files: ['node_modules/ui/a.js', 'node_modules/ui/b.js'], warnings: [] });
+  });
+
+  test('name a package that has no package.json by its directory', async () => {
+    const file = 'node_modules/legacy/index.js';
+
+    write(file, STYLED);
+
+    expect((await follow('legacy', file)).warnings).toEqual([notInList('legacy')]);
+  });
+
+  test.each([
+    ['a style', 'create({ root: { color: "red" } })'],
+    ['a token', 'defineVars({ ink: "red" })'],
+    ['a constant', 'defineConsts({ wide: "@media (min-width: 1px)" })'],
+  ])('give a warning for a package with %s that is in no list', async (_title, call) => {
+    const file = 'node_modules/other/dist/part.stylex.js';
+
+    writePackage('node_modules/other', 'other');
+    writePackage('node_modules/other/dist');
+    write(file, `import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.${call};`);
+
+    // An alias does not hide the name of the package.
+    for (const specifier of ['other/part.stylex', 'compat']) {
+      expect(await follow(specifier, file)).toEqual({ files: [], warnings: [notInList('other')] });
+    }
+  });
+
+  test.each([
+    [
+      'only uses class names',
+      "import * as s from '@stylexjs/stylex'; export const p = s.props({});",
+    ],
+    ['does not use StyleX', 'export const a = 1;'],
+    ['has code that StyleX cannot read', "import '@stylexjs/stylex'; this is not JavaScript"],
+    ['is empty', ''],
+  ])('give no warning for a package in no list that %s', async (_title, text) => {
+    writePackage('node_modules/other', 'other');
+    write('node_modules/other/index.js', text);
+
+    expect(await follow('other', 'node_modules/other/index.js')).toEqual({
+      files: [],
+      warnings: [],
+    });
+  });
+
+  // For example `{ "type": "module" }` beside the ES modules of a package.
+  test.each([undefined, 1, null])('read past a package.json with the name %o', async name => {
+    writePackage('node_modules/ui', 'ui');
+    writePackage('node_modules/ui/dist/esm', name);
+
+    const file = 'node_modules/ui/dist/esm/index.js';
+
+    expect((await follow('design', file)).files).toEqual([file]);
+  });
+
+  test.each(['', 'null', '[]', '{ "name": '])(
+    'accept a package.json with the text %o',
+    async text => {
+      write('node_modules/broken/package.json', text);
+
+      expect(await follow('broken', 'node_modules/broken/index.js')).toEqual({
+        files: [],
+        warnings: [],
+      });
+    }
+  );
+
+  // The nearest `package.json` is the one of the application, which does not own the file.
+  test('do not follow a file in node_modules that has no package.json', async () => {
+    expect((await follow('loose', 'app/node_modules/loose.js')).files).toEqual([]);
+  });
+
+  test('give a warning if a file that they need is absent', async () => {
+    const { warnings } = await follow('ui/missing');
+
+    expect(warnings).toEqual([expect.stringMatching(/could not find ui\/missing.*page\.js/)]);
+    expect((await follow('./missing')).warnings).toHaveLength(1);
+    // An optional package, or a module of Node.js.
+    expect(await follow('other')).toEqual({ files: [], warnings: [] });
+    expect(await follow('node:fs')).toEqual({ files: [], warnings: [] });
+  });
+
+  test('have no package if the list is empty', async () => {
+    writePackage('node_modules/ui', 'ui');
+
+    expect(
+      (await follow('ui', 'node_modules/ui/index.js', { followedPackages: [] })).files
+    ).toEqual([]);
+  });
+});

@@ -311,6 +311,9 @@ export function loadPackedPackage({ tarball, manifest, overrides, typeRoots, wor
     );
     const args = [
       tsc,
+      // With `FORCE_COLOR`, the errors have color codes between their words.
+      '--pretty',
+      'false',
       '--noEmit',
       '--strict',
       '--module',

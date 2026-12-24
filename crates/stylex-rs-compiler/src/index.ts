@@ -6,17 +6,12 @@ import nativeBinding from '../dist/transform';
 
 // ── Re-exports from native binding ──────────────────────────────────
 
-export type {
-  ImportSourceInput,
-  StyleXMetadata,
-  StyleXModuleResolution,
-  StyleXTransformResult,
-} from '../dist/transform';
+export type { ImportSourceInput, StyleXMetadata, StyleXModuleResolution } from '../dist/transform';
 
 import type {
   SourceMaps as NativeSourceMaps,
   StyleXOptions as NativeStyleXOptions,
-  StyleXTransformResult,
+  StyleXTransformResult as NativeStyleXTransformResult,
 } from '../dist/transform';
 
 // const enums are erased by TypeScript — provide runtime values
@@ -58,6 +53,14 @@ export interface StyleXOptions extends NativeStyleXOptions {
   exclude?: Array<string | RegExp>;
   inputSourceMap?: string;
   swcPlugins?: Array<[string, Record<string, unknown>]>;
+}
+
+/**
+ * The result of `transform`. `imports` is absent when `include` or `exclude`
+ * skips the file: the compiler does not parse it, so its imports are not known.
+ */
+export interface StyleXTransformResult extends Omit<NativeStyleXTransformResult, 'imports'> {
+  imports?: NativeStyleXTransformResult['imports'];
 }
 
 export type UseLayersType = boolean | ProcessStylexRulesLayerOptions;
@@ -197,6 +200,33 @@ export function admitsJsx(filename: string): boolean {
   return !TYPESCRIPT_WITHOUT_JSX.test(filename);
 }
 
+/**
+ * Finds a JavaScript module, by the same rule as the native transform
+ * (`is_javascript_input`). An import that such a module does not use is not a type, so the
+ * two passes keep it.
+ */
+const JAVASCRIPT_MODULE = /[^/\\]\.(?:jsx?|[mc]js)$/i;
+
+/** The first release with each option that the pass for the SWC plugins needs. */
+const OLDEST_SWC_CORE = '1.13.5';
+
+/**
+ * Loads `@swc/core`. An older release gives an error about its own options, which does not
+ * tell the user what to do.
+ */
+function loadSwcCore(): typeof import('@swc/core') {
+  // oxlint-disable-next-line typescript/no-require-imports
+  const swc = require('@swc/core') as typeof import('@swc/core');
+
+  if (swc.version.localeCompare(OLDEST_SWC_CORE, 'en', { numeric: true }) < 0) {
+    throw new Error(
+      `swcPlugins needs @swc/core ${OLDEST_SWC_CORE} or later. The installed version is ${swc.version}.`
+    );
+  }
+
+  return swc;
+}
+
 // ── transform ───────────────────────────────────────────────────────
 
 /**
@@ -221,9 +251,6 @@ export function transform(
   let inputSourceMap = options.inputSourceMap;
 
   if (options.swcPlugins?.length) {
-    // oxlint-disable-next-line typescript/no-require-imports
-    const swc = require('@swc/core');
-
     // Always request an external map: it chains `inputSourceMap` and the
     // plugins' own edits, so the positions handed to the native transform
     // keep describing the code it actually receives. The native transform
@@ -231,15 +258,24 @@ export function transform(
     // The intermediate map becomes the native transform's `orig`, and a
     // chained map keeps whatever `sourcesContent` it arrives with — so it has
     // to carry the authored text from here.
-    const result = swc.transformSync(transformedCode, {
+    const result = loadSwcCore().transformSync(transformedCode, {
       filename,
       sourceMaps: true,
       inlineSourcesContent: options.inlineSourcesContent ?? true,
       inputSourceMap,
       jsc: {
         parser: { syntax: 'typescript', tsx: admitsJsx(filename) },
+        // A newer target does not keep a `using` declaration: SWC lowers it for each target.
         target: 'es2022',
-        experimental: { plugins: options.swcPlugins },
+        // This pass must change only what the plugins change. By default, SWC also compiles
+        // JSX to `React.createElement`, but most modules do not import `React`. With the JSX
+        // kept, the import of a JSX runtime looks unused, and SWC would remove it.
+        transform: {
+          react: { runtime: 'preserve' },
+          verbatimModuleSyntax: JAVASCRIPT_MODULE.test(filename),
+        },
+        // Without the attributes, `import data from './data.json'` fails in Node.js.
+        experimental: { plugins: options.swcPlugins, keepImportAssertions: true },
       },
     });
     transformedCode = result.code;
@@ -260,4 +296,18 @@ export function transform(
     ...nativeOptions,
     inputSourceMap,
   });
+}
+
+// ── moduleImports ───────────────────────────────────────────────────
+
+/**
+ * Lists the modules that `source` imports: each static import, each re-export, and each
+ * dynamic import with a literal specifier. An import of a type is not in the list.
+ *
+ * For a module that does not use StyleX, this is the `imports` field of `transform`, for less
+ * work: there is no StyleX transform and no output code. A syntax error throws the same error
+ * as `transform`. There is no file filter, and `swcPlugins` do not run.
+ */
+export function moduleImports(filename: string, source: string): string[] {
+  return nativeBinding.moduleImports(filename, source);
 }

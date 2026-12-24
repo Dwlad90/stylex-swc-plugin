@@ -1,10 +1,11 @@
 import path from 'path';
 
-import { processStylexRules } from '@stylexswc/rs-compiler';
 import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
 
 import {
   BUILD_INFO_STYLEX_KEY,
+  DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
+  DEFAULT_STYLEX_IMPORTS,
   DEFAULT_STYLEX_PACKAGES,
   NEXTJS_COMPILER_NAMES,
   VIRTUAL_ENTRYPOINT_CSS_PATTERN,
@@ -13,6 +14,7 @@ import { withStylexImports } from './module-selection';
 import { mergeStyleXRulesInto, publishStyleXRules } from './nextjs-registry';
 import type { StyleXRulesMap } from './nextjs-registry';
 import { escapeRegExp } from './regexp';
+import { buildStylesheet } from './stylesheet';
 import { toTransformedOptions } from './transformed-options';
 import type {
   CSSTransformer,
@@ -71,7 +73,7 @@ export class StyleXPluginCore {
   carrierPath?: string;
 
   constructor({
-    stylexImports = ['stylex', '@stylexjs/stylex'],
+    stylexImports = DEFAULT_STYLEX_IMPORTS,
     useCSSLayers = false,
     rsOptions = {},
     nextjsMode = false,
@@ -92,11 +94,12 @@ export class StyleXPluginCore {
     this.loaderOption = {
       rsOptions: withStylexImports(
         {
-          enableFontSizePxToRem: true,
           runtimeInjection: false,
           treeshakeCompensation: true,
           injectStylexSideEffects: loaderOrder !== 'last',
           ...rsOptions,
+          enableFontSizePxToRem:
+            rsOptions.enableFontSizePxToRem ?? DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
           include: undefined,
           exclude: undefined,
         },
@@ -347,9 +350,7 @@ export class StyleXPluginCore {
     }
 
     // Take styles for the modules that were included in the last compilation.
-    const allRules: StyleXRule[] = Array.from(this.stylexRules.values()).flat();
-
-    return processStylexRules(allRules, this.transformedOptions);
+    return buildStylesheet(this.stylexRules.values(), this.transformedOptions);
   }
 
   /**

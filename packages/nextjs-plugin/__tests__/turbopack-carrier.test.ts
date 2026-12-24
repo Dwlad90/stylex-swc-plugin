@@ -1,0 +1,857 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import type * as CarrierSetup from '@stylexswc/turbopack-plugin/carrier-setup';
+import type { MissingStyles } from '@stylexswc/turbopack-plugin/carrier-setup';
+import {
+  PHASE_DEVELOPMENT_SERVER,
+  PHASE_INFO,
+  PHASE_PRODUCTION_BUILD,
+  PHASE_PRODUCTION_SERVER,
+  PHASE_TEST,
+} from 'next/constants';
+import type {
+  NextConfig,
+  TurbopackRuleConfigCollection,
+  TurbopackRuleConfigItem,
+} from 'next/dist/server/config-shared';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import withStyleX from '../src/turbopack';
+import type { StyleXTurbopackOptions } from '../src/turbopack';
+
+const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
+const MODULE_LOADER_PATH = require.resolve(LOADER_PATH);
+const CARRIER_LOADER_PATH = require.resolve('@stylexswc/turbopack-plugin/carrier-loader');
+const GLOB = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+const CARRIER_GLOB = '*.{css}';
+const PAGES_APP_GLOB = '_app.*';
+/** The globs of the plugin, in the order that a build applies them. */
+const BUILD_GLOBS = [CARRIER_GLOB, GLOB];
+
+interface Manifest {
+  version: string;
+}
+
+const nextPackage = vi.hoisted(() => ({ version: '16.4.6' }));
+
+vi.mock('next/package.json', () => ({ default: nextPackage }));
+
+/** The build tests run the real check. */
+const findMissingStyles = vi.hoisted(() => vi.fn<(typeof CarrierSetup)['findMissingStyles']>());
+
+const SETUP_PATH = require.resolve('@stylexswc/turbopack-plugin/carrier-setup');
+// oxlint-disable-next-line typescript/no-require-imports
+const carrierSetup = require(SETUP_PATH) as typeof CarrierSetup;
+const cachedSetup = require.cache[SETUP_PATH];
+
+// The plugin loads this module with `require`, which a mock of Vitest does not see.
+if (cachedSetup !== undefined) {
+  cachedSetup.exports = { ...carrierSetup, findMissingStyles };
+}
+
+/** Reads the version from the manifest of an installed package. */
+const versionOf = (name: string): string =>
+  (JSON.parse(readFileSync(require.resolve(`${name}/package.json`), 'utf8')) as Manifest).version;
+
+let projectDir: string;
+
+beforeEach(() => {
+  // The temporary directory of macOS is a link, and the plugin gives real paths.
+  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-carrier-')));
+  writeFileSync(path.join(projectDir, 'carrier.css'), '');
+  vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
+  nextPackage.version = '16.4.6';
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(projectDir, { recursive: true, force: true });
+});
+
+type CarrierOptions = Omit<StyleXTurbopackOptions, 'cssExtraction'>;
+
+const carrierConfig = (
+  options: CarrierOptions = {},
+  nextConfig?: NextConfig,
+  phase: string = PHASE_PRODUCTION_BUILD
+): NextConfig => withStyleX({ ...options, cssExtraction: 'carrier' })(nextConfig)(phase);
+
+const rulesOf = (config: NextConfig): Record<string, TurbopackRuleConfigCollection> =>
+  config.turbopack?.rules ?? {};
+
+const itemsAt = (config: NextConfig, glob: string): TurbopackRuleConfigItem[] =>
+  [rulesOf(config)[glob]].flat() as TurbopackRuleConfigItem[];
+
+/** The options of a loader of the plugin, which is in the first item. */
+function loaderOptions(
+  config: NextConfig,
+  glob = GLOB,
+  loaderPath = MODULE_LOADER_PATH
+): Record<string, unknown> {
+  const loader = itemsAt(config, glob)[0]?.loaders?.[0];
+
+  if (loader === undefined || typeof loader === 'string' || loader.loader !== loaderPath) {
+    throw new Error(`No StyleX loader under the glob ${glob}`);
+  }
+
+  return loader.options ?? {};
+}
+
+/** The pattern of the `content` condition that a rule for StyleX has. */
+function contentPattern(options: CarrierOptions = {}): RegExp {
+  const condition = itemsAt(carrierConfig(options), GLOB)[0]?.condition;
+
+  if (typeof condition !== 'object' || !('content' in condition) || !condition.content) {
+    throw new Error('The rule has no content condition');
+  }
+
+  return condition.content;
+}
+
+describe('the PostCSS setup', () => {
+  const options = { rsOptions: { dev: true }, stylexImports: ['design-system'] };
+  const nextConfig = { turbopack: { rules: { '*.js': ['my-loader'] } } };
+
+  test('is the default', () => {
+    expect(withStyleX({ ...options, cssExtraction: 'postcss' })(nextConfig)).toEqual(
+      withStyleX(options)(nextConfig)
+    );
+  });
+
+  test('ignores the options of the carrier', () => {
+    const config = withStyleX({
+      ...options,
+      cssExtraction: 'postcss',
+      useCSSLayers: true,
+      carrierCss: 'missing.css',
+      extractionPackages: ['ui'],
+      extractionRoots: ['src/**/*.mdx'],
+      cleanBeforeBuild: true,
+    })(nextConfig);
+
+    expect(config).toEqual(withStyleX(options)(nextConfig));
+  });
+
+  test('has no condition and no check of the Next.js version', () => {
+    nextPackage.version = '15.0.0';
+
+    expect(rulesOf(withStyleX(options)())['*.tsx']).toEqual({
+      loaders: [{ loader: LOADER_PATH, options }],
+    });
+  });
+});
+
+describe('the checks of the carrier setup', () => {
+  test.each(['16.4.6', '16.4.10', '16.5.0', '16.10.0', '17.0.0', '16.6.0-canary.30'])(
+    'accepts Next.js %s',
+    version => {
+      nextPackage.version = version;
+
+      expect(() => carrierConfig()).not.toThrow();
+    }
+  );
+
+  test.each(['15.5.0', '16.0.0', '16.3.9', '16.4.0', '16.4.5', '9.9.9'])(
+    'refuses Next.js %s',
+    version => {
+      nextPackage.version = version;
+
+      expect(() => carrierConfig()).toThrow(
+        new RegExp(`needs Next\\.js 16\\.4\\.6 or later.*${version}.*@stylexswc/postcss-plugin`)
+      );
+    }
+  );
+
+  test('refuses a carrier stylesheet that does not exist, and names the path', () => {
+    expect(() => carrierConfig({ carrierCss: './styles/missing.css' })).toThrow(
+      path.join(projectDir, 'styles', 'missing.css')
+    );
+  });
+
+  test('refuses a carrier stylesheet that is a directory', () => {
+    expect(() => carrierConfig({ carrierCss: '.' })).toThrow(projectDir);
+  });
+
+  test('accepts a relative and an absolute path of a carrier stylesheet', () => {
+    expect(() => carrierConfig({ carrierCss: './carrier.css' })).not.toThrow();
+    expect(() => carrierConfig({ carrierCss: path.join(projectDir, 'carrier.css') })).not.toThrow();
+  });
+
+  // A JavaScript config has no type check. `@acme/ui` would become a list of letters.
+  test.each(['extractionPackages', 'extractionRoots'])('refuses a text for %s', name => {
+    expect(() => carrierConfig({ [name]: '@acme/ui' })).toThrow(
+      `${name} must be an array, also for one value.`
+    );
+  });
+
+  test('refuses the option of the webpack plugin for packages, and names the correct one', () => {
+    // @ts-expect-error -- the types do not have this option.
+    expect(() => carrierConfig({ stylexPackages: ['@acme/ui'] })).toThrow(/Use extractionPackages/);
+  });
+
+  test.each([
+    ['transformCss', () => ''],
+    ['extractCSS', false],
+    ['cacheGroup', { name: 'styles' }],
+    ['nextjsMode', true],
+    ['nextjsAppRouterMode', false],
+  ])('refuses %s, which has no effect with Turbopack', (name, value) => {
+    expect(() => carrierConfig({ [name]: value })).toThrow(
+      `cssExtraction: 'carrier' does not use ${name}. Remove it.`
+    );
+    // A shared config can turn the option off in this way.
+    expect(() => carrierConfig({ [name]: undefined })).not.toThrow();
+  });
+
+  test("refuses a loader order other than 'first'", () => {
+    expect(() => carrierConfig({ loaderOrder: 'last' })).toThrow(/loaderOrder.*'first'/);
+    expect(() => carrierConfig({ loaderOrder: 'first' })).not.toThrow();
+  });
+
+  test("names the option for a SWC plugin when it refuses the loader order 'last'", () => {
+    expect(() => carrierConfig({ loaderOrder: 'last' })).toThrow(/rsOptions\.swcPlugins/);
+  });
+
+  test('refuses an unknown way to extract the CSS', () => {
+    // A JavaScript config has no type check, so a typing error arrives here.
+    // @ts-expect-error -- the value has a typing error.
+    expect(() => withStyleX({ cssExtraction: 'carier' })).toThrow(
+      /cssExtraction.*'postcss'.*'carrier'.*carier/
+    );
+  });
+
+  test('refuses a config function, whose fields it cannot read', () => {
+    const wrapped = withStyleX({ cssExtraction: 'carrier' });
+
+    // @ts-expect-error -- the config must be an object.
+    expect(() => wrapped(wrapped({ reactStrictMode: true }))(PHASE_PRODUCTION_BUILD)).toThrow(
+      /give the Next\.js config as an object/
+    );
+  });
+
+  test('accepts options whose value is known only when the config runs', () => {
+    const select = (cssExtraction: StyleXTurbopackOptions['cssExtraction']) =>
+      withStyleX({ cssExtraction })({});
+
+    expect(select('carrier')).toBeTypeOf('function');
+    expect(select('postcss')).toBeTypeOf('object');
+  });
+
+  // Nothing is compiled in these phases. The container of a production server can
+  // have the build output only, and Jest can run on Windows.
+  test.each([PHASE_PRODUCTION_SERVER, PHASE_TEST, PHASE_INFO])(
+    'changes, checks and writes nothing in %s',
+    phase => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+
+      const nextConfig = { reactStrictMode: true };
+
+      expect(carrierConfig({ carrierCss: 'missing.css' }, nextConfig, phase)).toBe(nextConfig);
+      expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+    }
+  );
+});
+
+describe('the loader options of the carrier setup', () => {
+  test.each([
+    [PHASE_PRODUCTION_BUILD, 'graph'],
+    [PHASE_DEVELOPMENT_SERVER, 'ledger'],
+  ])('select the rule transport in %s', (phase, transport) => {
+    expect(loaderOptions(carrierConfig({}, {}, phase))).toHaveProperty('transport', transport);
+  });
+
+  // `next build --debug-prerender` sets this value.
+  test('do not read the transport from NODE_ENV', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+
+    try {
+      expect(loaderOptions(carrierConfig())).toHaveProperty('transport', 'graph');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // The webpack plugin does the same. The class names of dev are for dev only.
+  test.each([
+    [PHASE_DEVELOPMENT_SERVER, true],
+    [PHASE_PRODUCTION_BUILD, false],
+  ])('have the dev option of the phase %s, and not of the user', (phase, dev) => {
+    for (const options of [undefined, { rsOptions: { dev: !dev } }]) {
+      expect(loaderOptions(carrierConfig(options, {}, phase))).toMatchObject({
+        rsOptions: { dev },
+      });
+    }
+  });
+
+  test('hold what the JavaScript loader reads, and no option of the sheet', () => {
+    const rsOptions = { debug: true, legacyDisableLayers: true };
+    const config = carrierConfig({
+      rsOptions,
+      stylexImports: ['design-system'],
+      carrierCss: 'carrier.css',
+      useCSSLayers: { prefix: 'app' },
+      extractionPackages: ['ui'],
+      extractionRoots: ['src/**/*.mdx'],
+      cleanBeforeBuild: true,
+    });
+
+    expect(loaderOptions(config)).toEqual({
+      rsOptions: { ...rsOptions, enableFontSizePxToRem: true, dev: false },
+      stylexImports: ['design-system'],
+      transport: 'graph',
+      stateDir: path.join(projectDir, '.next'),
+      memoId: expect.stringMatching(/^[\w-]{36}$/) as string,
+      pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
+      compilerVersion: versionOf('@stylexswc/rs-compiler'),
+    });
+  });
+
+  // The class name of a font size has the value in it, so it must be the same as with webpack.
+  test('have the default of the webpack plugin for font sizes, and the value of the user', () => {
+    const optionsWith = (enableFontSizePxToRem?: boolean): unknown =>
+      loaderOptions(carrierConfig({ rsOptions: { enableFontSizePxToRem } }));
+    const expected = (enableFontSizePxToRem: boolean): unknown =>
+      expect.objectContaining({ rsOptions: { enableFontSizePxToRem, dev: false } });
+
+    expect(loaderOptions(carrierConfig())).toEqual(expected(true));
+    expect(optionsWith(undefined)).toEqual(expected(true));
+    expect(optionsWith(false)).toEqual(expected(false));
+  });
+
+  // The file of a plugin can change and keep its path. Turbopack then uses its cache for each
+  // module whose text and options are the same.
+  test('change when the file of a SWC plugin changes', () => {
+    const plugin = path.join(projectDir, 'macros.wasm');
+    const local = path.join(projectDir, 'node_modules', 'macros');
+    const hashesOf = (...names: string[]): unknown => {
+      const swcPlugins = names.map((name): [string, Record<string, unknown>] => [name, {}]);
+
+      return loaderOptions(carrierConfig({ rsOptions: { swcPlugins } })).swcPluginHashes;
+    };
+
+    mkdirSync(local, { recursive: true });
+    writeFileSync(path.join(local, 'package.json'), '{ "main": "plugin.wasm" }');
+    writeFileSync(path.join(local, 'plugin.wasm'), 'first');
+    writeFileSync(plugin, 'first');
+
+    const first = hashesOf(plugin);
+
+    expect(first).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    expect(hashesOf(plugin)).toEqual(first);
+    expect(hashesOf('./macros.wasm', 'macros')).toEqual([first, first].flat());
+
+    writeFileSync(plugin, 'second');
+    expect(hashesOf(plugin)).not.toEqual(first);
+
+    // The compiler gives the error, which names the plugin.
+    expect(hashesOf(plugin, 'no-such-plugin')).toBeUndefined();
+    expect(hashesOf()).toBeUndefined();
+  });
+
+  test('hold a custom output directory', () => {
+    expect(loaderOptions(carrierConfig({}, { distDir: 'build/web' }))).toHaveProperty(
+      'stateDir',
+      path.join(projectDir, 'build', 'web')
+    );
+  });
+});
+
+describe('the content condition of the carrier setup', () => {
+  test('reads each place that names an import source', () => {
+    const pattern = contentPattern({ stylexImports: [{ from: 'design-system', as: 'css' }] });
+
+    expect(pattern.test("import * as s from '@stylexjs/stylex'")).toBe(true);
+    expect(pattern.test("import { css } from 'other'")).toBe(true);
+    expect(pattern.test("import * as c from 'design-system'")).toBe(true);
+    expect(pattern.test('export const answer = 42;')).toBe(false);
+  });
+
+  test('prefers the import sources of the compiler options, as the loader does', () => {
+    const pattern = contentPattern({
+      stylexImports: ['from-plugin'],
+      rsOptions: { importSources: ['from-compiler'] },
+    });
+
+    expect(pattern.test('from-compiler')).toBe(true);
+    expect(pattern.test('from-plugin')).toBe(false);
+  });
+
+  // Turbopack applies each rule that matches, in order. StyleX must read the
+  // source before the loaders of the user change it.
+  test('is on one rule, before the rules of the user, which stay the same', () => {
+    const userRules = {
+      '*': { condition: 'browser' as const, loaders: ['every-file'] },
+      '*.tsx': { loaders: ['my-loader'], as: '*.js' },
+      '*.js': ['short-form', { loaders: ['full-form'] }],
+    };
+    const rules = rulesOf(carrierConfig({}, { turbopack: { rules: userRules } }));
+
+    expect(Object.keys(rules)).toEqual([...BUILD_GLOBS, ...Object.keys(userRules)]);
+    expect(rules).toEqual({ ...rulesOf(carrierConfig()), ...userRules });
+  });
+
+  test('is on the first item when the user has a rule for the same glob', () => {
+    const [stylexRule] = itemsAt(carrierConfig(), GLOB);
+    const userRules = { '*': { loaders: ['every-file'] }, [GLOB]: ['short-form', { loaders: [] }] };
+    const rules = rulesOf(carrierConfig({}, { turbopack: { rules: userRules } }));
+
+    expect(rules[GLOB]).toEqual([stylexRule, 'short-form', { loaders: [] }]);
+    expect(Object.keys(rules)).toEqual([...BUILD_GLOBS, '*']);
+  });
+
+  test('does not change the config of the user', () => {
+    const nextConfig = { turbopack: { rules: { '*.js': ['my-loader'] }, root: '/app' } };
+    const copy = structuredClone(nextConfig);
+
+    expect(carrierConfig({}, nextConfig).turbopack?.root).toBe('/app');
+    expect(nextConfig).toEqual(copy);
+  });
+
+  test('stays the same when a config goes through the plugin many times', () => {
+    const rules = { [GLOB]: ['my-loader'], '*.js': [{ loaders: ['a'] }] };
+    const once = carrierConfig({}, { turbopack: { rules } });
+    let config = once;
+
+    for (let pass = 0; pass < 20; pass += 1) {
+      config = carrierConfig({}, config);
+    }
+
+    expect(config).toEqual(once);
+  });
+});
+
+describe('the rules that make the stylesheet in a build', () => {
+  const carrierOptions = (options?: CarrierOptions, nextConfig?: NextConfig) =>
+    loaderOptions(carrierConfig(options, nextConfig), CARRIER_GLOB, CARRIER_LOADER_PATH);
+
+  /** Where the rules graph starts and stops. */
+  const graphOf = (options?: CarrierOptions, nextConfig?: NextConfig): unknown =>
+    (carrierOptions(options, nextConfig) as { graph?: unknown }).graph;
+
+  // A change of these options must not compile each module again.
+  test('give the packages to the loader of the carrier only', () => {
+    const options = { extractionPackages: ['extra', '@scope/extra'] };
+    const nextConfig = { transpilePackages: ['ui'] };
+
+    expect(graphOf(options, nextConfig)).toEqual({
+      roots: [],
+      followedPackages: ['ui', 'extra', '@scope/extra'],
+      unusedGlobs: [],
+      extraConditions: [],
+    });
+    expect(loaderOptions(carrierConfig(options, nextConfig))).toEqual(
+      loaderOptions(carrierConfig())
+    );
+  });
+
+  // A new or deleted file changes the options, so Turbopack makes the stylesheet again.
+  test('give the route files and the extra roots to the loader of the carrier', () => {
+    const files = ['app/page.view.js', 'modules/a.js', 'pages/index.view.js'];
+
+    for (const file of [...files, 'app/page.js']) {
+      mkdirSync(path.dirname(path.join(projectDir, file)), { recursive: true });
+      writeFileSync(path.join(projectDir, file), '');
+    }
+
+    expect(
+      graphOf({ extractionRoots: ['modules/*.js', 'none/*.js'] }, { pageExtensions: ['view.js'] })
+    ).toEqual({
+      roots: files.map(file => path.join(projectDir, file)),
+      followedPackages: [],
+      unusedGlobs: ['none/*.js'],
+      extraConditions: [],
+    });
+  });
+
+  /** Next.js marks this place of the option as deprecated, so the type does not name it. */
+  const oldPlace = (cacheComponents: boolean): object => ({ cacheComponents });
+
+  test.each<[NextConfig, string[]]>([
+    [{ cacheComponents: true }, ['next-js']],
+    [{ cacheComponents: false }, []],
+    // The old place of the option. Next.js still reads it, and it wins.
+    [{ experimental: oldPlace(true) }, ['next-js']],
+    [{ cacheComponents: true, experimental: oldPlace(false) }, []],
+  ])('give the condition of %j to the loader of the carrier', (nextConfig, extraConditions) => {
+    expect(graphOf({}, nextConfig)).toMatchObject({ extraConditions });
+  });
+
+  test('select the carrier by its full file name', () => {
+    writeFileSync(path.join(projectDir, 'my.(app)+.css'), '');
+
+    const config = carrierConfig({ carrierCss: 'my.(app)+.css' });
+    const condition = itemsAt(config, CARRIER_GLOB)[0]?.condition as { path: RegExp };
+
+    expect(condition.path.test('app/my.(app)+.css')).toBe(true);
+    expect(condition.path.test('my.(app)+.css')).toBe(true);
+    expect(condition.path.test('app/not-my.(app)+.css')).toBe(false);
+    expect(condition.path.test('app/myx(app)+.css')).toBe(false);
+  });
+
+  test('give the options of the sheet to the loader of the carrier only', () => {
+    const config: CarrierOptions = {
+      carrierCss: 'carrier.css',
+      useCSSLayers: { prefix: 'app' },
+      rsOptions: {
+        enableLTRRTLComments: true,
+        legacyDisableLayers: true,
+        useLegacyClassnamesSort: true,
+      },
+    };
+
+    expect(carrierOptions(config)).toEqual({
+      carrierPath: path.join(projectDir, 'carrier.css'),
+      graph: { roots: [], followedPackages: [], unusedGlobs: [], extraConditions: [] },
+      moduleLoader: loaderOptions(carrierConfig(config)),
+      sheetOptions: {
+        useLayers: { prefix: 'app' },
+        enableLTRRTLComments: true,
+        legacyDisableLayers: true,
+        useLegacyClassnamesSort: true,
+      },
+      pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
+      compilerVersion: versionOf('@stylexswc/rs-compiler'),
+    });
+  });
+
+  test('use the stylesheet of the plugin when the options name no other one', () => {
+    expect(carrierOptions().carrierPath).toBe(
+      realpathSync(require.resolve('@stylexswc/turbopack-plugin/stylex.css'))
+    );
+  });
+
+  // The import of the application gives this copy and not the one of the plugin.
+  test('prefer the copy of the default stylesheet that the project has', () => {
+    const copy = path.join(projectDir, 'node_modules', '@stylexswc', 'turbopack-plugin');
+
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(path.join(copy, 'stylex.css'), '');
+
+    expect(carrierOptions().carrierPath).toBe(path.join(copy, 'stylex.css'));
+  });
+
+  test('use the real path of a carrier that is a link', () => {
+    symlinkSync(path.join(projectDir, 'carrier.css'), path.join(projectDir, 'link.css'));
+
+    expect(carrierOptions({ carrierCss: 'link.css' }).carrierPath).toBe(
+      path.join(projectDir, 'carrier.css')
+    );
+  });
+
+  test('read the rule ledger in dev', () => {
+    const config = carrierConfig({ carrierCss: 'carrier.css' }, {}, PHASE_DEVELOPMENT_SERVER);
+    const changeStamp = path.join(projectDir, '.stylexswc', 'stamp');
+
+    expect(Object.keys(rulesOf(config))).toEqual([PAGES_APP_GLOB, CARRIER_GLOB, GLOB]);
+    expect(loaderOptions(config)).toMatchObject({
+      transport: 'ledger',
+      stateDir: path.join(projectDir, '.next', 'dev'),
+      changeStamp,
+    });
+    // The loader of the carrier compiles token files, so it needs the same options.
+    expect(loaderOptions(config, CARRIER_GLOB, CARRIER_LOADER_PATH)).toEqual({
+      carrierPath: path.join(projectDir, 'carrier.css'),
+      sheetOptions: expect.any(Object) as object,
+      moduleLoader: loaderOptions(config),
+      pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
+      compilerVersion: versionOf('@stylexswc/rs-compiler'),
+    });
+  });
+
+  test.each([
+    ['pages/_app.tsx', true],
+    ['apps/web/src/pages/_app.js', true],
+    ['pages/_app.page.tsx', true],
+    ['pages/_app.css', false],
+    ['modules/_app.js', false],
+    ['my-pages/_app.js', false],
+    ['pages/_app.js/index.js', false],
+  ])('select the `_app` file of the Pages Router in dev: %s', (file, isSelected) => {
+    const config = carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+    const [item] = itemsAt(config, PAGES_APP_GLOB);
+
+    const condition = item?.condition as { path: RegExp };
+
+    expect(condition.path.test(file)).toBe(isSelected);
+    expect(item?.loaders).toEqual([
+      {
+        loader: require.resolve('@stylexswc/turbopack-plugin/pages-app-loader'),
+        // Without it, Turbopack keeps the old code in `_app` after an upgrade.
+        options: { pluginVersion: versionOf('@stylexswc/turbopack-plugin') },
+      },
+    ]);
+  });
+
+  // Next.js can read the config more than one time in a run. A new text would make the
+  // stylesheet again, or run each loader again.
+  test.each(['stamp', 'id'])('keep the file `%s` of the run before', name => {
+    const file = path.join(projectDir, '.stylexswc', name);
+
+    carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+
+    const first = readFileSync(file, 'utf8');
+
+    carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+    expect(first).not.toBe('');
+    expect(readFileSync(file, 'utf8')).toBe(first);
+  });
+
+  test('make a directory that git ignores', () => {
+    carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER);
+
+    expect(readdirSync(path.join(projectDir, '.stylexswc')).sort()).toEqual([
+      '.gitignore',
+      'id',
+      'stamp',
+    ]);
+    expect(readFileSync(path.join(projectDir, '.stylexswc', '.gitignore'), 'utf8')).toBe('*\n');
+  });
+});
+
+test('cleanBeforeBuild removes the saved results before a build only', () => {
+  const memo = path.join(projectDir, 'out', 'cache', 'stylexswc', 'compile');
+  const other = path.join(projectDir, 'out', 'cache', 'turbopack');
+  const ledgerOfDev = path.join(projectDir, 'out', 'dev', 'cache', 'stylexswc', 'ledger');
+  const nextConfig = { distDir: 'out' };
+
+  mkdirSync(memo, { recursive: true });
+  mkdirSync(other);
+  mkdirSync(ledgerOfDev, { recursive: true });
+  writeFileSync(path.join(memo, 'entry.json'), '{}');
+
+  carrierConfig({}, nextConfig);
+  carrierConfig({ cleanBeforeBuild: true }, nextConfig, PHASE_DEVELOPMENT_SERVER);
+  expect(readdirSync(memo)).toEqual(['entry.json', 'id']);
+
+  carrierConfig({ cleanBeforeBuild: true }, nextConfig);
+  expect(readdirSync(memo)).toEqual(['id']);
+  expect(existsSync(other)).toBe(true);
+  // A dev server can run during the build, and it needs these files.
+  expect(existsSync(ledgerOfDev)).toBe(true);
+  rmSync(path.join(projectDir, 'out', 'cache', 'stylexswc'), { recursive: true });
+  // The directory is absent now, and that is not an error.
+  expect(() => carrierConfig({ cleanBeforeBuild: true }, nextConfig)).not.toThrow();
+});
+
+describe('the generated files of dev', () => {
+  test('are not in a project that is built', () => {
+    carrierConfig();
+
+    expect(readdirSync(projectDir).sort()).toEqual(['.next', 'carrier.css']);
+  });
+
+  test('give an error that names the project when they cannot be written', () => {
+    // A file has the name of the directory, so the write fails for each user.
+    writeFileSync(path.join(projectDir, '.stylexswc'), '');
+
+    expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).toThrow(
+      `cannot write to ${projectDir}`
+    );
+  });
+
+  // In dev, the ledger is in the output directory, which can be in a different place.
+  test('give an error that also names the output directory', () => {
+    writeFileSync(path.join(projectDir, 'out'), '');
+
+    expect(() => carrierConfig({}, { distDir: 'out' }, PHASE_DEVELOPMENT_SERVER)).toThrow(
+      `cannot write to ${projectDir} or to ${path.join(projectDir, 'out', 'dev')}.`
+    );
+  });
+
+  test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+    'give the same error for a project that is read-only',
+    () => {
+      mkdirSync(path.join(projectDir, '.next'));
+      chmodSync(projectDir, 0o555);
+
+      try {
+        expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).toThrow(
+          `cannot write to ${projectDir} or to`
+        );
+        // A build writes only into the output directory.
+        expect(() => carrierConfig()).not.toThrow();
+      } finally {
+        chmodSync(projectDir, 0o755);
+      }
+    }
+  );
+});
+
+describe('the check for missing styles', () => {
+  const memoOf = (distDir: string): string =>
+    path.join(projectDir, distDir, 'cache', 'stylexswc', 'compile');
+
+  const outputDir = (): string => path.join(projectDir, '.next');
+
+  const missingFiles = (...files: string[]): MissingStyles => ({
+    kind: 'checked',
+    files: files.map(file => path.join(projectDir, file)),
+    pages: [],
+  });
+
+  /** Runs the hook of a build with this result. By default, the styles of one module are missing. */
+  const check = async (
+    options: CarrierOptions = {},
+    nextConfig: NextConfig = {},
+    missing: MissingStyles = missingFiles('card.js')
+  ): Promise<void> => {
+    findMissingStyles.mockReturnValue(missing);
+
+    await carrierConfig(options, nextConfig).compiler?.runAfterProductionCompile?.({
+      projectDir,
+      distDir: outputDir(),
+    });
+  };
+
+  test('is only in a build with the carrier setup', () => {
+    expect(carrierConfig()).toHaveProperty('compiler.runAfterProductionCompile');
+    expect(carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toHaveProperty('compiler');
+    expect(withStyleX()({})).not.toHaveProperty('compiler');
+  });
+
+  test('names the module and the remedy', async () => {
+    await expect(check()).rejects.toThrow(/ {2}- card\.js\n.*extractionRoots.*extractionPackages/s);
+  });
+
+  test('passes when no style is missing, and reads the directories of the build', async () => {
+    await check({}, {}, missingFiles());
+
+    expect(findMissingStyles).toHaveBeenCalledWith({
+      stateDir: outputDir(),
+      outputDir: outputDir(),
+    });
+  });
+
+  test.each([
+    [{}, "Import '@stylexswc/turbopack-plugin/stylex.css'"],
+    [{ carrierCss: './carrier.css' }, 'Import the carrierCss file ./carrier.css'],
+  ])('names the stylesheet that no module imports', async (options, text) => {
+    await expect(check(options, {}, { kind: 'no-sheet', files: ['card.js'] })).rejects.toThrow(
+      text
+    );
+  });
+
+  test('gives only a warning for a page that does not have the stylesheet', async () => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+    await check({}, {}, { kind: 'checked', files: [], pages: ['app/(shop)/page'] });
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/ {2}- app\/\(shop\)\/page\n.*stylex\.css.*Each root layout/s)
+    );
+  });
+
+  test('passes when no page has the stylesheet and no page has styles', async () => {
+    await expect(check({}, {}, { kind: 'no-sheet', files: [] })).resolves.toBeUndefined();
+  });
+
+  // The next version of Next.js can change its files, and the build is still correct.
+  test.each<[string, Error | undefined, RegExp]>([
+    ['no page seems to have the stylesheet', undefined, /no page seems to have it/],
+    [
+      'a file has an unknown form',
+      new Error('StyleX cannot read server/manifest.json.'),
+      /did not run.*StyleX cannot read server\/manifest\.json/,
+    ],
+  ])('gives only a warning, also by default, if %s', async (_name, error, text) => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+    const userHook = vi.fn<() => Promise<void>>().mockResolvedValue();
+
+    await check(
+      {},
+      { compiler: { runAfterProductionCompile: userHook } },
+      { kind: 'unknown-output', cause: error }
+    );
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(text));
+    expect(userHook).toHaveBeenCalledOnce();
+  });
+
+  test('names a part of a long list', async () => {
+    const files = Array.from({ length: 25 }, (_value, index) => `m${index}.js`);
+
+    await expect(check({}, {}, missingFiles(...files))).rejects.toThrow(
+      /(?: {2}- m\d+\.js\n){20} {2}- and 5 more\n/
+    );
+  });
+
+  test('runs before the hook of the user, and keeps the other options', async () => {
+    const userHook = vi.fn(() => Promise.resolve());
+    const compiler = { removeConsole: true, runAfterProductionCompile: userHook };
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+    expect(carrierConfig({}, { compiler }).compiler).toMatchObject({ removeConsole: true });
+    await expect(check({}, { compiler })).rejects.toThrow('card.js');
+    expect(userHook).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+
+    await check({ missingStyles: 'warn' }, { compiler });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('card.js'));
+    expect(userHook).toHaveBeenCalledExactlyOnceWith({
+      projectDir,
+      distDir: path.join(projectDir, '.next'),
+    });
+  });
+
+  test('gives the error of the hook of the user', async () => {
+    const compiler = { runAfterProductionCompile: () => Promise.reject(new Error('upload')) };
+
+    vi.spyOn(console, 'warn').mockReturnValue();
+    await expect(check({ missingStyles: 'warn' }, { compiler })).rejects.toThrow('upload');
+  });
+
+  test('gives the loaders the same id in each build, and a new one for a new memo', () => {
+    const idOf = (config: NextConfig): unknown =>
+      (loaderOptions(config) as { memoId?: string }).memoId;
+    const first = idOf(carrierConfig());
+
+    expect(idOf(carrierConfig())).toBe(first);
+
+    writeFileSync(path.join(memoOf('.next'), 'id'), '');
+    const second = idOf(carrierConfig());
+
+    expect(second).toMatch(/^[\w-]{36}$/);
+    expect(second).not.toBe(first);
+    expect(idOf(carrierConfig({ cleanBeforeBuild: true }))).not.toBe(second);
+  });
+
+  // Next.js builds in `.next` and deletes the custom directory when it exports.
+  test("uses .next for output: 'export' with a custom output directory", () => {
+    const config = carrierConfig({}, { output: 'export', distDir: 'public-site' });
+
+    expect(loaderOptions(config)).toMatchObject({ stateDir: path.join(projectDir, '.next') });
+    expect(existsSync(path.join(projectDir, 'public-site'))).toBe(false);
+  });
+});
+
+// `next typegen` reads the config in the phase of a build, and a developer on Windows runs it.
+test('the config loads on Windows in each phase', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+
+  expect(() => carrierConfig()).not.toThrow();
+  expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toThrow();
+});
+
+test('the types refuse an unknown option, and one of the webpack plugin', () => {
+  // @ts-expect-error -- Turbopack has no cache groups.
+  expect(withStyleX({ cacheGroup: {} })).toBeTypeOf('function');
+  // @ts-expect-error -- The two routers need no option.
+  expect(withStyleX({ nextjsAppRouterMode: true })).toBeTypeOf('function');
+  // @ts-expect-error -- the name of the option has a typing error.
+  expect(withStyleX({ cssExtraction: 'carrier', useCSSLayer: true })).toBeTypeOf('function');
+  // @ts-expect-error -- the sheet option has the wrong type.
+  expect(withStyleX({ cssExtraction: 'carrier', useCSSLayers: 'yes' })).toBeTypeOf('function');
+});

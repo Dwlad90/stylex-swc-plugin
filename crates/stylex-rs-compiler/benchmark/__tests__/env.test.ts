@@ -48,6 +48,9 @@ function initRepo(repo: string): string {
   git(repo, 'init', '--initial-branch', 'main');
   git(repo, 'config', 'user.email', 'bench@example.com');
   git(repo, 'config', 'user.name', 'bench');
+  // A developer can sign each commit by a global setting. The signature is most
+  // of the time of a commit here, and no case reads it.
+  git(repo, 'config', 'commit.gpgsign', 'false');
   return repo;
 }
 

@@ -4,7 +4,9 @@
   "version": "0.20.3-rc.1",
   "private": false,
   "license": "MIT",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -16,6 +18,22 @@
       "import": "./dist/turbopack-loader.js",
       "require": "./dist/turbopack-loader.js"
     },
+    "./carrier-loader": {
+      "types": "./dist/carrier-loader.d.ts",
+      "import": "./dist/carrier-loader.js",
+      "require": "./dist/carrier-loader.js"
+    },
+    "./pages-app-loader": {
+      "types": "./dist/pages-app-loader.d.ts",
+      "import": "./dist/pages-app-loader.js",
+      "require": "./dist/pages-app-loader.js"
+    },
+    "./carrier-setup": {
+      "types": "./dist/carrier-setup.d.ts",
+      "import": "./dist/carrier-setup.js",
+      "require": "./dist/carrier-setup.js"
+    },
+    "./stylex.css": "./dist/stylex.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -42,11 +60,10 @@
   "dependencies": {
     "@stylexswc/plugin-shared": "catalog:internal",
     "@stylexswc/rs-compiler": "catalog:internal",
-    "loader-utils": "catalog:bundlers"
+    "fast-glob": "catalog:runtime"
   },
   "devDependencies": {
     "@stylexswc/typescript-config": "catalog:internal",
-    "@types/loader-utils": "catalog:types",
     "@types/node": "catalog:types",
     "vitest": "catalog:testing",
     "webpack": "catalog:bundlers"

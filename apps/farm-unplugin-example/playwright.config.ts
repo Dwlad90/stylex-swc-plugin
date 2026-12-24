@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 // config through CommonJS interop, so the module namespace is the wrapper and
 // the config sits on `.default`. Spreading `defaultConfig` directly silently
 // yields an empty object: Playwright then runs with its own defaults and the
-// Chrome Desktop/Mobile projects disappear.
+// `Chrome Desktop` and `WebKit Mobile` projects disappear.
 import defaultConfig, { resolvePort, webServer } from '@stylexswc/playwright';
 
 const PORT = resolvePort(3003);

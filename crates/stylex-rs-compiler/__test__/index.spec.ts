@@ -94,6 +94,7 @@ export const styles = {
       names: [],
       mappings: 'AACI,OAAO,YAAY,mBAAmB;AAEtC,OAAO,MAAM;;;;;;;;EAOV',
     }),
+    imports: ['@stylexjs/stylex'],
   };
 
   expect(result).toStrictEqual(expected);

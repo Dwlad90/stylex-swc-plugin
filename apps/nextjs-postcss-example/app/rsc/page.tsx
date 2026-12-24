@@ -9,7 +9,7 @@ import Counter from './Counter';
  * Server component page (no 'use client'): rendered on the server, ships no
  * JavaScript of its own. Its StyleX rules — and those of the <Counter />
  * client island it composes — are extracted into one static stylesheet by
- * @stylexswc/rspack-plugin.
+ * @stylexswc/postcss-plugin.
  */
 export default function RscPage() {
   return (
@@ -43,11 +43,11 @@ export default function RscPage() {
             </li>
             <li {...stylex.props(styles.listItem)}>
               <span {...stylex.props(styles.check)}>✓</span>
-              Extracted through virtual CSS imports in the server graph
+              Collected from the source files by the PostCSS plugin
             </li>
             <li {...stylex.props(styles.listItem)}>
               <span {...stylex.props(styles.check)}>✓</span>
-              Mirrored into the client build — deduplicated, sorted, atomic
+              Written in place of the @stylex directive — sorted, atomic
             </li>
           </ul>
           <pre {...stylex.props(styles.codeBlock)}>

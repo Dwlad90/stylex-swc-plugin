@@ -54,6 +54,9 @@ catalogs:
     '@swc/core':
       specifier: ^1.16.22
       version: 1.16.22
+    '@swc/plugin-remove-console':
+      specifier: ^18.0.7
+      version: 18.0.7
     '@vitejs/plugin-react':
       specifier: ^6.2.1
       version: 6.2.1
@@ -1069,6 +1072,55 @@ importers:
       playwright:
         specifier: catalog:testing
         version: 1.66.1
+      rimraf:
+        specifier: catalog:tooling
+        version: 6.1.4
+      typescript:
+        specifier: catalog:types
+        version: 7.0.2
+
+  apps/nextjs-turbopack-carrier-example:
+    dependencies:
+      '@stylexjs/open-props':
+        specifier: catalog:runtime
+        version: 0.11.1
+      '@stylexjs/stylex':
+        specifier: catalog:runtime
+        version: 0.19.2
+      '@stylexswc/design-system':
+        specifier: catalog:internal
+        version: link:../../packages/design-system
+      '@stylexswc/nextjs-plugin':
+        specifier: catalog:internal
+        version: link:../../packages/nextjs-plugin
+      next:
+        specifier: catalog:frameworks
+        version: 16.4.6(@babel/core@8.1.0)(@playwright/test@1.66.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: catalog:frameworks
+        version: 19.3.1
+      react-dom:
+        specifier: catalog:frameworks
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@playwright/test':
+        specifier: catalog:testing
+        version: 1.66.1
+      '@stylexswc/playwright':
+        specifier: catalog:internal
+        version: link:../../packages/playwright
+      '@stylexswc/turbopack-plugin':
+        specifier: catalog:internal
+        version: link:../../packages/turbopack-plugin
+      '@types/node':
+        specifier: catalog:types
+        version: 26.6.6
+      '@types/react':
+        specifier: catalog:types
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: catalog:types
+        version: 19.3.0(@types/react@19.3.0)
       rimraf:
         specifier: catalog:tooling
         version: 6.1.4
@@ -2253,6 +2305,9 @@ importers:
       '@swc/core':
         specifier: catalog:bundlers
         version: 1.16.22(@swc/helpers@0.5.23)
+      '@swc/plugin-remove-console':
+        specifier: catalog:bundlers
+        version: 18.0.7
       '@taplo/cli':
         specifier: catalog:tooling
         version: 0.7.0
@@ -2583,15 +2638,30 @@ importers:
       '@babel/core':
         specifier: catalog:bundlers
         version: 8.1.0
+      '@stylexjs/stylex':
+        specifier: catalog:runtime
+        version: 0.19.2
+      '@stylexswc/postcss-plugin':
+        specifier: catalog:internal
+        version: link:../postcss-plugin
       '@stylexswc/typescript-config':
         specifier: catalog:internal
         version: link:../typescript-config
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
+      autoprefixer:
+        specifier: catalog:runtime
+        version: 10.7.1(postcss@8.5.34)
+      lightningcss:
+        specifier: catalog:runtime
+        version: 1.33.0
       next:
         specifier: catalog:frameworks
         version: 16.4.6(@babel/core@8.1.0)(@playwright/test@1.66.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      playwright:
+        specifier: catalog:testing
+        version: 1.66.1
       postcss:
         specifier: catalog:runtime
         version: 8.5.34
@@ -2752,16 +2822,13 @@ importers:
       '@stylexswc/rs-compiler':
         specifier: catalog:internal
         version: link:../../crates/stylex-rs-compiler
-      loader-utils:
-        specifier: catalog:bundlers
-        version: 3.3.1
+      fast-glob:
+        specifier: catalog:runtime
+        version: 3.3.3
     devDependencies:
       '@stylexswc/typescript-config':
         specifier: catalog:internal
         version: link:../typescript-config
-      '@types/loader-utils':
-        specifier: catalog:types
-        version: 3.0.0(@swc/core@1.16.22(@swc/helpers@0.5.23))(clean-css@5.3.3)(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.2)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.34)(sharp@0.35.5(@types/node@26.6.6))(svgo@4.0.1)(webpack-cli@7.3.1)
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
@@ -6819,6 +6886,9 @@ packages:
     engines: {npm: '>= 7.0.0'}
     peerDependencies:
       '@swc/core': '*'
+
+  '@swc/plugin-remove-console@18.0.7':
+    resolution: {integrity: sha512-9+Z5IkPI06HlzdP2KyZys/yJ6nDgmuyE1YE+i735ZCFs/hsh1i0kGwH49RI6MKRSQ1P4CGz/Nz5js1P8cDiBJQ==}
 
   '@swc/types@0.1.28':
     resolution: {integrity: sha512-V6Mnml8v09QALx6K0elJ7o9K/MkVDtW3t6L+7Ou/JcWtb3xwId2AH4FeOceySd2JaO87IMw4+6vSZxLm34LPbw==}
@@ -16343,6 +16413,10 @@ snapshots:
       '@swc/core': 1.16.22(@swc/helpers@0.5.23)
       '@swc/counter': 0.1.3
       jsonc-parser: 3.3.1
+
+  '@swc/plugin-remove-console@18.0.7':
+    dependencies:
+      '@swc/counter': 0.1.3
 
   '@swc/types@0.1.28':
     dependencies:

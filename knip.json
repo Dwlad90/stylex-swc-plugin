@@ -44,6 +44,10 @@
       "next": { "config": [] },
       "ignoreDependencies": ["react-refresh", "@swc/jest"]
     },
+    "apps/nextjs-turbopack-carrier-example": {
+      "next": { "config": [] },
+      "ignoreDependencies": ["react-refresh", "@swc/jest"]
+    },
     "apps/solid-unplugin-example": {
       "playwright": false,
       "ignoreDependencies": ["react-refresh", "@swc/jest"]

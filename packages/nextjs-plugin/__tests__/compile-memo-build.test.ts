@@ -1,0 +1,141 @@
+import { rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { describe, expect, test } from 'vitest';
+
+import type { Settings } from './__fixtures__/carrier/next.config';
+import { BUILD_TEST_TIMEOUT, buildProject } from './build-project';
+import type { ProjectFiles } from './build-project';
+import { BASE, emittedCss, marksIn, styled } from './carrier-project';
+import { LOG_COMPILES, compilerRuns, takeLog, threadsOf } from './compile-log';
+
+/** Without the cache of Turbopack, each build runs each loader. */
+const settings = (more: Settings = {}): string =>
+  JSON.stringify({ turbopackCache: false, ...more } satisfies Settings);
+
+const FILES: ProjectFiles = {
+  ...BASE,
+  'settings.json': settings(),
+  'app/page.js': `import '../modules/client';\n${styled(1, ['../modules/shared', '../modules/skipped', '../modules/plain'])}`,
+  'app/edge/route.js':
+    "import '../../modules/shared';\nexport const runtime = 'edge';\nexport const GET = () => new Response('');",
+  // The server, the client and the edge runtime each compile `shared`.
+  'modules/client.js': styled(2, ['./shared'], "'use client';"),
+  'modules/shared.js': styled(3),
+  'modules/skipped.js': "import './after-skipped';\nexport const v = '@stylexjs/stylex';",
+  'modules/after-skipped.js': styled(4),
+  'modules/plain.js': 'export const v = 1;',
+};
+
+/** A module that imports nothing and has no StyleX, such as `plain.js`, has no run. */
+const ONE_RUN_EACH = {
+  'page.js': 1,
+  'client.js': 1,
+  'shared.js': 1,
+  'after-skipped.js': 1,
+  'route.js': 1,
+  'layout.js': 1,
+  // One run shows that `exclude` skips the file, and one gives its imports.
+  'skipped.js': 2,
+};
+describe('the compile memo', () => {
+  test(
+    'gives one compiler run for each module, and none for a module that did not change',
+    async () => {
+      await buildProject(
+        'carrier',
+        FILES,
+        async first => {
+          const memo = path.join(first.projectDir, '.next', 'cache', 'stylexswc');
+          const log = takeLog(first);
+          const css = emittedCss(first);
+
+          expect(marksIn(css)).toEqual([1, 2, 3, 4]);
+          expect(compilerRuns(log)).toEqual(ONE_RUN_EACH);
+
+          const packages = log.map(entry => entry.package ?? '').join('\n');
+
+          expect(packages).toContain('@stylexswc/rs-compiler');
+          expect(packages).not.toMatch(/glob|match|postcss/);
+
+          const second = await first.rebuild();
+
+          expect(compilerRuns(takeLog(second))).toEqual({});
+          expect(emittedCss(second)).toBe(css);
+
+          rmSync(memo, { recursive: true });
+
+          const third = await first.rebuild();
+
+          expect(compilerRuns(takeLog(third))).toEqual(ONE_RUN_EACH);
+          expect(emittedCss(third)).toBe(css);
+        },
+        LOG_COMPILES
+      );
+    },
+    3 * BUILD_TEST_TIMEOUT
+  );
+
+  // This shows what the other tests prove: without the memo, the server, the client,
+  // the edge runtime and the stylesheet each compile the shared module.
+  test(
+    'is not used when the compiler can give warnings, so each context compiles',
+    async () => {
+      await buildProject(
+        'carrier',
+        { ...FILES, 'settings.json': settings({ propertyValidationMode: 'warn' }) },
+        result => {
+          const runs = compilerRuns(takeLog(result));
+
+          expect(runs['shared.js']).toBeGreaterThanOrEqual(4);
+          expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
+        },
+        LOG_COMPILES
+      );
+    },
+    BUILD_TEST_TIMEOUT
+  );
+
+  test(
+    'is not used after cleanBeforeBuild',
+    async () => {
+      await buildProject(
+        'carrier',
+        FILES,
+        async first => {
+          takeLog(first);
+          writeFileSync(
+            path.join(first.projectDir, 'settings.json'),
+            settings({ cleanBeforeBuild: true })
+          );
+
+          const second = await first.rebuild();
+
+          expect(compilerRuns(takeLog(second))).toEqual(ONE_RUN_EACH);
+          expect(marksIn(emittedCss(second))).toEqual([1, 2, 3, 4]);
+        },
+        LOG_COMPILES
+      );
+    },
+    2 * BUILD_TEST_TIMEOUT
+  );
+
+  test(
+    'gives one compiler run for each module when the loaders run in worker threads',
+    async () => {
+      await buildProject(
+        'carrier',
+        { ...FILES, 'settings.json': settings({ loaderRuntime: 'forceWorkerThreads' }) },
+        result => {
+          const log = takeLog(result);
+
+          expect(threadsOf(log)).toEqual(new Set(['worker']));
+          expect(compilerRuns(log)).toEqual(ONE_RUN_EACH);
+          expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
+        },
+        LOG_COMPILES
+      );
+    },
+    BUILD_TEST_TIMEOUT
+  );
+});

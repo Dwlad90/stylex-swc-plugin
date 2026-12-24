@@ -1,0 +1,529 @@
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { compileOtherFile } from '../src/compile-module';
+import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
+import type { CollectedGraph } from './run-rules-graph';
+
+let directory: string;
+
+beforeEach(() => {
+  directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-graph-')));
+});
+
+afterEach(() => {
+  rmSync(directory, { recursive: true, force: true });
+});
+
+/** A busy system needs more time for thousands of files. */
+const LARGE_TEST_TIMEOUT = 30_000;
+
+type Options = Omit<Parameters<typeof runRulesGraph>[0], 'roots'> & { roots?: string[] };
+
+/** Writes the files, and collects the rules from `page.js`. */
+function collect(
+  files: Record<string, string>,
+  { roots = ['page.js'], ...more }: Options = {}
+): Promise<CollectedGraph> {
+  writeFiles(directory, files);
+
+  return runRulesGraph({ ...more, roots: roots.map(file => path.join(directory, file)) });
+}
+
+describe('the rules graph', () => {
+  test('has the rules of each module that a root reaches', async () => {
+    const { marks, warnings } = await collect(
+      {
+        'page.js': styled(1, ['./a', './plain']),
+        'other.js': styled(2),
+        'a.js': `${styled(3)}\nexport * from './b';`,
+        'b.js': "export const load = () => import('./lazy');",
+        'lazy.js': styled(4),
+        // No StyleX, but an import of a module that has it.
+        'plain.js': "import './after-plain';",
+        'after-plain.js': styled(5),
+        'not-reached.js': styled(6),
+      },
+      { roots: ['page.js', 'other.js'] }
+    );
+
+    expect(marks).toEqual([1, 2, 3, 4, 5]);
+    expect(warnings).toEqual([]);
+  });
+
+  test('visits a module one time when many modules or a cycle reach it', async () => {
+    const { marks, modules } = await collect(
+      {
+        'page.js': styled(1, ['./a', './b', './a', './page']),
+        'a.js': styled(2, ['./b']),
+        'b.js': styled(3, ['./a', './b']),
+      },
+      { roots: ['page.js', 'a.js'] }
+    );
+
+    expect(marks).toEqual([1, 2, 3]);
+    expect(modules).toBe(3);
+  });
+
+  // Turbopack does not see the reads, so an edit of each file must run the loader again.
+  test('watches each module, also one with no StyleX and no import', async () => {
+    const { dependencies } = await collect({
+      'page.js': "import './a';",
+      'a.js': 'export const a = 1;',
+    });
+
+    expect(dependencies).toEqual(['page.js', 'a.js'].map(file => path.join(directory, file)));
+  });
+
+  test('runs no code of a module', async () => {
+    await collect({ 'page.js': `${styled(1)}\nglobalThis.sideEffect = 'user code';` });
+
+    expect(globalThis).not.toHaveProperty('sideEffect');
+  });
+
+  test('reads no file that cannot have StyleX', async () => {
+    const { modules, warnings } = await collect(
+      { 'page.js': "import './icon.svg'; import './style.css'; import './data.json';" },
+      { resolve: (from, specifier) => path.join(from, specifier) }
+    );
+
+    expect(modules).toBe(1);
+    expect(warnings).toEqual([]);
+  });
+
+  // A request of Turbopack cannot have these characters in its path.
+  test('reads a file whose path has a #, a ?, a quote or a space', async () => {
+    // Windows permits no `?` and no `"` in a name.
+    const names = ['c#d', "g'h", 'i j', process.platform === 'win32' ? 'e' : 'e?f"'];
+    const { marks } = await collect({
+      'page.js': names.map(name => `import ${JSON.stringify(`./${name}`)};`).join('\n'),
+      ...Object.fromEntries(names.map((name, index) => [`${name}.js`, styled(index + 1)])),
+    });
+
+    expect(marks).toEqual([1, 2, 3, 4]);
+  });
+
+  test('is empty for an empty file', async () => {
+    expect(await collect({ 'page.js': '' })).toMatchObject({ marks: [], warnings: [] });
+  });
+
+  test('searches with the conditions of each runtime, and with those of the config', async () => {
+    const searches = new Set<string>();
+
+    await collect(
+      { 'page.js': "import 'ui';" },
+      {
+        extraConditions: ['next-js'],
+        resolve: (_directory, _specifier, conditionNames = []) => {
+          searches.add(conditionNames.join(' '));
+
+          return undefined;
+        },
+      }
+    );
+
+    expect([...searches]).toEqual([
+      'browser import module production next-js',
+      'node import module production next-js',
+      'react-server node import module production next-js',
+      // Next.js does not add them for the edge runtime.
+      'edge-light browser import module production',
+      'react-server edge-light browser import module production',
+    ]);
+  });
+
+  test('asks Turbopack one time for each specifier of a directory', async () => {
+    const names = Array.from({ length: 50 }, (_value, index) => `m${index}`);
+    const { marks, searches } = await collect({
+      'page.js': names.map(name => `import './${name}';`).join('\n'),
+      ...Object.fromEntries(names.map((name, index) => [`${name}.js`, styled(index, ['./a'])])),
+      'a.js': styled(100),
+    });
+    // Also the imports of `@stylexjs/stylex`, for the browser and for the server.
+    const others = 5;
+
+    expect(marks).toHaveLength(51);
+    expect(searches).toBeLessThanOrEqual(names.length + 1 + others);
+  });
+
+  test(
+    'handles a module with thousands of styles and imports',
+    async () => {
+      const count = 3000;
+      const numbers = Array.from({ length: count }, (_value, index) => index);
+      const { marks, modules } = await collect({
+        'page.js': [
+          "import * as stylex from '@stylexjs/stylex';",
+          ...numbers.map(index => `import './m${index}';`),
+          `export const s = stylex.create({ ${numbers.map(index => `k${index}: { zIndex: ${index} }`).join()} });`,
+        ].join('\n'),
+        ...Object.fromEntries(numbers.map(index => [`m${index}.js`, `export const v = ${index};`])),
+      });
+
+      expect(marks).toHaveLength(count);
+      expect(modules).toBe(count + 1);
+    },
+    LARGE_TEST_TIMEOUT
+  );
+
+  // A walk with recursion could fill the call stack here.
+  test(
+    'follows a chain of 5,000 imports',
+    async () => {
+      const last = 5000;
+      const chain = Object.fromEntries(
+        Array.from({ length: last }, (_value, index) => [
+          `m${index}.js`,
+          `import './m${index + 1}';`,
+        ])
+      );
+      const { marks } = await collect({
+        'page.js': "import './m0';",
+        ...chain,
+        [`m${last}.js`]: styled(1),
+      });
+
+      expect(marks).toEqual([1]);
+    },
+    LARGE_TEST_TIMEOUT
+  );
+});
+
+// Two versions of one package have the same name and the same file names, so their constants
+// have the same key. The compiler uses the last value that it gets.
+test('gives one sheet for two versions of a package, in each order of the visits', async () => {
+  const tokens = (color: string): string =>
+    `import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineConsts({ ink: '${color}' });`;
+  const versions = { a: 'red', b: 'blue', c: 'green' };
+  const sheets = new Set<string>();
+
+  writeFiles(
+    directory,
+    Object.fromEntries(
+      Object.entries(versions).flatMap(([name, color]) => [
+        [`${name}/index.js`, "import 'ui/tokens.stylex';"],
+        [`${name}/node_modules/ui/package.json`, '{ "name": "ui" }'],
+        [`${name}/node_modules/ui/tokens.stylex.js`, tokens(color)],
+      ])
+    )
+  );
+  // The compiler looks for the file that the page imports.
+  writeFiles(directory, {
+    'package.json': '{ "name": "app" }',
+    'node_modules/ui/package.json': '{ "name": "ui" }',
+    'node_modules/ui/tokens.stylex.js': tokens('black'),
+  });
+
+  for (let run = 0; run < 30; run += 1) {
+    const { rules, warnings } = await collect(
+      {
+        'page.js': `
+          import * as stylex from '@stylexjs/stylex';
+          import { t } from 'ui/tokens.stylex';
+          ${Object.keys(versions)
+            .map(name => `import './${name}/index';`)
+            .join('\n')}
+          export const s = stylex.create({ r: { color: t.ink } });`,
+      },
+      {
+        followedPackages: ['ui'],
+        // Without the memo, each run also compiles the files again.
+        options: { stateDir: path.join(directory, `run-${run}`) },
+        resolve: async (from, specifier) => {
+          await wait(Math.random() * 4);
+
+          if (specifier.startsWith('ui/')) {
+            return path.join(from, 'node_modules', `${specifier}.js`);
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(warnings).toEqual([]);
+    sheets.add(buildStylesheet(rules, {}));
+  }
+
+  expect(sheets.size).toBe(1);
+  expect(Array.from(sheets)[0]).toContain('color:black');
+}, 30_000);
+
+describe('a file that include or exclude skips', () => {
+  // The files are not in the working directory, so a glob does not match them.
+  const options = { rsOptions: { dev: false, exclude: [/skipped\.js$/] } };
+
+  test('has no rules, and its imports are followed', async () => {
+    const { marks } = await collect(
+      {
+        'page.js': "import './skipped';",
+        'skipped.js': styled(1, ['./a']),
+        'a.js': styled(2),
+      },
+      { options }
+    );
+
+    expect(marks).toEqual([2]);
+  });
+
+  // Only a full compile runs the SWC plugins, and it needs the options that the module needs.
+  test('can use SWC plugins and an alias', async () => {
+    const plugin = createRequire(require.resolve('@stylexswc/rs-compiler')).resolve(
+      '@swc/plugin-remove-console'
+    );
+    const { marks, warnings } = await collect(
+      {
+        'package.json': '{ "name": "app" }',
+        'page.js': "import './skipped';",
+        'skipped.js': [
+          "import * as stylex from '@stylexjs/stylex';",
+          "import { t } from '@/t.stylex.js';",
+          "import './a';",
+          'export const s = stylex.create({ root: { color: t.main } });',
+        ].join('\n'),
+        't.stylex.js': [
+          "import * as stylex from '@stylexjs/stylex';",
+          "export const t = stylex.defineVars({ main: 'red' });",
+        ].join('\n'),
+        'a.js': styled(2),
+      },
+      {
+        options: {
+          swcPluginHashes: ['hash'],
+          rsOptions: {
+            ...options.rsOptions,
+            swcPlugins: [[plugin, {}]],
+            aliases: { '@/*': [path.join(directory, '*')] },
+          },
+        },
+      }
+    );
+
+    expect(warnings).toEqual([]);
+    expect(marks).toEqual([2]);
+  });
+
+  test('gives a warning when the compiler cannot read its imports', async () => {
+    const { marks, warnings } = await collect(
+      { 'page.js': styled(1, ['./skipped']), 'skipped.js': 'import template { }' },
+      { options }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([
+      expect.stringMatching(/could not read the imports of .*skipped\.js/),
+    ]);
+  });
+});
+
+describe('the compile memo of the rules graph', () => {
+  const files = {
+    'page.js': "import './a';",
+    'a.js': styled(1, ['./b']),
+    'b.js': styled(2),
+  };
+
+  // `compile-memo-build.test.ts` of the Next.js plugin counts the runs of the compiler.
+  test('does not give the old imports after an edit', async () => {
+    const options = { rsOptions: { dev: false } };
+
+    expect((await collect(files, { options })).marks).toEqual([1, 2]);
+    expect((await collect({ 'page.js': "import './b';" }, { options })).marks).toEqual([2]);
+  });
+
+  test.each(['', 'null', '[]', '{ "options": '])(
+    'can have a damaged file of import lists: %j',
+    async text => {
+      const options = { rsOptions: { dev: false } };
+
+      await collect(files, { options });
+      writeFileSync(
+        path.join(directory, '.next', 'cache', 'stylexswc', 'compile', 'imports.json'),
+        text
+      );
+
+      expect((await collect({}, { options })).marks).toEqual([1, 2]);
+    }
+  );
+
+  test('does not use a saved list that has a value that is not a text', async () => {
+    const lists = path.join(directory, '.next', 'cache', 'stylexswc', 'compile', 'imports.json');
+    const options = { rsOptions: { dev: false } };
+
+    await collect(files, { options });
+    writeFileSync(lists, readFileSync(lists, 'utf8').replace('"./a"', '1'));
+    expect(readFileSync(lists, 'utf8')).toContain('1');
+
+    expect((await collect({}, { options })).marks).toEqual([1, 2]);
+  });
+
+  test('uses the saved import lists only for the same options', async () => {
+    const lists = path.join(directory, '.next', 'cache', 'stylexswc', 'compile', 'imports.json');
+    const marksWith = async (rsOptions: object): Promise<number[]> =>
+      (await collect(files, { options: { rsOptions } })).marks;
+
+    await marksWith({ dev: false });
+
+    // The page has no import in the saved list, which shows that a run uses the list.
+    const saved = JSON.parse(readFileSync(lists, 'utf8')) as {
+      lists: Record<string, [string, string[]]>;
+    };
+
+    saved.lists[path.join(directory, 'page.js')]?.splice(1, 1, []);
+    writeFileSync(lists, JSON.stringify(saved));
+
+    expect(await marksWith({ dev: false })).toEqual([]);
+    expect(await marksWith({ dev: false, debug: true })).toEqual([1, 2]);
+  });
+
+  // The other loaders wait for a module that is locked, and could do nothing else.
+  test('locks only a few modules at the same time', async () => {
+    const memo = path.join(directory, '.next', 'cache', 'stylexswc', 'compile');
+    const names = Array.from({ length: 100 }, (_value, index) => `m${index}`);
+    let mostLocks = 0;
+
+    const { marks } = await collect(
+      {
+        'page.js': names.map(name => `import './${name}';`).join('\n'),
+        ...Object.fromEntries(
+          names.map((name, index) => [`${name}.js`, styled(index, [`./${name}.stylex`])])
+        ),
+        ...Object.fromEntries(names.map(name => [`${name}.stylex.js`, ''])),
+      },
+      {
+        options: { rsOptions: { dev: false } },
+        resolve: (from, specifier) => {
+          // A loader holds the lock while it looks for the token files.
+          if (specifier.endsWith('.stylex')) {
+            const locks = readdirSync(memo).filter(name => name.endsWith('.lock'));
+
+            mostLocks = Math.max(mostLocks, locks.length);
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(marks).toHaveLength(names.length);
+    expect(mostLocks).toBeGreaterThan(0);
+    expect(mostLocks).toBeLessThanOrEqual(16);
+  });
+
+  // The two results are for one file and have the same options.
+  test('does not give an import list to the JavaScript loader', async () => {
+    const options = {
+      transport: 'graph' as const,
+      stateDir: path.join(directory, '.next'),
+      memoId: 'id',
+      rsOptions: { dev: false, exclude: [/skipped\.js$/] },
+    };
+    const source = styled(1, ['./a']);
+
+    await collect(
+      { 'page.js': "import './skipped';", 'skipped.js': source, 'a.js': '' },
+      { options }
+    );
+
+    const { code } = await compileOtherFile(
+      {
+        addDependency: () => undefined,
+        getResolve: () => () => Promise.reject(new Error('not found')),
+        sourceMap: false,
+      },
+      options,
+      path.join(directory, 'skipped.js'),
+      source
+    );
+
+    expect(code).toContain('stylex.create');
+  });
+});
+
+describe('the messages of the rules graph', () => {
+  test('give a warning for an import that has no file', async () => {
+    const { marks, warnings } = await collect(
+      { 'page.js': styled(1, ['./missing']) },
+      { resolve: () => undefined }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([expect.stringMatching(/could not find \.\/missing.*page\.js/)]);
+  });
+
+  test('give a warning for a root that StyleX cannot read', async () => {
+    const { marks, warnings } = await collect(
+      { 'page.js': styled(1), 'page.mdx': '# Title' },
+      { roots: ['page.js', 'page.mdx'] }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([expect.stringContaining('page.mdx')]);
+  });
+
+  test('give a warning for each glob that matches no file', async () => {
+    const { warnings } = await collect({ 'page.js': '' }, { unusedGlobs: ['a/*.js', 'b/*.js'] });
+
+    expect(warnings).toEqual(
+      ['a/*.js', 'b/*.js'].map(glob => `The extractionRoots glob "${glob}" matches no file.`)
+    );
+  });
+
+  test('give an error that names the module with an error in its styles', async () => {
+    const broken =
+      "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create(globalThis.unknown);";
+
+    await expect(collect({ 'page.js': "import './broken';", 'broken.js': broken })).rejects.toThrow(
+      /could not compile .*broken\.js\.\n.*stylex/is
+    );
+  });
+
+  test('stop the visits of other modules after an error', async () => {
+    const chain = Object.fromEntries(
+      Array.from({ length: 100 }, (_value, index) => [`m${index}.js`, `import './m${index + 1}';`])
+    );
+    const resolve = vi.fn((from: string, specifier: string) =>
+      specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined
+    );
+
+    await expect(
+      collect({ 'page.js': "import './deleted'; import './m0';", ...chain }, { resolve })
+    ).rejects.toThrow(/deleted\.js/);
+
+    // Visits that continue would do many searches now.
+    await new Promise(resolvePause => {
+      setTimeout(resolvePause, 100);
+    });
+    expect(resolve.mock.calls.length).toBeLessThan(20);
+  });
+
+  test('give an error for a file that is deleted during the build', async () => {
+    await expect(collect({ 'page.js': "import './deleted';" })).rejects.toThrow(/deleted\.js/);
+  });
+
+  test('give an error for a root that Turbopack cannot read, before a read', async () => {
+    await expect(
+      collect(
+        { 'page.js': styled(1), 'outside.js': styled(2) },
+        { roots: ['page.js', 'outside.js'], isInRoot: file => !file.endsWith('outside.js') }
+      )
+    ).rejects.toThrow(/cannot read .*outside\.js, because it is outside the root/);
+  });
+
+  test('give an error when there is no route file', async () => {
+    await expect(collect({}, { roots: [] })).rejects.toThrow(process.cwd());
+  });
+});

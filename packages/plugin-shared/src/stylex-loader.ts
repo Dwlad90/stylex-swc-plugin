@@ -2,6 +2,7 @@ import path from 'path';
 
 import type { LoaderContext } from 'webpack';
 
+import { EMPTY_ON_PURPOSE_REGEXP, generateStyleXOutput } from './compile';
 import {
   BUILD_INFO_STYLEX_KEY,
   LOADER_TRANSFORMED_FLAG,
@@ -9,13 +10,9 @@ import {
   VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATH,
 } from './constants';
 import { shouldProcessSource } from './module-selection';
+import { writeConstantAsText } from './rules-json';
 import type { InputCode, SourceMap, StyleXLoaderOptions } from './types';
-import { generateStyleXOutput, stringifyRequest } from './utils';
-
-// next/dist/... empty module shims and the `client-only`/`server-only`
-// packages legitimately produce empty loader input — anchored so user files
-// that merely contain these substrings (e.g. `empty-state.ts`) still warn
-const skipWarnRegex = /[\\/](?:empty|client-only|server-only)(?:\.[cm]?js)?$/;
+import { stringifyRequest } from './utils';
 
 export default async function stylexLoader(
   this: LoaderContext<StyleXLoaderOptions>,
@@ -29,7 +26,7 @@ export default async function stylexLoader(
   const logger = this._compiler?.getInfrastructureLogger?.(PLUGIN_NAME);
 
   if (!inputCode) {
-    if (!skipWarnRegex.test(this.resourcePath)) {
+    if (!EMPTY_ON_PURPOSE_REGEXP.test(this.resourcePath)) {
       logger?.warn(`stylex-loader: inputCode is empty for resource ${this.resourcePath}`);
     }
 
@@ -109,7 +106,7 @@ export default async function stylexLoader(
 
     const urlParams = new URLSearchParams({
       from,
-      stylex: JSON.stringify(metadata.stylex),
+      stylex: JSON.stringify(metadata.stylex, writeConstantAsText),
     });
 
     // Dummy virtual import picked up by the virtual css loader: routes the

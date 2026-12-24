@@ -1,0 +1,354 @@
+/**
+ * The rules graph: the rules of each module that a build reaches from the route files.
+ *
+ * The loader of the carrier stylesheet follows the imports itself. It does not ask
+ * Turbopack to import the modules, because Turbopack would then make a second graph of the
+ * whole application. The compile memo gives the rules of a module that a different loader
+ * compiled, so the compiler runs one time for each module.
+ */
+
+import { readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+
+import { INCLUDE_REGEXP } from '@stylexswc/plugin-shared/constants';
+import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
+import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
+import type { LoaderContext } from 'webpack';
+
+import { compileModule } from './compile-module';
+import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-imports';
+import type { FollowScope } from './followed-imports';
+import { openImportLists } from './import-lists';
+import type { ImportLists } from './import-lists';
+import { cacheResolves, canRead, importResolveOptions, resolveImports } from './resolve-imports';
+import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
+import { saveSheetRecord } from './sheet-record';
+import type { GraphLoaderOptions } from './types';
+import { unlistedPackageWarning } from './unlisted-packages';
+import { compilerOptionsOf, errorMessage, limitConcurrency } from './utils';
+
+export interface RulesGraphOptions {
+  /** The absolute path of each file where the graph starts. */
+  readonly roots: readonly string[];
+  /** The names of the packages whose styles go into the stylesheet. */
+  readonly followedPackages: readonly string[];
+  /** The globs of the user that match no file. Each one gives a warning. */
+  readonly unusedGlobs: readonly string[];
+  /** The export conditions that the Next.js config adds to the usual ones. */
+  readonly extraConditions: readonly string[];
+}
+
+type LoaderOfGraph = Pick<
+  LoaderContext<unknown>,
+  'addDependency' | 'emitWarning' | 'getResolve' | 'mode' | 'sourceMap'
+>;
+
+/** What the graph needs to visit one module. */
+type Context = LoaderOfGraph & Pick<LoaderContext<unknown>, 'context' | 'resourcePath'>;
+
+/** What the graph needs from a compile. */
+interface Compiled {
+  readonly imports?: readonly string[];
+  readonly metadata?: StyleXTransformResult['metadata'];
+}
+
+/** The rules of a module, and what its imports give. */
+interface VisitedModule {
+  readonly rules: readonly StyleXRule[];
+  /** The absolute path of each module that it imports. */
+  readonly files: readonly string[];
+  /** The messages about packages. Many modules can cause the same one. */
+  readonly warnings: readonly string[];
+}
+
+/** What all visits of one loader run share. */
+interface Run extends FollowScope {
+  readonly loader: LoaderOfGraph;
+  readonly loaderOptions: GraphLoaderOptions;
+  readonly importLists: ImportLists;
+  readonly resolveOptions: ImportResolveOptions;
+  /** Runs a compile when there is a free place for it. */
+  readonly whenFree: ReturnType<typeof limitConcurrency>;
+}
+
+/**
+ * The largest number of compiles that the graph starts at the same time. Each one holds a
+ * lock of the compile memo, and the other loaders wait for the modules that are locked.
+ */
+const MAX_COMPILES = 16;
+
+/** Each import and each export of a different module has one of these words. */
+const IMPORT_WORD = /\b(?:import|from)\b/;
+
+/** Compiles a module for its rules and its imports. */
+async function compile(
+  { loaderOptions, importLists, whenFree }: Run,
+  context: Context,
+  source: string
+): Promise<Compiled> {
+  if (shouldProcessSource(source, compilerOptionsOf(loaderOptions))) {
+    const result = await whenFree(() => compileModule(context, loaderOptions, source));
+
+    // The list is absent if `include` or `exclude` skips the file.
+    if (result.imports !== undefined) {
+      return result;
+    }
+  }
+
+  // Many modules import nothing, for example a file of constants.
+  if (!IMPORT_WORD.test(source)) {
+    return {};
+  }
+
+  try {
+    // The module has no rules, but it can import a module that has some.
+    return { imports: importLists.importsOf(context.resourcePath, source) };
+  } catch (error) {
+    // The user can skip a file because the compiler cannot read it.
+    context.emitWarning(
+      new Error(
+        `StyleX could not read the imports of ${context.resourcePath}. If this file imports a module with styles, those styles can be absent from the stylesheet.\n${errorMessage(error)}`
+      )
+    );
+
+    return {};
+  }
+}
+
+/** Finds the files of the imports, for the browser and for the server. */
+async function findImportedFiles(
+  run: Run,
+  context: Context,
+  specifiers: readonly string[]
+): Promise<ResolvedImport[]> {
+  const { browser, servers } = run.resolveOptions;
+  const forBrowser = await resolveImports(context, specifiers, browser);
+  const serverSpecifiers = forBrowser
+    .filter(found => canHaveServerFile(context.resourcePath, found, run))
+    .map(({ specifier }) => specifier);
+
+  if (serverSpecifiers.length === 0) {
+    return forBrowser;
+  }
+
+  const forServer = await Promise.all(
+    servers.map(options => resolveImports(context, serverSpecifiers, options))
+  );
+
+  return [...forBrowser, ...forServer.flat()];
+}
+
+/**
+ * Finds the modules that a module imports, and the imports whose styles the stylesheet
+ * does not get.
+ */
+async function followImports(
+  run: Run,
+  context: Context,
+  specifiers: readonly string[]
+): Promise<Omit<VisitedModule, 'rules'>> {
+  const files: string[] = [];
+  const warnings: string[] = [];
+  const missing = new Set(
+    // A different package can be absent, for example an optional one.
+    specifiers.filter(specifier => isFollowedByName(specifier, run))
+  );
+
+  for (const { specifier, file } of await findImportedFiles(run, context, specifiers)) {
+    if (file !== undefined) {
+      missing.delete(specifier);
+    }
+
+    if (file === undefined || !INCLUDE_REGEXP.test(file)) {
+      continue;
+    }
+
+    if (isFollowed(context.resourcePath, { specifier, file }, run)) {
+      files.push(file);
+      continue;
+    }
+
+    // The process keeps the answers about a file, so there is little to wait for.
+    const warning = await unlistedPackageWarning(context, run.loaderOptions, { specifier, file });
+
+    if (warning !== undefined) {
+      warnings.push(warning);
+    }
+  }
+
+  for (const specifier of missing) {
+    warnings.push(
+      `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet.`
+    );
+  }
+
+  return { files, warnings };
+}
+
+/** Gets the rules of a module and the files that it imports. */
+async function visitModule(run: Run, file: string): Promise<VisitedModule> {
+  const { loader } = run;
+
+  if (!INCLUDE_REGEXP.test(file)) {
+    // Only a root gets here, for example `page.mdx`. The graph follows no other file.
+    return {
+      rules: [],
+      files: [],
+      warnings: [
+        `StyleX cannot read the imports of ${file}. The styles of a module that only this file imports are not in the stylesheet.`,
+      ],
+    };
+  }
+
+  // Turbopack does not see the read, and must run the loader again after an edit.
+  loader.addDependency(file);
+
+  const context: Context = { ...loader, context: path.dirname(file), resourcePath: file };
+
+  try {
+    const { imports = [], metadata } = await compile(run, context, readFileSync(file, 'utf8'));
+
+    return {
+      rules: metadata?.stylex ?? [],
+      ...(await followImports(run, context, imports)),
+    };
+  } catch (error) {
+    // Turbopack names only the carrier stylesheet, whose loader stops here.
+    throw new Error(`StyleX could not compile ${file}.\n${errorMessage(error)}`, { cause: error });
+  }
+}
+
+const driveOf = (file: string): string => path.parse(file).root.toLowerCase();
+
+/**
+ * Stops with an error if Turbopack cannot read a root. A read of such a file stops Turbopack
+ * itself, with an error that does not name the cause. Turbopack finds each other file, so
+ * only a root can have this problem.
+ */
+async function assertReadable(
+  loader: LoaderOfGraph,
+  roots: readonly string[],
+  stateDir: string
+): Promise<void> {
+  // The roots are real paths, and the project can be a link to a different drive.
+  const projectDrive = driveOf(realpathSync(stateDir));
+  // A search on a different drive also stops Turbopack, so this is before the first search.
+  const farRoot = roots.find(root => driveOf(root) !== projectDrive);
+
+  if (farRoot !== undefined) {
+    throw new Error(
+      `StyleX cannot read ${farRoot}, because it is not on the drive of the project. Move the file to that drive, or remove it from extractionRoots.`
+    );
+  }
+
+  const answers = await Promise.all(
+    // A request cannot have these characters, so there is no answer for such a file.
+    roots.map(async root => /[#?]/.test(path.basename(root)) || canRead(loader, root))
+  );
+  const unreadable = roots.find((_, index) => !answers[index]);
+
+  if (unreadable !== undefined) {
+    throw new Error(
+      `StyleX cannot read ${unreadable}, because it is outside the root directory of Turbopack. Set turbopack.root in the Next.js config to a directory that contains this file, or remove the file from extractionRoots.`
+    );
+  }
+}
+
+/**
+ * Gets the rules of each module that the roots reach, one time each, and gives each
+ * warning one time.
+ *
+ * The modules are sorted by path, because the visits end in a different order in each build.
+ * The sheet sorts the rules, but two token files can have the same canonical path, for
+ * example in two versions of one package. A constant then gets its value from the last one.
+ */
+export async function rulesOfGraph(
+  loader: LoaderOfGraph,
+  loaderOptions: GraphLoaderOptions,
+  { roots, followedPackages, unusedGlobs, extraConditions }: RulesGraphOptions
+): Promise<Array<readonly StyleXRule[]>> {
+  if (roots.length === 0) {
+    throw new Error(
+      `StyleX found no route file, such as app/page.tsx or pages/index.tsx, in ${process.cwd()}. Run Next.js in the directory of your project.`
+    );
+  }
+
+  const watched = new Set<string>();
+  // The methods of the context of Turbopack need their `this`, so a spread cannot copy them.
+  // Most modules of one directory import the same packages and token files.
+  const cachedLoader: LoaderOfGraph = {
+    addDependency: file => {
+      // Many modules have the same `package.json`.
+      if (!watched.has(file)) {
+        watched.add(file);
+        loader.addDependency(file);
+      }
+    },
+    emitWarning: warning => {
+      loader.emitWarning(warning);
+    },
+    getResolve: cacheResolves(loader),
+    mode: loader.mode,
+    sourceMap: loader.sourceMap,
+  };
+  const run: Run = {
+    loader: cachedLoader,
+    loaderOptions,
+    followedPackages: new Set(followedPackages),
+    lookups: new Map(),
+    importLists: openImportLists(loaderOptions),
+    resolveOptions: importResolveOptions(loader.mode, extraConditions),
+    whenFree: limitConcurrency(MAX_COMPILES),
+  };
+  const rulesByFile = new Map<string, readonly StyleXRule[]>();
+  const warnings = new Set(
+    unusedGlobs.map(glob => `The extractionRoots glob "${glob}" matches no file.`)
+  );
+  const reached = new Set<string>();
+  let hasFailed = false;
+
+  // Each module starts the visits of its imports at once, because each search is a message
+  // to Turbopack, and one slow module must not stop the others. A visit starts the next one
+  // only after an `await`, so a long chain of imports cannot fill the call stack.
+  const visit = async (file: string): Promise<void> => {
+    // After an error, the loader has its result, and more work only takes time.
+    if (hasFailed || reached.has(file)) {
+      return;
+    }
+
+    reached.add(file);
+
+    const {
+      rules,
+      files,
+      warnings: found,
+    } = await visitModule(run, file).catch((error: unknown) => {
+      hasFailed = true;
+      throw error;
+    });
+
+    rulesByFile.set(file, rules);
+
+    for (const warning of found) {
+      warnings.add(warning);
+    }
+
+    await Promise.all(files.map(visit));
+  };
+
+  await assertReadable(cachedLoader, roots, loaderOptions.stateDir);
+  await Promise.all(roots.map(visit));
+  run.importLists.save();
+
+  const rulesPerModule = Array.from(reached)
+    .sort()
+    .map(file => rulesByFile.get(file) ?? []);
+
+  saveSheetRecord(loaderOptions.stateDir, reached, rulesPerModule.flat());
+
+  for (const warning of warnings) {
+    loader.emitWarning(new Error(warning));
+  }
+
+  return rulesPerModule;
+}

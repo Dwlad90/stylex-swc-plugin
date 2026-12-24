@@ -21,6 +21,10 @@ inputs:
     description: Lockfile mode (auto, true, false)
     required: false
     default: 'auto'
+  cache:
+    description: Whether to restore and save the pnpm store
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -39,7 +43,7 @@ runs:
       with:
         node-version: ${{ inputs['node-version'] }}
         registry-url: 'https://registry.npmjs.org'
-        cache: 'pnpm'
+        cache: ${{ inputs['cache'] == 'true' && 'pnpm' || '' }}
 
     - uses: actions/setup-node@v6
       if: ${{ inputs['node-architecture'] != '' }}
@@ -48,7 +52,7 @@ runs:
         node-version: ${{ inputs['node-version'] }}
         architecture: ${{ inputs['node-architecture'] }}
         registry-url: 'https://registry.npmjs.org'
-        cache: 'pnpm'
+        cache: ${{ inputs['cache'] == 'true' && 'pnpm' || '' }}
 
     - name: Install dependencies
       if: ${{ inputs['install-dependencies'] == 'true' }}

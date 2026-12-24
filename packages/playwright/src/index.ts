@@ -1,5 +1,9 @@
-import { defineConfig, devices, test as base, expect } from '@playwright/test';
-import type { PageAssertionsToHaveScreenshotOptions } from '@playwright/test';
+import { defineConfig, devices, expect as baseExpect, test as base } from '@playwright/test';
+import type {
+  MatcherReturnType,
+  Page,
+  PageAssertionsToHaveScreenshotOptions,
+} from '@playwright/test';
 
 const snapshotDir = process.env.SNAPSHOT_DIR || 'visual-tests/.playwright-snapshots';
 
@@ -82,7 +86,8 @@ export default defineConfig({
       },
     },
     {
-      name: 'Chrome Mobile',
+      // Playwright runs an iPhone in WebKit. The name is part of the snapshot file names.
+      name: 'WebKit Mobile',
       use: {
         ...devices['iPhone 15 Pro Max'],
       },
@@ -102,6 +107,28 @@ export default defineConfig({
 export const test = base.extend<{
   screenshotOptions: PageAssertionsToHaveScreenshotOptions;
 }>({
+  // Starts a new browser for each test. In a shared WebKit, the box shadows of a page can
+  // differ by one or two color steps after a different page. The comparison permits no
+  // difference, so the result of a test would depend on the tests before it.
+  // `newContext` has no options here, because Playwright adds the `use` options.
+  // The fixture has its own time limit, so that a slow start of the browser does not
+  // use the time of the test.
+  context: [
+    async ({ playwright, browserName }, use) => {
+      const browser = await playwright[browserName].launch();
+
+      try {
+        const context = await browser.newContext();
+
+        await use(context);
+        // Playwright saves the trace here. `browser.close()` alone does not save it.
+        await context.close();
+      } finally {
+        await browser.close();
+      }
+    },
+    { scope: 'test', timeout: 30000 },
+  ],
   // oxlint-disable-next-line no-empty-pattern
   screenshotOptions: async ({}, use) => {
     const options: PageAssertionsToHaveScreenshotOptions = {
@@ -115,4 +142,39 @@ export const test = base.extend<{
   },
 });
 
-export { expect };
+/**
+ * The number of captures after which WebKit draws a page in its final form.
+ *
+ * In a new WebKit, a large blur in the first one or two captures of a page can differ from
+ * all later captures by some color steps. Time alone does not correct this.
+ * `toHaveScreenshot` stops when two captures are the same, so it can stop at two early ones.
+ */
+const EARLY_WEBKIT_CAPTURES = 2;
+
+/**
+ * The `expect` of Playwright, with a screenshot comparison that starts at the final picture.
+ * The comparison is for a page, not for a locator, and has no `.not`.
+ */
+export const expect = baseExpect.extend({
+  async toHaveScreenshot(
+    page: Page,
+    name: string,
+    options?: PageAssertionsToHaveScreenshotOptions
+  ): Promise<MatcherReturnType> {
+    if (page.context().browser()?.browserType().name() === 'webkit') {
+      for (let capture = 0; capture < EARLY_WEBKIT_CAPTURES; capture++) {
+        await page.screenshot({
+          fullPage: options?.fullPage,
+          animations: options?.animations,
+          // The default of `toHaveScreenshot`.
+          scale: options?.scale ?? 'css',
+        });
+      }
+    }
+
+    // This throws if the picture is different, with the report of Playwright.
+    await baseExpect(page).toHaveScreenshot(name, options);
+
+    return { pass: true, message: () => `The page is equal to ${name}` };
+  },
+});

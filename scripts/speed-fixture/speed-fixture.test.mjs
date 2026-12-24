@@ -135,8 +135,8 @@ void describe('createApplication', () => {
 
     assert.equal(count(/stylex\.defineVars\(/), 1);
     assert.equal(count(/stylex\.defineConsts\([^)]*'@media \(/), 1);
-    // Modules that the compiler has nothing to do in.
-    assert.equal(count(/^export const text = /), components.length);
+    // Modules with no StyleX, whose imports the plugin must follow.
+    assert.equal(count(/^import .* from '\.\/format';\n\nexport const text = /), components.length);
     assert.ok(components.filter(isClient).length > 100);
     assert.ok(components.filter(entry => !isClient(entry)).length > 100);
     assert.ok(components.filter(([file]) => file.startsWith('packages/ui/')).length > 50);

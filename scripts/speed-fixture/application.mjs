@@ -149,8 +149,19 @@ function styleText(marker, random) {
 `;
 }
 
-/** The text of one component, in a module that does not use StyleX. */
-const textModule = name => `export const text = '${name}';\n`;
+/** What each text module imports. It has no StyleX and no import. */
+const format = `export const upperFirst = (text: string): string =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+`;
+
+/**
+ * The text of one component, in a module that does not use StyleX. The import is
+ * important: the plugin must find what such a module imports, and that takes time.
+ */
+const textModule = name => `import { upperFirst } from './format';
+
+export const text = upperFirst('${name}');
+`;
 
 /** The import of the tokens: from the package, or beside a module of the package. */
 const tokenImports = from => `import { breakpoints } from '${from}/breakpoints.stylex';
@@ -258,6 +269,8 @@ export function createApplication({ modules, seed }) {
     'app/app/layout.tsx': layout,
     'packages/ui/src/tokens.stylex.ts': tokens,
     'packages/ui/src/breakpoints.stylex.ts': breakpoints,
+    'app/components/format.ts': format,
+    'packages/ui/src/format.ts': format,
   };
   const markers = range(routeModules, markerOf);
   let edited;

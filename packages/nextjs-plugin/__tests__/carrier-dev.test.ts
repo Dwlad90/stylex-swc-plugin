@@ -198,6 +198,9 @@ describe.concurrent('the carrier setup in next dev', () => {
     async () => {
       const files: ProjectFiles = {
         ...BASE,
+        // With this feature, Next.js sometimes keeps the old page on a busy system, also with
+        // no StyleX in the project.
+        'settings.json': JSON.stringify({ serverFastRefresh: false } satisfies Settings),
         'app/page.js': `export { default } from '../modules/shared';\n${styled(1).replace('default ', '')}`,
         'pages/_app.js': "import '../app/carrier.css';\nexport { default } from 'next/app';",
         'pages/legacy.js': `export { default } from '../modules/shared';\n${styled(2).replace('default ', '')}`,

@@ -32,6 +32,8 @@ export interface Settings {
   transpilePackages?: string[];
   turbopackCache?: boolean;
   useCSSLayers?: StyleXTurbopackOptions['useCSSLayers'];
+  /** Whether `next dev` keeps the state of the server modules after an edit. */
+  serverFastRefresh?: boolean;
   /** Uses the real `@stylexjs/stylex`, and not the file `stylex-runtime.js`. */
   useRealRuntime?: boolean;
 }
@@ -62,6 +64,7 @@ const nextConfig: NextConfig = {
   experimental: {
     turbopackFileSystemCacheForBuild: settings.turbopackCache ?? true,
     turbopackPluginRuntimeStrategy: settings.loaderRuntime,
+    turbopackServerFastRefresh: settings.serverFastRefresh,
   },
   assetPrefix: settings.assetPrefix,
   basePath: settings.basePath,

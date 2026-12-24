@@ -126,7 +126,7 @@ function assertCarrierSetup(
   // from the same text, or the two could have different class names.
   if (loaderOrder !== 'first') {
     throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' needs loaderOrder: 'first', because StyleX must read the source before other loaders change it.`
+      `${PLUGIN_NAME}: cssExtraction: 'carrier' needs loaderOrder: 'first', because StyleX must read the source before other loaders change it. If a SWC plugin must change the source before StyleX, for example to expand macros, add the plugin to rsOptions.swcPlugins.`
     );
   }
 

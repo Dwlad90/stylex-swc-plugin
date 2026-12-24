@@ -224,7 +224,7 @@ Next.js searches for the loader in the `node_modules` of your project. Add
 `@stylexswc/turbopack-plugin` to your `devDependencies` if Next.js does not find
 it.
 
-In this setup, `useCSSLayers` and `carrierCss` have no effect here. Set
+In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
 `useCSSLayers` in the PostCSS config.
 
 > [!NOTE]
@@ -264,7 +264,7 @@ In this setup, `useCSSLayers` and `carrierCss` have no effect here. Set
 | The build follows only imports with a constant path. It does not follow `import(variable)`, `require`, the imports of an MDX file, or an import that another loader adds. | Add the module that is not found to [`extractionRoots`](#extractionroots).                         |
 | The build does not find the styles of a package that is not in `transpilePackages`. This includes a workspace package that also has an alias with its name.               | Add the package to [`extractionPackages`](#extractionpackages).                                    |
 | A compile error in one module stops the full stylesheet. The module can be a file for a runtime that you do not use.                                                      | Correct the module, or skip it with `rsOptions.exclude`.                                           |
-| `loaderOrder: 'last'` gives an error, because StyleX must read the source before other loaders change it.                                                                 | Use `'first'`, or use the PostCSS setup.                                                           |
+| `loaderOrder: 'last'` gives an error, because StyleX must read the source before other loaders change it.                                                                 | Use `'first'`. For a SWC plugin, see [below](#run-a-swc-plugin-before-stylex).                     |
 | In `next dev`, a new class can show for a moment before its rule.                                                                                                         | There is no remedy. A build does not have this effect.                                             |
 | In `next dev` with the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                   | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`. |
 | The saved state of a module that is deleted or has a new path stays, and each build reads it. A CI that restores `.next/cache` to a different path has this.              | Set [`cleanBeforeBuild`](#cleanbeforebuild).                                                       |
@@ -286,6 +286,34 @@ The check for missing styles does not find these cases:
   full disk.
 - `cleanDistDir: false` keeps a stylesheet of an older build. If no module
   imports the carrier now, you get a warning and not an error.
+
+#### Run a SWC plugin before StyleX
+
+Some projects use a SWC plugin that changes the values in `stylex.create`, for
+example to expand macros. Such a plugin must run before StyleX. In the carrier
+setup, Next.js runs the plugins of `experimental.swcPlugins` after StyleX, so also
+add the plugin to `rsOptions.swcPlugins`:
+
+```ts
+const macros = '@my-org/swc-plugin-macros';
+const macroOptions = { theme: 'light' };
+
+export default withStylexTurbopack({
+  cssExtraction: 'carrier',
+  rsOptions: { swcPlugins: [[require.resolve(macros), macroOptions]] },
+})({
+  // For the modules that do not use StyleX
+  experimental: { swcPlugins: [[macros, macroOptions]] },
+});
+```
+
+A module that uses StyleX goes through the plugin two times. The second time, the
+plugin gets code that it already changed, and it must accept this code. The
+plugin runs with the `@swc/core` of your project, so add that package to your
+`devDependencies`.
+
+In the PostCSS setup, `@stylexswc/postcss-plugin` reads the source files itself.
+Set the same `rsOptions.swcPlugins` in the PostCSS config too.
 
 #### Speed under Turbopack
 

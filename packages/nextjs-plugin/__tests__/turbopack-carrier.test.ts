@@ -189,6 +189,10 @@ describe('the checks of the carrier setup', () => {
     expect(() => carrierConfig({ loaderOrder: 'first' })).not.toThrow();
   });
 
+  test("names the option for a SWC plugin when it refuses the loader order 'last'", () => {
+    expect(() => carrierConfig({ loaderOrder: 'last' })).toThrow(/rsOptions\.swcPlugins/);
+  });
+
   test('refuses an unknown way to extract the CSS', () => {
     // A JavaScript config has no type check, so a typing error arrives here.
     // @ts-expect-error -- the value has a typing error.

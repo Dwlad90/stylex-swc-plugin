@@ -9,11 +9,17 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 const FIXTURES = path.join(__dirname, '__fixtures__');
+
+/** The `turbopack.root` of the fixtures. The standalone output has the paths from here. */
+const WORKSPACE = path.join(__dirname, '../../..');
+
+const NEXT_CLI = require.resolve('next/dist/bin/next');
 
 /** Longer than the time limit of the build, so that no build stays behind. */
 export const BUILD_TEST_TIMEOUT = 120_000;
@@ -104,15 +110,14 @@ export const buildProject = <T>(
   inspect: (result: BuildResult) => T | Promise<T>,
   options: BuildOptions = {}
 ): Promise<T> =>
-  withProject(fixture, files, async projectDir => {
-    const build = async (): Promise<BuildResult> => ({
-      projectDir,
-      rebuild: build,
-      ...(await runBuild(projectDir, options)),
-    });
+  withProject(fixture, files, async projectDir => inspect(await buildIn(projectDir, options)));
 
-    return inspect(await build());
-  });
+/** Builds a project that exists. */
+const buildIn = async (projectDir: string, options: BuildOptions = {}): Promise<BuildResult> => ({
+  projectDir,
+  rebuild: () => buildIn(projectDir, options),
+  ...(await runBuild(projectDir, options)),
+});
 
 /** Stops the test with the output of the build if the build failed. */
 export function assertBuilt({ succeeded, output }: BuildResult): void {
@@ -129,7 +134,7 @@ async function runBuild(
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
-      [require.resolve('next/dist/bin/next'), 'build', `--${bundler}`],
+      [NEXT_CLI, 'build', `--${bundler}`],
       {
         cwd,
         timeout: BUILD_TEST_TIMEOUT - 10_000,
@@ -151,28 +156,23 @@ async function runBuild(
   }
 }
 
-/** Runs a server of Next.js in a project, and gives its address to `inspect`. */
+/** Runs a server in a directory, and gives the address that it prints to `inspect`. */
 async function withServer<T>(
   cwd: string,
   command: readonly string[],
   environment: BuildEnvironment,
   inspect: (address: string) => Promise<T>
 ): Promise<T> {
-  const server = spawn(
-    process.execPath,
-    [require.resolve('next/dist/bin/next'), ...command, '--port', '0'],
-    {
-      cwd,
-      env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', NO_COLOR: '1', ...environment },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    }
-  );
+  const server = spawn(process.execPath, command, {
+    cwd,
+    env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', NO_COLOR: '1', ...environment },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
   const lines = createInterface({ input: server.stdout });
 
   try {
     let address: string | undefined;
 
-    // The system selects a free port, and the server prints it.
     for await (const line of lines) {
       address ??= /http:\/\/localhost:\d+/.exec(line)?.[0];
 
@@ -182,7 +182,7 @@ async function withServer<T>(
     }
 
     if (address === undefined) {
-      throw new Error(`next ${command.join(' ')} printed no address`);
+      throw new Error(`node ${command.join(' ')} printed no address`);
     }
 
     // The server stops when nobody reads its messages and the pipe is full.
@@ -200,31 +200,80 @@ async function withServer<T>(
   }
 }
 
+/** The command for a server of Next.js, on a free port that the system selects. */
+const nextServer = (...command: string[]): string[] => [NEXT_CLI, ...command, '--port', '0'];
+
 /** Runs `next start` on a project that was built, and gives the address to `inspect`. */
 export const serveProject = <T>(
   { projectDir }: BuildResult,
   inspect: (address: string) => Promise<T>
-): Promise<T> => withServer(projectDir, ['start'], {}, inspect);
+): Promise<T> => withServer(projectDir, nextServer('start'), {}, inspect);
+
+/** Gives a port that no program uses now. */
+async function findFreePort(): Promise<number> {
+  const server = createServer().listen(0);
+
+  await once(server, 'listening');
+
+  const address = server.address();
+
+  server.close();
+  await once(server, 'close');
+
+  if (address === null || typeof address === 'string') {
+    throw new Error('The system gave no port.');
+  }
+
+  return address.port;
+}
+
+/** Runs the server of a build with `output: 'standalone'`, and gives the address to `inspect`. */
+export async function serveStandalone<T>(
+  { projectDir }: BuildResult,
+  inspect: (address: string) => Promise<T>
+): Promise<T> {
+  const output = path.join(projectDir, '.next');
+  const serverDir = path.join(output, 'standalone', path.relative(WORKSPACE, projectDir));
+
+  // Next.js leaves this copy to the user.
+  cpSync(path.join(output, 'static'), path.join(serverDir, '.next', 'static'), {
+    recursive: true,
+  });
+
+  // This server uses port 3000 if it gets the port 0.
+  const environment = { HOSTNAME: 'localhost', PORT: String(await findFreePort()) };
+
+  return withServer(serverDir, ['server.js'], environment, inspect);
+}
 
 /** Runs `next dev` in the project, and stops it after `inspect`. */
 export type Develop = <T>(inspect: (server: DevServer) => Promise<T>) => Promise<T>;
 
-/** Makes a new project in which `next dev` can run more than one time, and always deletes it. */
+/** Runs `next build` in the project, also while `next dev` runs. */
+export type Build = () => Promise<BuildResult>;
+
+/**
+ * Makes a new project in which `next dev` and `next build` can run more than one time, and
+ * always deletes it.
+ */
 export const withDevProject = <T>(
   fixture: string,
   files: ProjectFiles,
-  use: (projectDir: string, develop: Develop) => Promise<T>,
+  use: (projectDir: string, develop: Develop, build: Build) => Promise<T>,
   environment: BuildEnvironment = {}
 ): Promise<T> =>
   withProject(fixture, files, projectDir =>
-    use(projectDir, inspect =>
-      withServer(
-        projectDir,
-        ['dev', '--turbopack'],
-        // Vitest sets the value `test`, which Next.js does not expect.
-        { NODE_ENV: 'development', ...environment },
-        address => inspect({ projectDir, address })
-      )
+    use(
+      projectDir,
+      inspect =>
+        withServer(
+          projectDir,
+          nextServer('dev', '--turbopack'),
+          // Vitest sets the value `test`, which Next.js does not expect.
+          { NODE_ENV: 'development', ...environment },
+          address => inspect({ projectDir, address })
+        ),
+      () => buildIn(projectDir)
     )
   );
 

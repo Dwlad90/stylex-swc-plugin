@@ -13,6 +13,8 @@ export interface Settings {
   /** With `webpack`, the config has the webpack plugin. The default is `turbopack`. */
   bundler?: Bundler;
   aliases?: Record<string, string[]>;
+  assetPrefix?: string;
+  basePath?: string;
   cacheComponents?: boolean;
   cleanBeforeBuild?: boolean;
   cleanDistDir?: boolean;
@@ -30,6 +32,8 @@ export interface Settings {
   transpilePackages?: string[];
   turbopackCache?: boolean;
   useCSSLayers?: StyleXTurbopackOptions['useCSSLayers'];
+  /** Uses the real `@stylexjs/stylex`, and not the file `stylex-runtime.js`. */
+  useRealRuntime?: boolean;
 }
 
 const settings = (
@@ -49,6 +53,9 @@ const sharedOptions = {
   },
 };
 
+/** Makes a loader entry from a file of this fixture. */
+const localLoader = (name: string): string => path.join(__dirname, name);
+
 const nextConfig: NextConfig = {
   // The fixture has no type packages, and a type error is not the subject here.
   // Next.js 16.5 has this value by default.
@@ -56,6 +63,8 @@ const nextConfig: NextConfig = {
     turbopackFileSystemCacheForBuild: settings.turbopackCache ?? true,
     turbopackPluginRuntimeStrategy: settings.loaderRuntime,
   },
+  assetPrefix: settings.assetPrefix,
+  basePath: settings.basePath,
   cacheComponents: settings.cacheComponents,
   cleanDistDir: settings.cleanDistDir,
   distDir: settings.distDir,
@@ -65,8 +74,14 @@ const nextConfig: NextConfig = {
   typescript: { ignoreBuildErrors: true },
   turbopack: {
     root: path.join(__dirname, '../../../../..'),
-    rules: { 'skipped-broken.js': { loaders: [path.join(__dirname, 'template-loader.cjs')] } },
-    resolveAlias: { '@stylexjs/stylex': './stylex-runtime.js', ...settings.resolveAlias },
+    rules: {
+      'skipped-broken.js': { loaders: [localLoader('template-loader.cjs')] },
+      '*.mdx': { loaders: [localLoader('mdx-loader.cjs')], as: '*.js' },
+    },
+    resolveAlias: {
+      ...(!settings.useRealRuntime && { '@stylexjs/stylex': './stylex-runtime.js' }),
+      ...settings.resolveAlias,
+    },
   },
   webpack(config: { resolve: { alias: Record<string, string> } }) {
     config.resolve.alias['@stylexjs/stylex'] = path.join(__dirname, 'stylex-runtime.js');

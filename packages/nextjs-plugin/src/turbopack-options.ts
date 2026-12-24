@@ -179,8 +179,12 @@ function generate<T>(directories: readonly string[], write: () => T): T {
  * Tells whether Next.js adds the export condition `next-js`. The option was in
  * `experimental` before. Next.js still reads it there, and that value wins.
  */
-const hasCacheComponents = ({ cacheComponents, experimental }: NextConfig): boolean =>
-  experimental?.cacheComponents ?? cacheComponents ?? false;
+function hasCacheComponents({ cacheComponents, experimental }: NextConfig): boolean {
+  // Next.js marks the old place as deprecated, so this type names it again.
+  const old: { cacheComponents?: boolean } | undefined = experimental;
+
+  return old?.cacheComponents ?? cacheComponents ?? false;
+}
 
 export interface CarrierSetup {
   /** For the loader that compiles each module. */

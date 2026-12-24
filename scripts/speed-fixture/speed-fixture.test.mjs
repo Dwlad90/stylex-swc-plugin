@@ -338,8 +338,40 @@ void describe('formatGate', () => {
       const gate = formatGate([...others, gateRun('carrier', 30), gateRun('carrier', slowest)]);
 
       assert.match(gate, /^Speed gate: red$/m);
-      assert.match(gate, /^- Cold build: faster than webpack, not faster than postcss$/m);
+      assert.match(
+        gate,
+        /^- Warm build after one style edit: faster than webpack, not faster than postcss$/m
+      );
     }
+  });
+
+  void it('lets a cold build be at most 10% slower than PostCSS, by the medians', () => {
+    // The median of the PostCSS leg is 45.
+    for (const [slowest, color, verdict] of [
+      [39.5, 'green', 'faster than postcss'],
+      [60, 'green', 'at most 10% slower than postcss'],
+      [60.2, 'red', 'more than 10% slower than postcss'],
+    ]) {
+      const runs = [39, slowest].map(time => {
+        const run = gateRun('carrier', 10);
+
+        run.values.coldBuildMs = time;
+
+        return run;
+      });
+      const gate = formatGate([...others, ...runs]);
+
+      assert.ok(gate.startsWith(`Speed gate: ${color}\n`), gate);
+      assert.ok(gate.includes(`\n- Cold build: faster than webpack, ${verdict}\n`), gate);
+    }
+  });
+
+  void it('is red if a cold build is not faster than with webpack', () => {
+    const run = gateRun('carrier', 10);
+
+    run.values.coldBuildMs = 80;
+
+    assert.match(formatGate([...others, run]), /^- Cold build: not faster than webpack, more/m);
   });
 
   void it('is red if one measure of four is slow', () => {

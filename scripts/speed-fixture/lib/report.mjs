@@ -35,13 +35,20 @@ const GATED_LEG = 'carrier';
 
 const OTHER_LEGS = Object.keys(LEGS).filter(leg => leg !== GATED_LEG);
 
-/** The measures of the gate, and the legs that the gated leg must be faster than. */
+/** The measures of the gate, and the legs that the gated leg is compared with. */
 const GATED_MEASURES = Object.entries({
   coldBuildMs: OTHER_LEGS,
   warmBuildMs: OTHER_LEGS,
   styleEditMs: OTHER_LEGS,
   allRoutesEditMs: OTHER_LEGS.filter(canCompileAllRoutes),
 });
+
+/**
+ * How much slower the median of the gated leg can be than the median of another leg, in
+ * percent. The `carrier` and `postcss` legs compile each module of the fixture in a cold
+ * build, so a clear difference is not expected there. Without a limit here, the gated leg must be faster.
+ */
+const ALLOWED_PERCENT = { coldBuildMs: { postcss: 10 } };
 
 /** The values of one measure in all runs of a leg. */
 const valuesOf = (runs, leg, name) =>
@@ -77,9 +84,23 @@ export function formatReport(runs) {
   ].join('\n');
 }
 
+/** Compares one measure of the gated leg with another leg. */
+function compare(runs, name, other) {
+  const gated = summarize(valuesOf(runs, GATED_LEG, name));
+  const reference = summarize(valuesOf(runs, other, name));
+  const allowed = ALLOWED_PERCENT[name]?.[other];
+
+  if (gated.max < reference.min) return { passed: true, text: `faster than ${other}` };
+  if (allowed === undefined) return { passed: false, text: `not faster than ${other}` };
+
+  const passed = gated.median * 100 <= reference.median * (100 + allowed);
+
+  return { passed, text: `${passed ? 'at most' : 'more than'} ${allowed}% slower than ${other}` };
+}
+
 /**
  * The verdict of the speed gate. A leg is faster only if its slowest run is faster than
- * the fastest run of the other leg.
+ * the fastest run of the other leg. `ALLOWED_PERCENT` has the exceptions.
  *
  * @returns {string | undefined} Nothing if a leg or a measure of the gate is absent.
  */
@@ -90,20 +111,16 @@ export function formatGate(runs) {
 
   if (!isComplete) return undefined;
 
-  const isFaster = (name, other) =>
-    summarize(valuesOf(runs, GATED_LEG, name)).max < summarize(valuesOf(runs, other, name)).min;
-  const isGreen = GATED_MEASURES.every(([name, others]) =>
-    others.every(other => isFaster(name, other))
-  );
+  const measures = GATED_MEASURES.map(([name, others]) => ({
+    title: MEASURES[name].title,
+    verdicts: others.map(other => compare(runs, name, other)),
+  }));
+  const isGreen = measures.every(({ verdicts }) => verdicts.every(({ passed }) => passed));
 
   return [
     `Speed gate: ${isGreen ? 'green' : 'red'}`,
-    ...GATED_MEASURES.map(([name, others]) => {
-      const verdicts = others.map(
-        other => `${isFaster(name, other) ? 'faster' : 'not faster'} than ${other}`
-      );
-
-      return `- ${MEASURES[name].title}: ${verdicts.join(', ')}`;
-    }),
+    ...measures.map(
+      ({ title, verdicts }) => `- ${title}: ${verdicts.map(({ text }) => text).join(', ')}`
+    ),
   ].join('\n');
 }

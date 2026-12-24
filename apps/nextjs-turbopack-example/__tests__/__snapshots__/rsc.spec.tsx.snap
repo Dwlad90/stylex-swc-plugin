@@ -77,7 +77,7 @@ exports[`RSC render styles successfully 1`] = `
             >
               ✓
             </span>
-            Extracted through virtual CSS imports in the server graph
+            Collected from the source files by the PostCSS plugin
           </li>
           <li
             class="x78zum5 x1axzz7l x1pha0wt x1yts6l2 x1dbl2gt"
@@ -87,7 +87,7 @@ exports[`RSC render styles successfully 1`] = `
             >
               ✓
             </span>
-            Mirrored into the client build — deduplicated, sorted, atomic
+            Written in place of the @stylex directive — sorted, atomic
           </li>
         </ul>
         <pre

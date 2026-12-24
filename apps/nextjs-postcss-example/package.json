@@ -6,7 +6,6 @@
     "build": "next build --webpack",
     "clean": "rimraf .next",
     "dev": "next dev --webpack",
-    "next:lint": "next lint",
     "prebuild": "pnpm run clean",
     "predev": "pnpm run clean",
     "prestart": "pnpm run build",

@@ -42,6 +42,8 @@ export type StyleXTurbopackLoaderOptions = LoaderVersions & {
    * Next.js config.
    */
   distDir?: string;
+  /** The id of the compile memo. Present with the `graph` transport. */
+  memoId?: string;
   /** The absolute path of the change stamp. Present with the `ledger` transport. */
   changeStamp?: string;
 };

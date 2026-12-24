@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { compiledRulesWithout } from '../src/compile-memo';
 import type { StyleXTurbopackLoaderOptions } from '../src/types';
 
 const SOURCE = [
@@ -179,9 +181,21 @@ describe('a module that is compiled for a build', () => {
 
   // The compiler writes its warnings to the terminal, and an entry has none.
   test('has no saved result when the compiler can give a warning', async () => {
-    await run({ rsOptions: { propertyValidationMode: 'warn' } });
+    const rsOptions = { propertyValidationMode: 'warn' as const };
+    const first = await run({ rsOptions });
 
-    expect(existsSync(path.join(projectDir, '.next'))).toBe(false);
+    // The check for missing styles needs the rules, so the module has an entry.
+    expect(compiledRulesWithout(path.join(projectDir, '.next'), [])).toEqual([
+      { file: path.join(projectDir, 'src', 'button.js'), rules: first.metadata.stylex },
+    ]);
+
+    // A compile that reads no entry makes a new file.
+    const directory = path.join(projectDir, '.next', 'cache', 'stylexswc', 'compile');
+    const [name = ''] = readdirSync(directory);
+    const { ino } = statSync(path.join(directory, name));
+
+    await run({ rsOptions });
+    expect(statSync(path.join(directory, name)).ino).not.toBe(ino);
   });
 
   // The options have only the name of a plugin, and a new version changes the result.

@@ -86,9 +86,27 @@ each context (server, client, edge) read one result, so the compiler runs one
 time for each module. A lock file makes the other loaders wait. It has the
 number of the process that made it, so the next build does not wait for a
 process that stopped. An entry is not used if a token file or a package that it
-depends on has a new name. It is an optimization only: without it, the output is
-the same.
+depends on has a new name. The sheet and the JavaScript are the same without it.
+In a build, it is also the record of the modules that a loader compiled, which
+the **missing styles** check reads. Its id, a random text, is then in the options
+of each loader. A lost memo gets a new id, and Turbopack then runs each loader
+again.
 _Avoid_: compile cache, store, registry
+
+**Sheet record**:
+The paths of the modules and the keys of the rules that the carrier loader put
+into the sheet of a build. It is one file beside the compile memo.
+_Avoid_: manifest, sheet cache
+
+**Missing styles**:
+The styles that a page uses and that no stylesheet of a build has. The check runs
+after the compile. It takes the modules of the compile memo that are not in the
+sheet record, and searches the scripts of the output for the keys of their
+rules. The memo alone is not enough: it can have a module that is not in the
+application now, and Turbopack can remove a style that nobody uses. If the
+stylesheets do not have the content of the sheet record, no module imports the
+carrier stylesheet.
+_Avoid_: coverage, lost rules, unreachable modules
 
 **Import lists**:
 The imports of each module that has no rules for the stylesheet, because it has

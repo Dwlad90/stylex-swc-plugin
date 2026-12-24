@@ -21,6 +21,7 @@ import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-impo
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
 import type { ImportLists } from './import-lists';
+import { saveSheetRecord } from './missing-styles';
 import { cacheResolves, canRead, importResolveOptions, resolveImports } from './resolve-imports';
 import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
 import type { StyleXTurbopackLoaderOptions } from './types';
@@ -314,6 +315,10 @@ export async function rulesOfGraph(
   await Promise.all(roots.map(root => assertReadable(cachedLoader, root)));
   await Promise.all(roots.map(visit));
   run.importLists.save();
+
+  if (loaderOptions.distDir !== undefined) {
+    saveSheetRecord(loaderOptions.distDir, reached, rulesPerModule.flat());
+  }
 
   for (const warning of warnings) {
     loader.emitWarning(new Error(warning));

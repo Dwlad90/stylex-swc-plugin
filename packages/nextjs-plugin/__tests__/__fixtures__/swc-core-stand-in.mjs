@@ -15,6 +15,6 @@ const transformSync = (code, { jsc }) => ({
 
 Module._load = function loadStandIn(request, parent, ...rest) {
   return request === '@swc/core' && /stylex-rs-compiler/.test(parent?.filename)
-    ? { transformSync }
+    ? { version: '1.13.5', transformSync }
     : load.call(this, request, parent, ...rest);
 };

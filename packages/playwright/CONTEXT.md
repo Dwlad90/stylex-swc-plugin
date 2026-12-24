@@ -9,8 +9,10 @@ regression suite.
 A committed reference screenshot, compared against on every run. The directory
 is `SNAPSHOT_DIR`, default `visual-tests/.playwright-snapshots`, and the path
 template is keyed by `{platform}`, so snapshots are per-OS. Comparison is
-zero-tolerance. Regenerating is deliberate: `PLAYWRIGHT_UPDATE_SNAPSHOTS`, via
-`pnpm test:visual:update`, against `updateSnapshots: 'none'` on CI.
+zero-tolerance, so each test gets a new browser: a shared one keeps drawing
+results from the page before. Regenerating is deliberate:
+`PLAYWRIGHT_UPDATE_SNAPSHOTS`, via `pnpm test:visual:update`, against
+`updateSnapshots: 'none'` on CI.
 _Avoid_: baseline, golden, screenshot, fixture
 
 **Port resolution**:

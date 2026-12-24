@@ -1,9 +1,16 @@
-import { describe, expect, test, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { SourceMap } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import stylexTurbopackLoader from '../src/turbopack-loader';
-import type { StyleXTurbopackLoaderOptions } from '../src/types';
+import type { CarrierSetupLoaderOptions, CompileOptions } from '../src/types';
+import { loaderContext } from './loader-context';
 
-type LoaderOptions = Partial<StyleXTurbopackLoaderOptions>;
+type Context = ThisParameterType<typeof stylexTurbopackLoader>;
+type LoaderOptions = CompileOptions | CarrierSetupLoaderOptions;
 
 // The source text holds no `stylex`, so only a configured import source can
 // select it, and only a compiler that knows that source can transform it.
@@ -12,38 +19,43 @@ const CUSTOM_SOURCE_MODULE = [
   "export const styles = css.create({ red: { color: 'red' } });",
 ].join('\n');
 
-/** Runs the loader once and returns the code it handed back. */
-async function runLoader(
+type Output = Parameters<ReturnType<Context['async']>>;
+
+/** Runs the loader once and returns what it handed back. */
+async function runLoaderForOutput(
   options: LoaderOptions,
   sourceCode: string,
-  carrierContext: object = {}
-): Promise<string> {
-  let output: unknown;
+  carrierContext: Partial<Context> = {},
+  inputSourceMap?: Output[2]
+): Promise<{ code: Output[1]; map: Output[2] }> {
+  let output: { code: Output[1]; map: Output[2] } | undefined;
 
-  const context = {
+  const context = loaderContext<Context>({
+    sourceMap: undefined,
     ...carrierContext,
     context: '/project/src',
     resourcePath: '/project/src/styles.js',
     getOptions: () => options,
-    async:
-      () =>
-      (error: Error | null | undefined, code?: unknown): void => {
-        if (error) {
-          throw error;
-        }
+    async: () => (error, code, map) => {
+      if (error) {
+        throw error;
+      }
 
-        output = code;
-      },
-  };
+      output = { code, map };
+    },
+  });
 
-  await stylexTurbopackLoader.call(
-    context as unknown as ThisParameterType<typeof stylexTurbopackLoader>,
-    sourceCode,
-    undefined
-  );
+  await stylexTurbopackLoader.call(context, sourceCode, inputSourceMap);
 
-  return String(output);
+  if (output === undefined) {
+    throw new Error('The loader gave no output.');
+  }
+
+  return output;
 }
+
+const runLoader = async (...run: Parameters<typeof runLoaderForOutput>): Promise<string> =>
+  String((await runLoaderForOutput(...run)).code);
 
 describe('stylexTurbopackLoader', () => {
   const rsOptions = { dev: false, runtimeInjection: false };
@@ -97,6 +109,21 @@ describe('stylexTurbopackLoader', () => {
     await expect(runLoader({ rsOptions }, sourceCode)).resolves.toBe(sourceCode);
   });
 
+  const ledgerOptions = (): LoaderOptions => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'stylex-loader-'));
+
+    onTestFinished(() => {
+      rmSync(directory, { recursive: true, force: true });
+    });
+
+    return {
+      rsOptions,
+      transport: 'ledger',
+      stateDir: path.join(directory, '.next'),
+      changeStamp: path.join(directory, '.stylexswc', 'stamp'),
+    };
+  };
+
   // Turbopack does not see the files that the compiler reads. This call tells it
   // to run the loader again when a token file moves.
   test('resolves the token files in the carrier setup only', async () => {
@@ -114,12 +141,9 @@ describe('stylexTurbopackLoader', () => {
         ? Promise.resolve('/project/src/a.stylex.js')
         : Promise.reject(new Error('no'))
     );
-    const context = {
-      addDependency: () => undefined,
-      getResolve: () => resolve,
-    };
+    const context = { addDependency: () => undefined, getResolve: () => resolve };
 
-    const code = await runLoader({ rsOptions, transport: 'ledger' }, source, context);
+    const code = await runLoader(ledgerOptions(), source, context);
 
     expect(resolve.mock.calls.map(([, specifier]) => specifier).sort()).toEqual([
       './a.stylex',
@@ -130,11 +154,39 @@ describe('stylexTurbopackLoader', () => {
     await expect(runLoader({ rsOptions }, source)).resolves.toBe(code);
   });
 
+  /** What the graph transport adds to the options. */
+  const graphOptions = {
+    rsOptions,
+    transport: 'graph',
+    stateDir: '/project',
+    memoId: 'id',
+  } as const;
+
+  // `next/dist` replaces some modules with an empty one, but a user can have such a name too.
+  test.each([
+    ['/project/node_modules/client-only/index.js', 1],
+    ['/project/node_modules/client-only', 0],
+    ['/project/next/dist/compiled/empty.js', 0],
+    ['/project/src/empty-state.tsx', 1],
+  ])('gives a warning for %s with no text: %i', async (resourcePath, count) => {
+    const warn = vi.fn();
+    const context = loaderContext<Context>({
+      resourcePath,
+      getOptions: () => graphOptions,
+      async: () => () => undefined,
+      getLogger: () => loaderContext<ReturnType<Context['getLogger']>>({ warn }),
+    });
+
+    await stylexTurbopackLoader.call(context, '', undefined);
+
+    expect(warn).toHaveBeenCalledTimes(count);
+  });
+
   test('gives a warning for an empty file to the logger of Turbopack', async () => {
     const warn = vi.fn();
-    const getLogger = vi.fn(() => ({ warn }));
+    const getLogger = vi.fn(() => loaderContext<ReturnType<Context['getLogger']>>({ warn }));
 
-    await runLoader({ rsOptions, transport: 'graph' }, '', { getLogger });
+    await runLoader(graphOptions, '', { getLogger });
 
     expect(getLogger).toHaveBeenCalledExactlyOnceWith('stylex');
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('styles.js'));
@@ -142,5 +194,50 @@ describe('stylexTurbopackLoader', () => {
     await runLoader({ rsOptions }, '', { getLogger });
 
     expect(getLogger).toHaveBeenCalledOnce();
+  });
+
+  // The loader before this one added a line at the start.
+  test.each([
+    ['the PostCSS setup', () => ({ rsOptions })],
+    ['the ledger transport', ledgerOptions],
+  ])('gives a source map to the authored file in %s', async (_name, optionsOf) => {
+    const context: Partial<Context> = {
+      sourceMap: true,
+      addDependency: () => undefined,
+      getResolve: () => () => Promise.reject(new Error('no')),
+    };
+    const source = [
+      '// added',
+      "import * as stylex from '@stylexjs/stylex';",
+      "export const styles = stylex.create({ red: { color: 'red' } });",
+    ].join('\n');
+    const mapTo = (file: string): string =>
+      JSON.stringify({ version: 3, names: [], sources: [file], mappings: ';AAAA;AACA' });
+    const options = optionsOf();
+    /** The authored place of the styles, in the map that the loader gives. */
+    const originOf = async (file: string): Promise<object> => {
+      const { code, map } = await runLoaderForOutput(options, source, context, mapTo(file));
+      const line = String(code)
+        .split('\n')
+        .findIndex(text => text.includes('const styles'));
+
+      if (typeof map !== 'string') {
+        throw new TypeError('The loader gave no source map.');
+      }
+
+      return new SourceMap(JSON.parse(map) as ConstructorParameters<typeof SourceMap>[0]).findEntry(
+        line,
+        0
+      );
+    };
+
+    expect(await originOf('authored.tsx')).toMatchObject({
+      originalSource: expect.stringContaining('authored.tsx') as string,
+      originalLine: 1,
+    });
+    // The text is the same, but a saved result has the map to the first file.
+    expect(await originOf('renamed.tsx')).toMatchObject({
+      originalSource: expect.stringContaining('renamed.tsx') as string,
+    });
   });
 });

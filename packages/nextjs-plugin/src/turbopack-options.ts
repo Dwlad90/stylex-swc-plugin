@@ -5,14 +5,12 @@ import path from 'node:path';
 
 import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
-import {
-  clearCompileMemo,
-  listGraphRoots,
-  openCompileMemo,
-  openLedger,
+import type * as CarrierSetupModule from '@stylexswc/turbopack-plugin/carrier-setup';
+import type {
+  CarrierLoaderOptions,
+  GraphLoaderOptions,
+  LedgerLoaderOptions,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
-import type { CarrierLoaderOptions } from '@stylexswc/turbopack-plugin/carrier-setup';
-import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 import type { NextConfig } from 'next/dist/server/config-shared';
@@ -22,14 +20,19 @@ export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
 
 export type StyleXTurbopackOptions = Omit<
   StyleXPluginOption,
-  'nextjsMode' | 'transformCss' | 'extractCSS'
+  | 'nextjsMode'
+  | 'nextjsAppRouterMode'
+  | 'transformCss'
+  | 'extractCSS'
+  | 'cacheGroup'
+  | 'stylexPackages'
 > & {
   /**
    * What makes the stylesheet under Turbopack.
    *
    * - `'postcss'`: `@stylexswc/postcss-plugin`, which you add to your PostCSS config.
    * - `'carrier'`: the loaders of this plugin, which write the CSS into the
-   *   carrier stylesheet. Needs Next.js 16.4 or later. In `next dev`, the sheet has the
+   *   carrier stylesheet. Needs Next.js 16.4.6 or later. In `next dev`, the sheet has the
    *   styles of the modules that are compiled so far. In a build, the sheet has all
    *   rules of the webpack plugin, in the same order, and sometimes more: for example
    *   those of a module that webpack removes as dead code. The README gives the limits.
@@ -90,20 +93,26 @@ export type StyleXTurbopackOptions = Omit<
   cleanBeforeBuild?: boolean;
 };
 
-/** The first Next.js release that has each loader function the carrier needs. */
-const MINIMUM_NEXT_VERSION = [16, 4] as const;
+/**
+ * The oldest Next.js release that the CI tests. The minor release 16.4 is the first one that
+ * has each loader function the carrier needs, but its first patches have security problems, and
+ * 16.4.0 refuses to run.
+ */
+const MINIMUM_NEXT_VERSION = '16.4.6';
 
-const versionOf = (name: string): string =>
-  // A JSON import of a workspace package would add its files to this build.
+/**
+ * Loads the part of the Turbopack plugin that only the carrier setup needs. A project with
+ * the PostCSS setup, also in `next start`, then does not load it.
+ */
+export const loadCarrierSetup = (): typeof CarrierSetupModule =>
   // oxlint-disable-next-line typescript/no-require-imports
-  (require(`${name}/package.json`) as { version: string }).version;
+  require('@stylexswc/turbopack-plugin/carrier-setup') as typeof CarrierSetupModule;
 
-/** Tells whether the version is the minimum or later. A canary of the minimum is accepted. */
+/** Tells whether the version is the minimum or later. A canary counts as its release. */
 function isSupportedNextVersion(version: string): boolean {
-  const [major = 0, minor = 0] = version.split('.').map(Number);
-  const [minimumMajor, minimumMinor] = MINIMUM_NEXT_VERSION;
+  const [release = ''] = version.split('-');
 
-  return major === minimumMajor ? minor >= minimumMinor : major > minimumMajor;
+  return release.localeCompare(MINIMUM_NEXT_VERSION, 'en', { numeric: true }) >= 0;
 }
 
 /** The stylesheet that gets the CSS if the user names no other one. */
@@ -111,14 +120,30 @@ export const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
 
 const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
 
+/** A JavaScript config has no type check, and a text has some functions of a list. */
+function assertList(name: 'extractionPackages' | 'extractionRoots', value: unknown): void {
+  if (value !== undefined && !Array.isArray(value)) {
+    throw new TypeError(`${PLUGIN_NAME}: ${name} must be an array, also for one value.`);
+  }
+}
+
 /** Stops with an error if the carrier setup cannot work here. */
-function assertCarrierSetup(
-  { loaderOrder = 'first' }: StyleXTurbopackOptions,
-  phase: string
-): void {
+function assertCarrierSetup(options: StyleXTurbopackOptions): void {
+  const { loaderOrder = 'first', extractionPackages, extractionRoots } = options;
+
+  assertList('extractionPackages', extractionPackages);
+  assertList('extractionRoots', extractionRoots);
+
+  // A config that comes from the webpack plugin has this option.
+  if ('stylexPackages' in options && options.stylexPackages !== undefined) {
+    throw new Error(
+      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not use stylexPackages. Use extractionPackages for the names of the packages.`
+    );
+  }
+
   if (!isSupportedNextVersion(nextPackage.version)) {
     throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' needs Next.js ${MINIMUM_NEXT_VERSION.join('.')} or later, but this project has ${nextPackage.version}. Update Next.js, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
+      `${PLUGIN_NAME}: cssExtraction: 'carrier' needs Next.js ${MINIMUM_NEXT_VERSION} or later, but this project has ${nextPackage.version}. Update Next.js, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
     );
   }
 
@@ -127,13 +152,6 @@ function assertCarrierSetup(
   if (loaderOrder !== 'first') {
     throw new Error(
       `${PLUGIN_NAME}: cssExtraction: 'carrier' needs loaderOrder: 'first', because StyleX must read the source before other loaders change it. If a SWC plugin must change the source before StyleX, for example to expand macros, add the plugin to rsOptions.swcPlugins.`
-    );
-  }
-
-  // No test builds a project on Windows.
-  if (isBuild(phase) && process.platform === 'win32') {
-    throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not support next build on Windows yet. Build on a different system, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
     );
   }
 }
@@ -189,11 +207,9 @@ function hasCacheComponents({ cacheComponents, experimental }: NextConfig): bool
 
 export interface CarrierSetup {
   /** For the loader that compiles each module. */
-  moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
+  readonly moduleLoader: GraphLoaderOptions | LedgerLoaderOptions;
   /** For the loader of the carrier stylesheet. */
-  carrierLoader: CarrierLoaderOptions;
-  /** Where Next.js writes the output of a build. Absent in dev. */
-  buildDir?: string;
+  readonly carrierLoader: CarrierLoaderOptions;
 }
 
 /**
@@ -209,7 +225,7 @@ export function resolveCarrierSetup(
   nextConfig: NextConfig,
   phase: string
 ): CarrierSetup {
-  assertCarrierSetup(options, phase);
+  assertCarrierSetup(options);
 
   const {
     stylexImports,
@@ -227,11 +243,21 @@ export function resolveCarrierSetup(
     dev: !isBuild(phase),
   };
   const projectDir = process.cwd();
-  const versions = {
-    pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
-    compilerVersion: versionOf('@stylexswc/rs-compiler'),
+  const {
+    clearCompileMemo,
+    hashSwcPlugins,
+    listGraphRoots,
+    loaderVersions,
+    openCompileMemo,
+    openLedger,
+  } = loadCarrierSetup();
+  const versions = loaderVersions();
+  const sharedLoader = {
+    rsOptions,
+    stylexImports,
+    swcPluginHashes: hashSwcPlugins(rsOptions.swcPlugins, projectDir),
+    ...versions,
   };
-  const sharedLoader = { rsOptions, stylexImports, ...versions };
   const carrier = {
     carrierPath: resolveCarrier(carrierCss),
     sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
@@ -241,27 +267,27 @@ export function resolveCarrierSetup(
   if (!isBuild(phase)) {
     // Next.js has the output and the cache of dev here. The two caches are thus deleted
     // together, and a build does not replace the saved results of dev.
-    const distDir = path.join(path.resolve(nextConfig.distDir ?? '.next'), 'dev');
+    const stateDir = path.join(path.resolve(nextConfig.distDir ?? '.next'), 'dev');
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
-      ...generate([projectDir, distDir], () => openLedger(projectDir, distDir)),
+      ...generate([projectDir, stateDir], () => openLedger(projectDir, stateDir)),
     };
 
     return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };
   }
 
-  const distDir = buildDirectoryOf(nextConfig);
+  const stateDir = buildDirectoryOf(nextConfig);
 
   if (cleanBeforeBuild) {
-    clearCompileMemo(distDir);
+    clearCompileMemo(stateDir);
   }
 
   const moduleLoader = {
     ...sharedLoader,
     transport: 'graph' as const,
-    distDir,
-    memoId: generate([distDir], () => openCompileMemo(distDir)),
+    stateDir,
+    memoId: generate([stateDir], () => openCompileMemo(stateDir)),
   };
   const { files: roots, unusedGlobs } = listGraphRoots({
     projectDir,
@@ -271,7 +297,6 @@ export function resolveCarrierSetup(
 
   return {
     moduleLoader,
-    buildDir: distDir,
     carrierLoader: {
       ...carrier,
       moduleLoader,

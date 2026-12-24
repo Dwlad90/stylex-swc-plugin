@@ -120,11 +120,7 @@ function withCarrierSetup(
     );
   }
 
-  const { moduleLoader, carrierLoader, buildDir } = resolveCarrierSetup(
-    pluginOptions,
-    nextConfig,
-    phase
-  );
+  const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
   const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
     [
@@ -154,19 +150,30 @@ function withCarrierSetup(
   ];
 
   if (phase === PHASE_DEVELOPMENT_SERVER) {
+    // A new version runs the loader again, also if the package has the same path.
+    const { pluginVersion } = carrierLoader;
+
     // This rule only adds code to the end of the file, and it is before the StyleX rule
     // because Turbopack does not join the source maps of two rules.
     stylexRules.unshift([
       PAGES_APP_GLOB,
-      { condition: { path: PAGES_APP_PATH }, loaders: [CARRIER_SETUP_LOADERS.pagesApp] },
+      {
+        condition: { path: PAGES_APP_PATH },
+        loaders: [
+          createStyleXLoader(
+            serializeLoaderOptions({ pluginVersion }),
+            CARRIER_SETUP_LOADERS.pagesApp
+          ),
+        ],
+      },
     ]);
   }
 
   return {
     ...nextConfig,
     // In dev, the stylesheet has only the modules that are compiled so far.
-    ...(buildDir !== undefined && {
-      compiler: checkStylesAfterCompile(nextConfig.compiler, pluginOptions, buildDir),
+    ...(moduleLoader.transport === 'graph' && {
+      compiler: checkStylesAfterCompile(nextConfig.compiler, pluginOptions, moduleLoader.stateDir),
     }),
     turbopack: {
       ...nextConfig.turbopack,

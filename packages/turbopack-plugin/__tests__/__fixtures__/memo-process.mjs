@@ -4,7 +4,7 @@ import { once } from 'node:events';
 
 import { memoizeCompile } from '../../dist/compile-memo.js';
 
-const [distDir, moduleCount] = process.argv.slice(2);
+const [stateDir, moduleCount] = process.argv.slice(2);
 
 const codeOf = index => `module ${index}`;
 
@@ -14,10 +14,10 @@ const COMPILE_TIME_MS = 5;
 let compiles = 0;
 
 const requestFor = index => ({
-  distDir,
+  stateDir,
   file: `/project/m${index}.js`,
   inputs: 'source',
-  dependenciesOf: () => Promise.resolve(''),
+  dependenciesOf: () => Promise.resolve({ key: '', files: [] }),
   compile: () => {
     const end = Date.now() + COMPILE_TIME_MS;
 
@@ -37,9 +37,9 @@ await start;
 const wrong = [];
 
 for (let index = 0; index < Number(moduleCount); index += 1) {
-  const { code } = await memoizeCompile(requestFor(index));
+  const { result } = await memoizeCompile(requestFor(index));
 
-  if (code !== codeOf(index)) {
+  if (result.code !== codeOf(index)) {
     wrong.push(index);
   }
 }

@@ -16,7 +16,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { compiledRulesWithout } from '../src/compile-memo';
-import type { StyleXTurbopackLoaderOptions } from '../src/types';
+import { hashOf } from '../src/generated-files';
+import type { SourceMap, StyleXTurbopackLoaderOptions } from '../src/types';
 
 const SOURCE = [
   "import * as stylex from '@stylexjs/stylex';",
@@ -37,6 +38,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   rmSync(projectDir, { recursive: true, force: true });
 });
 
@@ -46,6 +48,8 @@ interface Run {
   /** The file that the resolver gives for each specifier. */
   tokens?: string;
   pluginVersion?: string;
+  swcPluginHashes?: string[];
+  inputSourceMap?: SourceMap;
   isPackageReadable?: boolean;
 }
 
@@ -55,6 +59,8 @@ const start = ({
   rsOptions = {},
   tokens = 'tokens.stylex.js',
   pluginVersion = '1.0.0',
+  swcPluginHashes,
+  inputSourceMap,
   isPackageReadable = true,
 }: Run = {}) => {
   const directory = path.join(projectDir, 'src');
@@ -78,10 +84,17 @@ const start = ({
     rsOptions: { dev: false, runtimeInjection: false, ...rsOptions },
     transport: 'graph',
     pluginVersion,
-    distDir: path.join(projectDir, '.next'),
+    swcPluginHashes,
+    memoId: 'id',
+    stateDir: path.join(projectDir, '.next'),
   };
 
-  return { compiled: compileModule(context, options, SOURCE), getResolve, addDependency };
+  return {
+    compiled: compileModule(context, options, SOURCE, inputSourceMap),
+    getResolve,
+    addDependency,
+    options,
+  };
 };
 
 const run = (options?: Run): ReturnType<typeof compileModule> => start(options).compiled;
@@ -167,6 +180,15 @@ describe('a module that is compiled for a build', () => {
     ).toHaveLength(1);
   });
 
+  // The compiler reads the globs of `include` and `exclude` from this directory.
+  test('is compiled again in a different working directory', async () => {
+    await run();
+    markSavedResult();
+    vi.spyOn(process, 'cwd').mockReturnValue(path.join(projectDir, 'src'));
+
+    expect((await run()).code).not.toBe('saved');
+  });
+
   // `next build --debug-prerender` runs with the value `development`. The map of
   // a normal build must not have the source text of the user in it.
   test('is compiled again when NODE_ENV has a new value', async () => {
@@ -198,12 +220,44 @@ describe('a module that is compiled for a build', () => {
     expect(statSync(path.join(directory, name)).ino).not.toBe(ino);
   });
 
-  // The options have only the name of a plugin, and a new version changes the result.
-  test('has no saved result when a SWC plugin changes the source', async () => {
+  describe('with a SWC plugin', () => {
     const swcPlugins: Array<[string, Record<string, unknown>]> = [['no-such-plugin', {}]];
 
-    await expect(run({ rsOptions: { swcPlugins } })).rejects.toThrow(/swc|plugin/i);
-    expect(existsSync(path.join(projectDir, '.next'))).toBe(false);
+    test('gives the error of a plugin that does not exist, and has no saved result', async () => {
+      await expect(run({ rsOptions: { swcPlugins } })).rejects.toThrow(/swc|plugin/i);
+      expect(existsSync(path.join(projectDir, '.next'))).toBe(false);
+    });
+
+    /** Saves a result, as if the plugin could run. */
+    const saveResult = async (swcPluginHashes: string[]): Promise<void> => {
+      await run();
+      markSavedResult();
+
+      const directory = path.join(projectDir, '.next', 'cache', 'stylexswc', 'compile');
+      const [name = ''] = readdirSync(directory);
+      const file = path.join(directory, name);
+      const entry = JSON.parse(readFileSync(file, 'utf8')) as object;
+      const { options } = start({ rsOptions: { swcPlugins }, swcPluginHashes });
+
+      writeFileSync(
+        file,
+        JSON.stringify({
+          ...entry,
+          inputs: hashOf([SOURCE, undefined, options, process.cwd(), process.env.NODE_ENV]),
+        })
+      );
+    };
+
+    test('uses the saved result only while the file of the plugin is the same', async () => {
+      await saveResult(['first']);
+
+      const rsOptions = { swcPlugins };
+
+      expect((await run({ rsOptions, swcPluginHashes: ['first'] })).code).toBe('saved');
+      await expect(run({ rsOptions, swcPluginHashes: ['second'] })).rejects.toThrow(/swc|plugin/i);
+      // The file was not found, so nobody knows whether it is the same.
+      await expect(run({ rsOptions })).rejects.toThrow(/swc|plugin/i);
+    });
   });
 
   test('is the same text when `exclude` skips it', async () => {

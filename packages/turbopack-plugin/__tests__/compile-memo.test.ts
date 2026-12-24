@@ -12,23 +12,24 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
+import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
+import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { clearCompileMemo, memoizeCompile } from '../src/compile-memo';
 import type { MemoRequest } from '../src/compile-memo';
 
-let distDir: string;
+let stateDir: string;
 
 beforeEach(() => {
-  distDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-'));
+  stateDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-'));
 });
 
 afterEach(() => {
-  rmSync(distDir, { recursive: true, force: true });
+  rmSync(stateDir, { recursive: true, force: true });
 });
 
-const memoDirectory = (): string => path.join(distDir, 'cache', 'stylexswc', 'compile');
+const memoDirectory = (): string => path.join(stateDir, 'cache', 'stylexswc', 'compile');
 
 const resultOf = (code: string): StyleXTransformResult => ({
   code,
@@ -38,11 +39,14 @@ const resultOf = (code: string): StyleXTransformResult => ({
 
 const compiler = (code = 'compiled') => vi.fn(() => resultOf(code));
 
-const request = (changes: Partial<MemoRequest> = {}): MemoRequest => ({
-  distDir,
+/** The other files of each result, which `key` names. */
+const dependencies = (key: string) => () => Promise.resolve({ key, files: ['/project/t.js'] });
+
+const request = (changes: Partial<MemoRequest<string[]>> = {}): MemoRequest<string[]> => ({
+  stateDir,
   file: '/project/a.js',
   inputs: 'source',
-  dependenciesOf: () => Promise.resolve('same'),
+  dependenciesOf: dependencies('same'),
   compile: () => {
     throw new Error('The test expects no compile here.');
   },
@@ -72,23 +76,52 @@ describe('the compile memo', () => {
     );
 
     expect(compile).toHaveBeenCalledOnce();
-    expect(new Set(results.map(({ code }) => code))).toEqual(new Set(['compiled']));
+    expect(new Set(results.map(({ result }) => result.code))).toEqual(new Set(['compiled']));
   });
 
-  test.each<[string, Partial<MemoRequest>]>([
+  test('gives the other files of the result that it gives', async () => {
+    const files = ['/project/t.js'];
+
+    await expect(memoizeCompile(request({ compile: compiler() }))).resolves.toMatchObject({
+      files,
+    });
+    await expect(memoizeCompile(request())).resolves.toMatchObject({ files });
+  });
+
+  // The entry comes between the first read and the lock.
+  test('reads the entry again after it takes the lock', async () => {
+    const file = await saveEntry();
+    const entry = readFileSync(file);
+
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(entry.toString()), dependencies: 'old' }));
+
+    const dependenciesOf = vi.fn(() => {
+      writeFileSync(file, entry);
+
+      return dependencies('same')();
+    });
+
+    await expect(memoizeCompile(request({ dependenciesOf }))).resolves.toHaveProperty(
+      'result.code',
+      'compiled'
+    );
+    expect(dependenciesOf).toHaveBeenCalledTimes(2);
+  });
+
+  test.each<[string, Partial<MemoRequest<string[]>>]>([
     ['input', { inputs: 'new' }],
     ['file', { file: '/project/b.js' }],
-    ['token file or package', { dependenciesOf: () => Promise.resolve('new') }],
+    ['token file or package', { dependenciesOf: dependencies('new') }],
   ])('compiles again for a new %s', async (_name, changes) => {
     await saveEntry();
 
     const compile = compiler('again');
 
     await expect(memoizeCompile(request({ ...changes, compile }))).resolves.toHaveProperty(
-      'code',
+      'result.code',
       'again'
     );
-    await expect(memoizeCompile(request(changes))).resolves.toHaveProperty('code', 'again');
+    await expect(memoizeCompile(request(changes))).resolves.toHaveProperty('result.code', 'again');
   });
 
   test('keeps one file for a module after many edits, and no lock', async () => {
@@ -114,7 +147,28 @@ describe('the compile memo', () => {
 
     await memoizeCompile(request({ compile: () => skipped }));
 
-    expect((await memoizeCompile(request())).imports).toBeUndefined();
+    expect((await memoizeCompile(request())).result.imports).toBeUndefined();
+  });
+
+  // JSON has no `Infinity`, and the sheet would then have no value for the constant.
+  test('keeps the value of a constant that is not finite', async () => {
+    const constant: StyleXRule = [
+      'x1',
+      { ltr: '', rtl: null, constKey: 'x1', constVal: Infinity },
+      0,
+    ];
+    const user: StyleXRule = ['x2', { ltr: '.x2{z-index:var(--x1)}', rtl: null }, 3000];
+    const result = { code: '', metadata: { stylex: [constant, user] } };
+    const sheets = [];
+
+    for (const compile of [() => result, request().compile]) {
+      const saved = await memoizeCompile(request({ compile }));
+
+      sheets.push(buildStylesheet([saved.result.metadata.stylex], {}));
+    }
+
+    expect(sheets[0]).toContain('z-index:Infinity');
+    expect(sheets[1]).toBe(sheets[0]);
   });
 
   test('keeps a result of many megabytes', async () => {
@@ -122,22 +176,31 @@ describe('the compile memo', () => {
 
     await memoizeCompile(request({ compile: compiler(code) }));
 
-    expect((await memoizeCompile(request())).code === code).toBe(true);
+    expect((await memoizeCompile(request())).result.code === code).toBe(true);
   });
 
-  test.each(['', '{"source":', 'null', '[]', '{"source":"a","dependencies":"","result":null}'])(
-    'compiles again when the entry is damaged: %s',
-    async text => {
-      writeFileSync(await saveEntry(), text);
+  test.each<[name: string, damage: (entry: string) => string]>([
+    ['an empty file', () => ''],
+    ['one half of the text', entry => entry.slice(0, entry.length / 2)],
+    ['null', () => 'null'],
+    ['a list', () => '[]'],
+    ['no result', entry => entry.replace(/"result":.*/, '"result":null}')],
+    ['no metadata', entry => entry.replace(/"metadata":.*/, '"metadata":null}}')],
+    ['rules that are not a list', entry => entry.replace(/"stylex":\[.*\]/, '"stylex":1')],
+  ])('compiles again when the entry is damaged: %s', async (_name, damage) => {
+    const saved = await saveEntry();
+    const damaged = damage(readFileSync(saved, 'utf8'));
 
-      const compile = compiler('again');
+    expect(damaged).not.toBe(readFileSync(saved, 'utf8'));
+    writeFileSync(saved, damaged);
 
-      await memoizeCompile(request({ compile }));
+    const compile = compiler('again');
 
-      expect(compile).toHaveBeenCalledOnce();
-      await expect(memoizeCompile(request())).resolves.toHaveProperty('code', 'again');
-    }
-  );
+    await memoizeCompile(request({ compile }));
+
+    expect(compile).toHaveBeenCalledOnce();
+    await expect(memoizeCompile(request())).resolves.toHaveProperty('result.code', 'again');
+  });
 
   test('an error of the compiler gets to each loader, and leaves no lock', async () => {
     const compile = vi.fn(() => {
@@ -153,14 +216,14 @@ describe('the compile memo', () => {
   });
 
   test('compiles without the memo when the disk refuses it', async () => {
-    writeFileSync(path.join(distDir, 'cache'), 'a file has the name of the directory');
+    writeFileSync(path.join(stateDir, 'cache'), 'a file has the name of the directory');
 
     const compile = compiler();
 
-    const dependenciesOf = vi.fn(() => Promise.resolve('same'));
+    const dependenciesOf = vi.fn(dependencies('same'));
 
     await expect(memoizeCompile(request({ compile, dependenciesOf }))).resolves.toHaveProperty(
-      'code',
+      'result.code',
       'compiled'
     );
     expect(compile).toHaveBeenCalledOnce();
@@ -179,12 +242,15 @@ describe('the compile memo', () => {
       return resultOf('compiled');
     });
 
-    await expect(memoizeCompile(request({ compile }))).resolves.toHaveProperty('code', 'compiled');
+    await expect(memoizeCompile(request({ compile }))).resolves.toHaveProperty(
+      'result.code',
+      'compiled'
+    );
   });
 
   test('clearCompileMemo removes the entries', async () => {
     await saveEntry();
-    clearCompileMemo(distDir);
+    clearCompileMemo(stateDir);
 
     const compile = compiler();
 
@@ -233,7 +299,7 @@ describe('the lock of the compile memo', () => {
 
     setTimeout(otherProcess.finish, 50);
 
-    await expect(waiting).resolves.toHaveProperty('code', 'compiled');
+    await expect(waiting).resolves.toHaveProperty('result.code', 'compiled');
   });
 
   test('stays in place while its loader is slow, so the module compiles one time', async () => {
@@ -251,7 +317,7 @@ describe('the lock of the compile memo', () => {
         });
       }
 
-      return 'same';
+      return { key: 'same', files: [] };
     });
 
     await Promise.all(
@@ -269,7 +335,7 @@ describe('the lock of the compile memo', () => {
     });
 
     await expect(memoizeCompile(request({ compile }))).resolves.toHaveProperty(
-      'code',
+      'result.code',
       String(process.pid)
     );
   });

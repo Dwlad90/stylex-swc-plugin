@@ -2,24 +2,25 @@
 
 import path from 'node:path';
 
+import { memoized } from '@stylexswc/plugin-shared/memoized';
 import type { LoaderContext } from 'webpack';
 
 export interface ResolvedImport {
-  specifier: string;
+  readonly specifier: string;
   /** The absolute path. Absent if there is no such file. */
-  file?: string;
+  readonly file?: string;
 }
 
 type ResolveOptions = Parameters<LoaderContext<unknown>['getResolve']>[0];
 
 /** How Next.js finds the file of an `import` in JavaScript. */
 export interface ImportResolveOptions {
-  browser: ResolveOptions;
+  readonly browser: ResolveOptions;
   /**
    * In Node.js and in the edge runtime, each time for the HTML and for the server
    * components. A package can have a different file for each of the four.
    */
-  servers: ResolveOptions[];
+  readonly servers: readonly ResolveOptions[];
 }
 
 /**
@@ -86,14 +87,10 @@ export function cacheResolves({ getResolve }: { getResolve: GetResolve }): GetRe
     const resolve = getResolve(options);
     const prefix = JSON.stringify(options ?? {});
 
-    return (directory: string, specifier: string) => {
-      const key = JSON.stringify([prefix, directory, specifier]);
-      const answer = answers.get(key) ?? resolve(directory, specifier);
-
-      answers.set(key, answer);
-
-      return answer;
-    };
+    return (directory: string, specifier: string) =>
+      memoized(answers, JSON.stringify([prefix, directory, specifier]), () =>
+        resolve(directory, specifier)
+      );
   };
 }
 

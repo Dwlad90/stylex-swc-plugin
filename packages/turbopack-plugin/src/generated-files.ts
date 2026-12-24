@@ -1,6 +1,6 @@
 /** Writes the files that this plugin generates. */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -17,8 +17,24 @@ const GENERATED_DIRECTORY = '.stylexswc';
  * The directory of one kind of saved state. It is in the `cache` directory, which Next.js
  * keeps between two runs and a CI can save.
  */
-export const stateDirectory = (distDir: string, name: string): string =>
-  path.join(distDir, 'cache', 'stylexswc', name);
+export const stateDirectory = (stateDir: string, name: string): string =>
+  path.join(stateDir, 'cache', 'stylexswc', name);
+
+export const hashOf = (value: unknown): string =>
+  createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/** The name of the entry of a module. A new entry replaces the old one and adds no file. */
+export const entryNameOf = (file: string): string => `${hashOf(file)}.json`;
+
+const ENTRY_NAME = /^[0-9a-f]{64}\.json$/;
+
+export const isEntryName = (name: string): boolean => ENTRY_NAME.test(name);
+
+/** The name of the file that has the id of a saved state. */
+export const ID_NAME = 'id';
+
+/** The id in a file. The file can be empty if the system stopped during the write. */
+export const savedIdIn = (file: string): string | undefined => readIfPresent(file) || undefined;
 
 /**
  * Writes a file with a rename, so that a reader never sees a part of it. The

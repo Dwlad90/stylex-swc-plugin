@@ -1,7 +1,17 @@
-import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 
+import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { compileOtherFile } from '../src/compile-module';
@@ -191,6 +201,66 @@ describe('the rules graph', () => {
   );
 });
 
+// Two versions of one package have the same name and the same file names, so their constants
+// have the same key. The compiler uses the last value that it gets.
+test('gives one sheet for two versions of a package, in each order of the visits', async () => {
+  const tokens = (color: string): string =>
+    `import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineConsts({ ink: '${color}' });`;
+  const versions = { a: 'red', b: 'blue', c: 'green' };
+  const sheets = new Set<string>();
+
+  writeFiles(
+    directory,
+    Object.fromEntries(
+      Object.entries(versions).flatMap(([name, color]) => [
+        [`${name}/index.js`, "import 'ui/tokens.stylex';"],
+        [`${name}/node_modules/ui/package.json`, '{ "name": "ui" }'],
+        [`${name}/node_modules/ui/tokens.stylex.js`, tokens(color)],
+      ])
+    )
+  );
+  // The compiler looks for the file that the page imports.
+  writeFiles(directory, {
+    'package.json': '{ "name": "app" }',
+    'node_modules/ui/package.json': '{ "name": "ui" }',
+    'node_modules/ui/tokens.stylex.js': tokens('black'),
+  });
+
+  for (let run = 0; run < 30; run += 1) {
+    const { rules, warnings } = await collect(
+      {
+        'page.js': `
+          import * as stylex from '@stylexjs/stylex';
+          import { t } from 'ui/tokens.stylex';
+          ${Object.keys(versions)
+            .map(name => `import './${name}/index';`)
+            .join('\n')}
+          export const s = stylex.create({ r: { color: t.ink } });`,
+      },
+      {
+        followedPackages: ['ui'],
+        // Without the memo, each run also compiles the files again.
+        options: { stateDir: path.join(directory, `run-${run}`) },
+        resolve: async (from, specifier) => {
+          await wait(Math.random() * 4);
+
+          if (specifier.startsWith('ui/')) {
+            return path.join(from, 'node_modules', `${specifier}.js`);
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(warnings).toEqual([]);
+    sheets.add(buildStylesheet(rules, {}));
+  }
+
+  expect(sheets.size).toBe(1);
+  expect(Array.from(sheets)[0]).toContain('color:black');
+}, 30_000);
+
 describe('a file that include or exclude skips', () => {
   // The files are not in the working directory, so a glob does not match them.
   const options = { rsOptions: { dev: false, exclude: [/skipped\.js$/] } };
@@ -205,6 +275,43 @@ describe('a file that include or exclude skips', () => {
       { options }
     );
 
+    expect(marks).toEqual([2]);
+  });
+
+  // Only a full compile runs the SWC plugins, and it needs the options that the module needs.
+  test('can use SWC plugins and an alias', async () => {
+    const plugin = createRequire(require.resolve('@stylexswc/rs-compiler')).resolve(
+      '@swc/plugin-remove-console'
+    );
+    const { marks, warnings } = await collect(
+      {
+        'package.json': '{ "name": "app" }',
+        'page.js': "import './skipped';",
+        'skipped.js': [
+          "import * as stylex from '@stylexjs/stylex';",
+          "import { t } from '@/t.stylex.js';",
+          "import './a';",
+          'export const s = stylex.create({ root: { color: t.main } });',
+        ].join('\n'),
+        't.stylex.js': [
+          "import * as stylex from '@stylexjs/stylex';",
+          "export const t = stylex.defineVars({ main: 'red' });",
+        ].join('\n'),
+        'a.js': styled(2),
+      },
+      {
+        options: {
+          swcPluginHashes: ['hash'],
+          rsOptions: {
+            ...options.rsOptions,
+            swcPlugins: [[plugin, {}]],
+            aliases: { '@/*': [path.join(directory, '*')] },
+          },
+        },
+      }
+    );
+
+    expect(warnings).toEqual([]);
     expect(marks).toEqual([2]);
   });
 
@@ -230,7 +337,7 @@ describe('the compile memo of the rules graph', () => {
 
   // `compile-memo-build.test.ts` of the Next.js plugin counts the runs of the compiler.
   test('does not give the old imports after an edit', async () => {
-    const options = { distDir: path.join(directory, '.next'), rsOptions: { dev: false } };
+    const options = { rsOptions: { dev: false } };
 
     expect((await collect(files, { options })).marks).toEqual([1, 2]);
     expect((await collect({ 'page.js': "import './b';" }, { options })).marks).toEqual([2]);
@@ -239,7 +346,7 @@ describe('the compile memo of the rules graph', () => {
   test.each(['', 'null', '[]', '{ "options": '])(
     'can have a damaged file of import lists: %j',
     async text => {
-      const options = { distDir: path.join(directory, '.next'), rsOptions: { dev: false } };
+      const options = { rsOptions: { dev: false } };
 
       await collect(files, { options });
       writeFileSync(
@@ -250,6 +357,36 @@ describe('the compile memo of the rules graph', () => {
       expect((await collect({}, { options })).marks).toEqual([1, 2]);
     }
   );
+
+  test('does not use a saved list that has a value that is not a text', async () => {
+    const lists = path.join(directory, '.next', 'cache', 'stylexswc', 'compile', 'imports.json');
+    const options = { rsOptions: { dev: false } };
+
+    await collect(files, { options });
+    writeFileSync(lists, readFileSync(lists, 'utf8').replace('"./a"', '1'));
+    expect(readFileSync(lists, 'utf8')).toContain('1');
+
+    expect((await collect({}, { options })).marks).toEqual([1, 2]);
+  });
+
+  test('uses the saved import lists only for the same options', async () => {
+    const lists = path.join(directory, '.next', 'cache', 'stylexswc', 'compile', 'imports.json');
+    const marksWith = async (rsOptions: object): Promise<number[]> =>
+      (await collect(files, { options: { rsOptions } })).marks;
+
+    await marksWith({ dev: false });
+
+    // The page has no import in the saved list, which shows that a run uses the list.
+    const saved = JSON.parse(readFileSync(lists, 'utf8')) as {
+      lists: Record<string, [string, string[]]>;
+    };
+
+    saved.lists[path.join(directory, 'page.js')]?.splice(1, 1, []);
+    writeFileSync(lists, JSON.stringify(saved));
+
+    expect(await marksWith({ dev: false })).toEqual([]);
+    expect(await marksWith({ dev: false, debug: true })).toEqual([1, 2]);
+  });
 
   // The other loaders wait for a module that is locked, and could do nothing else.
   test('locks only a few modules at the same time', async () => {
@@ -266,7 +403,7 @@ describe('the compile memo of the rules graph', () => {
         ...Object.fromEntries(names.map(name => [`${name}.stylex.js`, ''])),
       },
       {
-        options: { distDir: path.join(directory, '.next'), rsOptions: { dev: false } },
+        options: { rsOptions: { dev: false } },
         resolve: (from, specifier) => {
           // A loader holds the lock while it looks for the token files.
           if (specifier.endsWith('.stylex')) {
@@ -289,7 +426,8 @@ describe('the compile memo of the rules graph', () => {
   test('does not give an import list to the JavaScript loader', async () => {
     const options = {
       transport: 'graph' as const,
-      distDir: path.join(directory, '.next'),
+      stateDir: path.join(directory, '.next'),
+      memoId: 'id',
       rsOptions: { dev: false, exclude: [/skipped\.js$/] },
     };
     const source = styled(1, ['./a']);

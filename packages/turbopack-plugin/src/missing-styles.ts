@@ -9,11 +9,8 @@
  * This file loads no compiler, because a Next.js config reads it.
  */
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-
+import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
-import type { StyleXRule } from '@stylexswc/rs-compiler';
 
 import {
   SHARED_ENTRIES,
@@ -24,72 +21,46 @@ import {
   stylesheetsIn,
 } from './build-output';
 import type { OutputFile, ReadOutput } from './build-output';
-import { compiledRulesWithout, memoDirectory } from './compile-memo';
-import { writeFileAtomic } from './generated-files';
-
-/** What the loader of the carrier stylesheet put into the sheet. */
-interface SheetRecord {
-  /** The absolute path of each module in the rules graph. */
-  files: string[];
-  /**
-   * The key of each rule, which is usually a class name. The text of the rule has it, and
-   * the compiled code of a module that uses the rule has it too.
-   */
-  keys: string[];
-}
+import { compiledRulesWithout } from './compile-memo';
+import { UnreadableFileError } from './file-state';
+import { keysInText, readSheetRecord } from './sheet-record';
+import type { SheetRecord } from './sheet-record';
 
 export interface BuildDirectories {
-  /** Where the loaders keep their files: the `distDir` of the loader options. */
-  stateDir: string;
+  /** Where the loaders keep their files: the `stateDir` of the loader options. */
+  readonly stateDir: string;
   /** Where Next.js wrote the output of the build. */
-  outputDir: string;
+  readonly outputDir: string;
 }
 
-export interface MissingStyles {
-  /** Whether one page or more has the carrier stylesheet. */
-  hasCarrier: boolean;
-  /** The absolute path of each module whose styles are in no stylesheet, sorted. */
-  files: string[];
-  /**
-   * The name of each page that uses styles of the carrier stylesheet and does not have it,
-   * sorted. Empty if no page has the stylesheet.
-   */
-  pages: string[];
-}
-
-const sheetRecordOf = (stateDir: string): string =>
-  path.join(memoDirectory(stateDir), 'sheet.json');
-
-/**
- * The keys that the text of the rules has. A constant has no text, and its key can be a usual
- * word, such as `primary`.
- */
-const keysInText = (rules: readonly StyleXRule[]): Set<string> =>
-  new Set(rules.filter(([key, { ltr }]) => ltr.includes(key)).map(([key]) => key));
-
-/**
- * Saves what is in the stylesheet. An error stops the build, because the check would use
- * the record of an older build.
- */
-export function saveSheetRecord(
-  stateDir: string,
-  files: Iterable<string>,
-  rules: readonly StyleXRule[]
-): void {
-  const record: SheetRecord = { files: Array.from(files), keys: Array.from(keysInText(rules)) };
-
-  mkdirSync(memoDirectory(stateDir), { recursive: true });
-  writeFileAtomic(sheetRecordOf(stateDir), JSON.stringify(record));
-}
-
-/** Gives `undefined` if no loader made the stylesheet. */
-function readSheetRecord(stateDir: string): SheetRecord | undefined {
-  try {
-    return JSON.parse(readFileSync(sheetRecordOf(stateDir), 'utf8')) as SheetRecord;
-  } catch {
-    return undefined;
-  }
-}
+/** The answer of the check. */
+export type MissingStyles =
+  | {
+      /**
+       * The check cannot read the output. A new version of Next.js can change its files, and
+       * an error would then stop a correct build.
+       */
+      readonly kind: 'unknown-output';
+      /** Absent if the output has the sheet, but no page seems to have it. */
+      readonly cause?: Error;
+    }
+  | {
+      /** No page has the carrier stylesheet. */
+      readonly kind: 'no-sheet';
+      /** The absolute path of each module whose styles a page uses, sorted. */
+      readonly files: readonly string[];
+    }
+  | {
+      /** One page or more has the carrier stylesheet. */
+      readonly kind: 'checked';
+      /** The absolute path of each module whose styles are in no stylesheet, sorted. */
+      readonly files: readonly string[];
+      /**
+       * The name of each page that uses styles of the carrier stylesheet and does not have
+       * it, sorted.
+       */
+      readonly pages: readonly string[];
+    };
 
 /**
  * The characters of a key, for a pattern. `classNamePrefix` can have a letter that is not in
@@ -110,13 +81,7 @@ function keySearch(keys: readonly string[]): KeysIn {
   );
   const answers = new Map<OutputFile, ReadonlySet<string>>();
 
-  return file => {
-    const answer = answers.get(file) ?? new Set(file.text.match(pattern));
-
-    answers.set(file, answer);
-
-    return answer;
-  };
+  return file => memoized(answers, file, ({ text }) => new Set(text.match(pattern)));
 }
 
 /** The keys that the scripts of some files have, and that no stylesheet of them has. */
@@ -164,20 +129,13 @@ function sheetSearch(
     return files.length > 0 && found.size >= keys.length / 2;
   };
 
-  return stylesheets => {
-    const id = stylesheets.join('\n');
-    const answer = answers.get(id) ?? search(stylesheets);
-
-    answers.set(id, answer);
-
-    return answer;
-  };
+  return stylesheets => memoized(answers, stylesheets.join('\n'), () => search(stylesheets));
 }
 
 /** A module that is not in the sheet, and its keys that the sheet does not have. */
 interface Suspect {
-  file: string;
-  keys: string[];
+  readonly file: string;
+  readonly keys: readonly string[];
 }
 
 /** Finds the modules that have rules that the sheet does not have. */
@@ -194,16 +152,56 @@ function suspectsOf(stateDir: string, sheet: SheetRecord | undefined): Suspect[]
 }
 
 /** The path of each suspect that has one of the keys, sorted. */
-function filesWith(suspects: readonly Suspect[], keys: ReadonlySet<string>): string[] {
-  const files = suspects
+const filesWith = (suspects: readonly Suspect[], keys: ReadonlySet<string>): string[] =>
+  suspects
     .filter(suspect => suspect.keys.some(key => keys.has(key)))
     .map(({ file }) => file)
     .sort();
-  // A module with a new name has the same styles as its old entry. A module that a rule of
-  // the user makes is never on the disk, so it stays if there is no other one.
-  const filesOnDisk = files.filter(file => existsSync(file));
 
-  return filesOnDisk.length > 0 ? filesOnDisk : files;
+function checkOutput({ stateDir, outputDir }: BuildDirectories): MissingStyles {
+  const record = readSheetRecord(stateDir);
+  const read = outputReader(outputDir);
+  const pages = pagesOf(outputDir);
+  const keysOfRecord = record?.keys ?? [];
+  const hasSheet = sheetSearch(read, keysOfRecord);
+  const barePages =
+    record === undefined ? pages : pages.filter(page => !hasSheet(firstStylesheetsOf(read, page)));
+  const sheet = barePages.length < pages.length ? record : undefined;
+
+  if (sheet === undefined && keysOfRecord.length > 0 && hasSheet(stylesheetsIn(outputDir))) {
+    return { kind: 'unknown-output' };
+  }
+
+  const suspects = suspectsOf(stateDir, sheet);
+  // If no page has the sheet, the message is not about single pages.
+  const pagesToCheck = sheet === undefined || sheet.keys.length === 0 ? [] : barePages;
+  const suspectKeys = new Set(suspects.flatMap(({ keys }) => keys));
+  const keysIn = keySearch([...suspectKeys, ...(sheet?.keys ?? [])]);
+
+  /** Many builds have no suspect, and do not search the scripts. */
+  const findFiles = (): string[] => {
+    const allEntries = [...pages.flatMap(({ entries }) => entries), ...SHARED_ENTRIES];
+
+    return suspects.length === 0
+      ? []
+      : filesWith(suspects, missingKeysOf(filesFrom(read, allEntries), keysIn));
+  };
+
+  if (sheet === undefined) {
+    return { kind: 'no-sheet', files: findFiles() };
+  }
+
+  const hasSheetKey = (keys: ReadonlySet<string>): boolean =>
+    Array.from(keys).some(key => !suspectKeys.has(key));
+
+  return {
+    kind: 'checked',
+    files: findFiles(),
+    pages: pagesToCheck
+      .filter(({ entries }) => hasSheetKey(missingKeysOf(filesFrom(read, entries), keysIn)))
+      .map(({ name }) => name)
+      .sort(),
+  };
 }
 
 /**
@@ -212,52 +210,15 @@ function filesWith(suspects: readonly Suspect[], keys: ReadonlySet<string>): str
  * The memo can also have a module that is not in the application now, and Turbopack can
  * remove a style that nobody uses. A style is thus missing only if a script of the last
  * build has its key.
- *
- * @returns `undefined` if the output has the sheet, but no page has it. A new version of
- * Next.js can change its manifests, and an error would then stop a correct build.
  */
-export function findMissingStyles({
-  stateDir,
-  outputDir,
-}: BuildDirectories): MissingStyles | undefined {
-  const record = readSheetRecord(stateDir);
-  const read = outputReader(outputDir);
-  const pages = pagesOf(outputDir);
-  const keysOfRecord = record?.keys ?? [];
-  const hasSheet = sheetSearch(read, keysOfRecord);
-  const barePages =
-    record === undefined ? pages : pages.filter(page => !hasSheet(firstStylesheetsOf(read, page)));
-  const hasCarrier = barePages.length < pages.length;
-  const sheet = hasCarrier ? record : undefined;
+export function findMissingStyles(directories: BuildDirectories): MissingStyles {
+  try {
+    return checkOutput(directories);
+  } catch (error) {
+    if (error instanceof UnreadableFileError) {
+      return { kind: 'unknown-output', cause: error };
+    }
 
-  if (!hasCarrier && keysOfRecord.length > 0 && hasSheet(stylesheetsIn(outputDir))) {
-    return undefined;
+    throw error;
   }
-
-  const suspects = suspectsOf(stateDir, sheet);
-  // If no page has the sheet, the message is not about single pages.
-  const pagesToCheck = sheet === undefined || sheet.keys.length === 0 ? [] : barePages;
-
-  // Many builds stop here and do not search the scripts.
-  if (suspects.length === 0 && pagesToCheck.length === 0) {
-    return { hasCarrier, files: [], pages: [] };
-  }
-
-  const suspectKeys = new Set(suspects.flatMap(({ keys }) => keys));
-  const keysIn = keySearch([...suspectKeys, ...(sheet?.keys ?? [])]);
-  const hasSheetKey = (keys: ReadonlySet<string>): boolean =>
-    Array.from(keys).some(key => !suspectKeys.has(key));
-  const allEntries = [...pages.flatMap(({ entries }) => entries), ...SHARED_ENTRIES];
-
-  return {
-    hasCarrier,
-    files:
-      suspects.length === 0
-        ? []
-        : filesWith(suspects, missingKeysOf(filesFrom(read, allEntries), keysIn)),
-    pages: pagesToCheck
-      .filter(({ entries }) => hasSheetKey(missingKeysOf(filesFrom(read, entries), keysIn)))
-      .map(({ name }) => name)
-      .sort(),
-  };
 }

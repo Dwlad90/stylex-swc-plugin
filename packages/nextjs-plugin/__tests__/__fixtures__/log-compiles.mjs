@@ -26,13 +26,18 @@ Module._load = function loadAndLog(request, parent, ...rest) {
     return loaded;
   }
 
-  compiler ??= {
-    ...loaded,
-    transform(file, ...args) {
+  const logged =
+    run =>
+    (file, ...args) => {
       log({ compiled: file, thread: isMainThread ? 'main' : 'worker' });
 
-      return loaded.transform(file, ...args);
-    },
+      return run(file, ...args);
+    };
+
+  compiler ??= {
+    ...loaded,
+    transform: logged(loaded.transform),
+    moduleImports: logged(loaded.moduleImports),
   };
 
   return compiler;

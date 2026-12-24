@@ -1,6 +1,7 @@
 /** The ledger transport: the JavaScript loader and the loader of the carrier stylesheet in dev. */
 
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFile,
@@ -14,29 +15,37 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import type { LoaderContext } from 'webpack';
 
 import carrierLoader from '../src/carrier-loader';
-import { openLedger } from '../src/rule-ledger';
+import { openLedger, readEntries } from '../src/rule-ledger';
 import stylexTurbopackLoader from '../src/turbopack-loader';
+import { loaderContext } from './loader-context';
 
 let projectDir: string;
-let distDir: string;
+let stateDir: string;
 let changeStamp: string;
 /** A file that the disk refuses to read. */
 let refusedFile: string | undefined;
 /** The files outside this directory are not in the root of Turbopack. */
 let turbopackRoot: string;
 let editTime: number;
+/** How many messages the loader of the carrier sent to Turbopack to read or find a file. */
+let messages = 0;
+
+/** Runs when the loader of the carrier reads a file. */
+let onRead: ((file: string) => void) | undefined;
 
 beforeEach(() => {
+  onRead = undefined;
   refusedFile = undefined;
   watchedByLoaders.clear();
   editTime = Date.now() + 10_000;
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
   turbopackRoot = projectDir;
-  distDir = path.join(projectDir, '.next', 'dev');
-  ({ changeStamp } = openLedger(projectDir, distDir));
+  stateDir = path.join(projectDir, '.next', 'dev');
+  ({ changeStamp } = openLedger(projectDir, stateDir));
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
   writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
 });
@@ -49,7 +58,7 @@ const loaderOptions = (rsOptions: object = {}) => ({
   stylexImports: ['@stylexjs/stylex'],
   rsOptions: { dev: true, runtimeInjection: false, ...rsOptions },
   transport: 'ledger' as const,
-  distDir,
+  stateDir,
   changeStamp,
 });
 
@@ -100,28 +109,27 @@ function load(
   const file = fileText === null ? path.join(projectDir, name) : write(name, fileText);
 
   return new Promise((done, fail) => {
-    const context = {
+    const context = loaderContext<ThisParameterType<typeof stylexTurbopackLoader>>({
       context: path.dirname(file),
       resourcePath: file,
       sourceMap: false,
-      addDependency: (dependency: string) => watchedByLoaders.add(dependency),
-      getLogger: () => ({ warn: () => undefined }),
+      addDependency: (dependency: string) => {
+        watchedByLoaders.add(dependency);
+      },
+      getLogger: () =>
+        loaderContext<ReturnType<LoaderContext<unknown>['getLogger']>>({ warn: () => undefined }),
       getOptions: () => loaderOptions(rsOptions),
       getResolve: () => resolve,
-      async: () => (error: Error | null, code: string) => {
+      async: () => (error, code) => {
         if (error) {
           fail(error);
         } else {
-          done(code);
+          done(String(code));
         }
       },
-    };
+    });
 
-    void stylexTurbopackLoader.call(
-      context as unknown as ThisParameterType<typeof stylexTurbopackLoader>,
-      source,
-      undefined
-    );
+    void stylexTurbopackLoader.call(context, source, undefined);
   });
 }
 
@@ -132,14 +140,17 @@ async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: st
   const watch = (file: string): void => {
     watchedFiles.add(path.relative(projectDir, file).replaceAll(path.sep, '/'));
   };
-  const context = {
-    context: projectDir,
+  const context = loaderContext<ThisParameterType<typeof carrierLoader>>({
     resourcePath: carrierPath,
     addDependency: () => undefined,
+    // Turbopack watches this path, also if a file is there again.
+    addMissingDependency: watch,
     sourceMap: false,
     fs: {
       readFile: (file: string, done: Parameters<typeof readFile>[1]) => {
+        messages += 1;
         watch(file);
+        onRead?.(file);
         if (!isInRoot(file)) {
           // Turbopack stops the loader here, and does not call `done`.
           throw new Error(`webpack loader path "${file}" is outside configured roots`);
@@ -152,16 +163,14 @@ async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: st
     },
     // Turbopack also watches a file that it does not find.
     getResolve: () => (directory: string, specifier: string) => {
+      messages += 1;
       watch(path.join(directory, specifier));
 
       return resolve(directory, specifier);
     },
     getOptions: () => ({ carrierPath, sheetOptions: {}, moduleLoader: loaderOptions(rsOptions) }),
-  };
-  const css = await carrierLoader.call(
-    context as unknown as ThisParameterType<typeof carrierLoader>,
-    '.own {}'
-  );
+  });
+  const css = await carrierLoader.call(context, '.own {}');
 
   return { css, watched: Array.from(watchedFiles) };
 }
@@ -185,7 +194,7 @@ const readStamp = (): string => readFileSync(changeStamp, 'utf8');
 const marksIn = (css: string): number[] =>
   Array.from(css.matchAll(/z-index:(\d+)/g), ([, mark]) => Number(mark)).sort((a, b) => a - b);
 
-const ledgerDirectory = (): string => path.join(distDir, 'cache', 'stylexswc', 'ledger');
+const ledgerDirectory = (): string => path.join(stateDir, 'cache', 'stylexswc', 'ledger');
 
 /** The id that each JavaScript loader watches. A new text runs each loader again. */
 const watchedId = (): string => path.join(projectDir, '.stylexswc', 'id');
@@ -247,14 +256,14 @@ describe('the change stamp', () => {
     writeFileSync(changeStamp, beforeEntry);
     utimesSync(changeStamp, new Date(0), new Date(0));
 
-    openLedger(projectDir, distDir);
+    openLedger(projectDir, stateDir);
 
     const atStart = readStamp();
 
     expect(atStart).not.toBe(beforeEntry);
 
     // The next start has nothing to correct.
-    openLedger(projectDir, distDir);
+    openLedger(projectDir, stateDir);
     expect(readStamp()).toBe(atStart);
   });
 
@@ -269,7 +278,7 @@ describe('the change stamp', () => {
 
 describe('the ledger id', () => {
   const start = (): string => {
-    openLedger(projectDir, distDir);
+    openLedger(projectDir, stateDir);
 
     return readId();
   };
@@ -451,6 +460,77 @@ describe('the stylesheet in dev', () => {
     expect(marksIn((await makeSheet()).css)).toEqual([1, 2, 3]);
   });
 
+  // After a change of the branch, thousands of modules can be absent at the same time.
+  test('sends no message for each deleted module', async () => {
+    const names = Array.from({ length: 50 }, (_, index) => `m/${index}.js`);
+
+    await Promise.all(names.map((name, index) => load(name, styled(index))));
+    rmSync(path.join(projectDir, 'm'), { recursive: true });
+    messages = 0;
+
+    const { css, watched } = await makeSheet();
+
+    expect(marksIn(css)).toEqual([]);
+    expect(watched).toEqual(expect.arrayContaining(names));
+    // Only the read of the change stamp, and the search for it before.
+    expect(messages).toBeLessThanOrEqual(2);
+  });
+
+  // A change of the branch can bring many files back. Turbopack starts to watch them only at
+  // the end of the loader.
+  test('has the rules of a module that comes back while the loader runs', async () => {
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    await load('b.js', styled(2));
+    rmSync(path.join(projectDir, 'b.js'));
+
+    const sheet = makeSheet();
+
+    // The loader reads the state of `b.js` before the token file, and both after the stamp.
+    onRead = file => {
+      if (file.endsWith('t.stylex.js')) {
+        write('b.js', styled(2));
+      }
+    };
+
+    expect(marksIn((await sheet).css)).toEqual([1, 2]);
+  });
+
+  // In a monorepo, the packages are outside the project and in the root of Turbopack.
+  test('sends no message for each deleted module of a different package', async () => {
+    const workspace = path.dirname(projectDir);
+    const packageName = `${path.basename(projectDir)}-ui`;
+    const names = Array.from({ length: 50 }, (_, index) => `../${packageName}/src/${index}.js`);
+    const manifest = write(`../${packageName}/package.json`, '{}');
+
+    try {
+      await Promise.all(names.map((name, index) => load(name, styled(index))));
+      rmSync(path.join(workspace, packageName, 'src'), { recursive: true });
+      turbopackRoot = workspace;
+      messages = 0;
+
+      const { css, watched } = await makeSheet();
+
+      expect(marksIn(css)).toEqual([]);
+      expect(watched).toEqual(expect.arrayContaining(names));
+      expect(messages).toBeLessThanOrEqual(3);
+    } finally {
+      turbopackRoot = projectDir;
+      rmSync(path.dirname(manifest), { recursive: true });
+    }
+  });
+
+  // Turbopack stops the loader if it gets a path outside its root.
+  test('has no rules of a deleted module outside the project', async () => {
+    const name = '../stylex-outside-the-project.js';
+
+    await load('a.js', styled(1));
+    await load(name, styled(2));
+    rmSync(path.join(projectDir, name));
+
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+
   test('keeps the rules of a module after an edit that changes no rule', async () => {
     await load('a.js', styled(1));
 
@@ -498,6 +578,45 @@ describe('the stylesheet in dev', () => {
       await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
     }
   );
+});
+
+describe('a ledger that came with a copy of the project', () => {
+  // The files of the first project still exist, so their old rules would be in the sheet.
+  test('is removed, and the ledger of the first project stays', async () => {
+    await load('a.js', styled(1));
+
+    const copyDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-copy-')));
+
+    onTestFinished(() => {
+      rmSync(copyDir, { recursive: true, force: true });
+    });
+    cpSync(projectDir, copyDir, { recursive: true });
+
+    const firstProject = { projectDir, stateDir, changeStamp };
+
+    projectDir = copyDir;
+    turbopackRoot = copyDir;
+    stateDir = path.join(copyDir, '.next', 'dev');
+    ({ changeStamp } = openLedger(copyDir, stateDir));
+
+    const copy = { css: (await makeSheet()).css, entries: savedEntries() };
+
+    ({ projectDir, stateDir, changeStamp } = firstProject);
+    turbopackRoot = projectDir;
+    openLedger(projectDir, stateDir);
+
+    expect(marksIn(copy.css)).toEqual([]);
+    expect(copy.entries).toEqual([]);
+    expect(savedEntries()).toHaveLength(1);
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+});
+
+test('a ledger directory that the system cannot list gives an error', () => {
+  rmSync(ledgerDirectory(), { recursive: true });
+  writeFileSync(ledgerDirectory(), 'not a directory');
+
+  expect(() => readEntries(stateDir)).toThrow(/ENOTDIR/);
 });
 
 describe('a token file that no loader compiles', () => {

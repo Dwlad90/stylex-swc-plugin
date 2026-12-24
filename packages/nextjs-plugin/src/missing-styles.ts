@@ -2,11 +2,10 @@
 
 import path from 'node:path';
 
-import { findMissingStyles } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { MissingStyles } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { NextConfig } from 'next/dist/server/config-shared';
 
-import { DEFAULT_CARRIER, PLUGIN_NAME } from './turbopack-options';
+import { DEFAULT_CARRIER, PLUGIN_NAME, loadCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 
 type CompilerConfig = NonNullable<NextConfig['compiler']>;
@@ -33,23 +32,22 @@ const howToImport = (carrierCss: string | undefined): string => {
   return `Import ${carrier} in your root layout, or in pages/_app for the Pages Router.`;
 };
 
-/** The message about the modules, or about a stylesheet that no page has. */
-const moduleMessageOf = (
-  { hasCarrier, files }: MissingStyles,
-  carrierCss: string | undefined
-): string =>
-  hasCarrier
-    ? [
-        `${PLUGIN_NAME}: These modules have styles that are not in the stylesheet:`,
-        listOf(files.map(file => path.relative(process.cwd(), file))),
-        'No route imports them with a constant path, or they are in a package that is in no list. Add the modules to extractionRoots, or the names of their packages to extractionPackages.',
-        HOW_TO_WARN,
-      ].join('\n')
-    : `${PLUGIN_NAME}: No page has the StyleX stylesheet. ${howToImport(carrierCss)} ${HOW_TO_WARN}`;
+const moduleMessageOf = (files: readonly string[]): string =>
+  [
+    `${PLUGIN_NAME}: These modules have styles that are not in the stylesheet:`,
+    listOf(files.map(file => path.relative(process.cwd(), file))),
+    'No route imports them with a constant path, or they are in a package that is in no list. Add the modules to extractionRoots, or the names of their packages to extractionPackages.',
+    HOW_TO_WARN,
+  ].join('\n');
 
-/** The message for an output that has the stylesheet, when no page seems to have it. */
-const unknownMessageOf = (carrierCss: string | undefined): string =>
-  `${PLUGIN_NAME}: The build output has the StyleX stylesheet, but no page seems to have it. ${howToImport(carrierCss)} If you import it there, the check for missing styles does not know this version of Next.js, and you can ignore this warning.`;
+const noSheetMessageOf = (carrierCss: string | undefined): string =>
+  `${PLUGIN_NAME}: No page has the StyleX stylesheet. ${howToImport(carrierCss)} ${HOW_TO_WARN}`;
+
+/** The message for an output that the check cannot read. */
+const unknownMessageOf = (carrierCss: string | undefined, cause: Error | undefined): string =>
+  cause === undefined
+    ? `${PLUGIN_NAME}: The build output has the StyleX stylesheet, but no page seems to have it. ${howToImport(carrierCss)} If you import it there, the check for missing styles does not know this version of Next.js, and you can ignore this warning.`
+    : `${PLUGIN_NAME}: The check for missing styles did not run, because it does not know this version of Next.js or a file is damaged. ${cause.message}`;
 
 const pageMessageOf = (pages: readonly string[], carrierCss: string | undefined): string =>
   [
@@ -57,6 +55,40 @@ const pageMessageOf = (pages: readonly string[], carrierCss: string | undefined)
     listOf(pages),
     `${howToImport(carrierCss)} Each root layout must import it.`,
   ].join('\n');
+
+/**
+ * Writes the message for what the check found.
+ *
+ * @throws If a style is missing, and `missingStyles` is not `'warn'`.
+ */
+function reportMissingStyles(
+  missing: MissingStyles,
+  { carrierCss, missingStyles }: Pick<StyleXTurbopackOptions, 'carrierCss' | 'missingStyles'>
+): void {
+  if (missing.kind === 'unknown-output') {
+    console.warn(unknownMessageOf(carrierCss, missing.cause));
+
+    return;
+  }
+
+  // Only a warning: Turbopack can put a module that a page does not use into its scripts.
+  if (missing.kind === 'checked' && missing.pages.length > 0) {
+    console.warn(pageMessageOf(missing.pages, carrierCss));
+  }
+
+  if (missing.files.length === 0) {
+    return;
+  }
+
+  const message =
+    missing.kind === 'checked' ? moduleMessageOf(missing.files) : noSheetMessageOf(carrierCss);
+
+  if (missingStyles !== 'warn') {
+    throw new Error(message);
+  }
+
+  console.warn(message);
+}
 
 type AfterCompile = NonNullable<CompilerConfig['runAfterProductionCompile']>;
 
@@ -81,27 +113,9 @@ export function checkStylesAfterCompile(
   }
 
   const runAfterProductionCompile: AfterCompile = async metadata => {
-    const missing = findMissingStyles({ stateDir, outputDir: metadata.distDir });
+    const missing = loadCarrierSetup().findMissingStyles({ stateDir, outputDir: metadata.distDir });
 
-    if (missing === undefined) {
-      console.warn(unknownMessageOf(carrierCss));
-    }
-
-    // Only a warning: Turbopack can put a module that a page does not use into its scripts.
-    if (missing !== undefined && missing.pages.length > 0) {
-      console.warn(pageMessageOf(missing.pages, carrierCss));
-    }
-
-    if (missing !== undefined && missing.files.length > 0) {
-      const message = moduleMessageOf(missing, carrierCss);
-
-      if (missingStyles !== 'warn') {
-        throw new Error(message);
-      }
-
-      console.warn(message);
-    }
-
+    reportMissingStyles(missing, { carrierCss, missingStyles });
     await userHook?.(metadata);
   };
 

@@ -6,33 +6,37 @@
  * This file loads no compiler, because a Next.js config reads it.
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
+import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 
 import { fileStateOf, readIfPresent } from './file-state';
 import {
+  ID_NAME,
   createGeneratedDirectory,
+  entryNameOf,
+  isEntryName,
+  savedIdIn,
   stateDirectory,
   writeFileAtomic,
   writeGeneratedFile,
 } from './generated-files';
 
 const STAMP_NAME = 'stamp';
-const ID_NAME = 'id';
 
 /** What one module gives to the stylesheet. */
 export interface LedgerEntry {
   /** The absolute path of the module. */
-  file: string;
-  rules: readonly StyleXRule[];
+  readonly file: string;
+  readonly rules: readonly StyleXRule[];
   /**
    * The token files that the module imports. Turbopack drops an import that is not
    * used after the compile, and then no loader runs on the token file.
    */
-  tokenFiles: readonly string[];
+  readonly tokenFiles: readonly string[];
 }
 
 interface StoredEntry extends LedgerEntry {
@@ -50,15 +54,15 @@ export interface SavedEntry extends StoredEntry {
 
 export interface RuleLedger {
   /** The directory of the generated state. */
-  distDir: string;
+  readonly stateDir: string;
   /**
    * The absolute path of the change stamp. This file gets a new text when an entry
    * changes. Turbopack does not watch the ledger, but it watches this file.
    */
-  changeStamp: string;
+  readonly changeStamp: string;
 }
 
-const ledgerDirectory = (distDir: string): string => stateDirectory(distDir, 'ledger');
+const ledgerDirectory = (stateDir: string): string => stateDirectory(stateDir, 'ledger');
 
 const isStoredEntry = (value: unknown): value is StoredEntry =>
   typeof value === 'object' &&
@@ -72,13 +76,15 @@ const isStoredEntry = (value: unknown): value is StoredEntry =>
   'tokenFiles' in value &&
   Array.isArray(value.tokenFiles);
 
-const projectDirOf = (changeStamp: string): string => path.dirname(path.dirname(changeStamp));
+/** The directory of the project, which has the generated files. */
+export const projectDirOf = ({ changeStamp }: Pick<RuleLedger, 'changeStamp'>): string =>
+  path.dirname(path.dirname(changeStamp));
 
 /** Writes a new text into the change stamp. */
-function renewStamp(changeStamp: string): void {
+function renewStamp(ledger: RuleLedger): void {
   // The user can delete the directory while the server runs.
-  createGeneratedDirectory(projectDirOf(changeStamp));
-  writeGeneratedFile(changeStamp, randomUUID());
+  createGeneratedDirectory(projectDirOf(ledger));
+  writeGeneratedFile(ledger.changeStamp, randomUUID());
 }
 
 /**
@@ -92,7 +98,10 @@ function renewStamp(changeStamp: string): void {
 export const watchedIdFileOf = ({ changeStamp }: RuleLedger): string =>
   path.join(path.dirname(changeStamp), ID_NAME);
 
-const ledgerIdFileOf = (distDir: string): string => path.join(ledgerDirectory(distDir), ID_NAME);
+/** The end of each id, which tells the project of the ledger. */
+const idEndOf = (projectDir: string): string => ` ${projectDir}`;
+
+const ledgerIdFileOf = (stateDir: string): string => path.join(ledgerDirectory(stateDir), ID_NAME);
 
 /**
  * Writes the id of the ledger into the watched file. A ledger with no id gets a new one.
@@ -100,19 +109,19 @@ const ledgerIdFileOf = (distDir: string): string => path.join(ledgerDirectory(di
  * @returns Whether the id is new.
  */
 function shareId(ledger: RuleLedger): boolean {
-  const ledgerIdFile = ledgerIdFileOf(ledger.distDir);
-  // The file can be empty if the system stopped during the write.
-  const savedId = readIfPresent(ledgerIdFile);
-  const id = savedId || randomUUID();
+  const ledgerIdFile = ledgerIdFileOf(ledger.stateDir);
+  const savedId = savedIdIn(ledgerIdFile);
+  const projectDir = projectDirOf(ledger);
+  const id = savedId ?? `${randomUUID()}${idEndOf(projectDir)}`;
 
-  createGeneratedDirectory(projectDirOf(ledger.changeStamp));
+  createGeneratedDirectory(projectDir);
   // The ledger is last. If the process stops between the two writes, the ledger has no id,
   // and the next check corrects that. If two processes do this together, the two files can
   // have different ids. The next start then runs each loader one more time.
   writeGeneratedFile(watchedIdFileOf(ledger), id);
   writeGeneratedFile(ledgerIdFile, id);
 
-  return !savedId;
+  return savedId === undefined;
 }
 
 /**
@@ -123,25 +132,40 @@ function shareId(ledger: RuleLedger): boolean {
  * loaders of both servers.
  */
 export function recoverLostLedger(ledger: RuleLedger): void {
-  if (!readIfPresent(ledgerIdFileOf(ledger.distDir))) {
+  if (savedIdIn(ledgerIdFileOf(ledger.stateDir)) === undefined) {
     shareId(ledger);
   }
 }
 
+/**
+ * Deletes a ledger that came with a copy of a different project. The paths in it can still
+ * exist, and the stylesheet would then have the token values of that project.
+ */
+function removeCopiedLedger(projectDir: string, stateDir: string): void {
+  const id = savedIdIn(ledgerIdFileOf(stateDir));
+
+  if (id !== undefined && !id.endsWith(idEndOf(projectDir))) {
+    rmSync(ledgerDirectory(stateDir), { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 /** Opens the ledger of a project, or makes a new one if there is none. */
-export function openLedger(projectDir: string, distDir: string): RuleLedger {
+export function openLedger(projectDir: string, stateDir: string): RuleLedger {
   const changeStamp = path.join(createGeneratedDirectory(projectDir), STAMP_NAME);
-  const ledger = { distDir, changeStamp };
+  const ledger = { stateDir, changeStamp };
+
+  removeCopiedLedger(projectDir, stateDir);
+
   const isNew = shareId(ledger);
   const stampTime = fileStateOf(changeStamp)?.changeTime;
   // The time of a directory changes when a file in it is written or removed.
-  const ledgerTime = fileStateOf(ledgerDirectory(distDir))?.changeTime ?? 0;
+  const ledgerTime = fileStateOf(ledgerDirectory(stateDir))?.changeTime ?? 0;
 
   // A new text makes the stylesheet again, so a stamp that is good stays. If the last
   // process stopped after it wrote an entry and before it wrote the stamp, the ledger is
   // newer, and the stylesheet does not have that entry.
   if (isNew || stampTime === undefined || ledgerTime > stampTime) {
-    renewStamp(changeStamp);
+    renewStamp(ledger);
   }
 
   return ledger;
@@ -155,15 +179,16 @@ export function recordEntry(ledger: RuleLedger, entry: LedgerEntry): void {
   // This is first. If a write fails, no entry is saved, so the next run is a full one.
   recoverLostLedger(ledger);
 
-  const directory = ledgerDirectory(ledger.distDir);
-  const name = createHash('sha256').update(entry.file).digest('hex');
-  const file = path.join(directory, `${name}.json`);
+  const directory = ledgerDirectory(ledger.stateDir);
+  const file = path.join(directory, entryNameOf(entry.file));
   const isEmpty = entry.rules.length === 0 && entry.tokenFiles.length === 0;
   const savedText = readIfPresent(file);
   // Turbopack can run a loader on the old text of a module that was deleted just before.
   const wasOnDisk =
     existsSync(entry.file) || (savedText !== undefined && parseEntry(file, savedText).wasOnDisk);
-  const text = isEmpty ? undefined : JSON.stringify({ ...entry, wasOnDisk } satisfies StoredEntry);
+  const text = isEmpty
+    ? undefined
+    : JSON.stringify({ ...entry, wasOnDisk } satisfies StoredEntry, writeConstantAsText);
 
   if (savedText === text) {
     return;
@@ -177,12 +202,12 @@ export function recordEntry(ledger: RuleLedger, entry: LedgerEntry): void {
   }
 
   // The stamp is last, so the loader that it starts can read the new entry.
-  renewStamp(ledger.changeStamp);
+  renewStamp(ledger);
 }
 
 interface CachedEntry {
-  version: string;
-  entry: SavedEntry;
+  readonly version: string;
+  readonly entry: SavedEntry;
 }
 
 /**
@@ -219,8 +244,8 @@ function readEntry(file: string): SavedEntry | undefined {
 }
 
 /** Reads all entries. Read the change stamp before, so that no later change is lost. */
-export function readEntries(distDir: string): SavedEntry[] {
-  const directory = ledgerDirectory(distDir);
+export function readEntries(stateDir: string): SavedEntry[] {
+  const directory = ledgerDirectory(stateDir);
   let names: string[];
 
   try {
@@ -234,9 +259,7 @@ export function readEntries(distDir: string): SavedEntry[] {
     throw error;
   }
 
-  const files = new Set(
-    names.filter(name => name.endsWith('.json')).map(name => path.join(directory, name))
-  );
+  const files = new Set(names.filter(isEntryName).map(name => path.join(directory, name)));
 
   for (const file of cachedEntries.keys()) {
     if (!files.has(file)) {

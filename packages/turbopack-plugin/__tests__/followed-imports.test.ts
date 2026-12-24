@@ -283,6 +283,11 @@ describe('the imports whose rules are in the stylesheet', () => {
     }
   );
 
+  // The nearest `package.json` is the one of the application, which does not own the file.
+  test('do not follow a file in node_modules that has no package.json', async () => {
+    expect((await follow('loose', 'app/node_modules/loose.js')).files).toEqual([]);
+  });
+
   test('give a warning if a file that they need is absent', async () => {
     const { warnings } = await follow('ui/missing');
 

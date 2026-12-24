@@ -45,17 +45,22 @@ interface Manifest {
   version: string;
 }
 
-const nextPackage = vi.hoisted(() => ({ version: '16.4.0' }));
+const nextPackage = vi.hoisted(() => ({ version: '16.4.6' }));
 
 vi.mock('next/package.json', () => ({ default: nextPackage }));
 
 /** The build tests run the real check. */
 const findMissingStyles = vi.hoisted(() => vi.fn<(typeof CarrierSetup)['findMissingStyles']>());
 
-vi.mock('@stylexswc/turbopack-plugin/carrier-setup', async importOriginal => ({
-  ...(await importOriginal<typeof CarrierSetup>()),
-  findMissingStyles,
-}));
+const SETUP_PATH = require.resolve('@stylexswc/turbopack-plugin/carrier-setup');
+// oxlint-disable-next-line typescript/no-require-imports
+const carrierSetup = require(SETUP_PATH) as typeof CarrierSetup;
+const cachedSetup = require.cache[SETUP_PATH];
+
+// The plugin loads this module with `require`, which a mock of Vitest does not see.
+if (cachedSetup !== undefined) {
+  cachedSetup.exports = { ...carrierSetup, findMissingStyles };
+}
 
 /** Reads the version from the manifest of an installed package. */
 const versionOf = (name: string): string =>
@@ -68,9 +73,7 @@ beforeEach(() => {
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-carrier-')));
   writeFileSync(path.join(projectDir, 'carrier.css'), '');
   vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
-  // A build with this setup stops on Windows, and these tests run there too.
-  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
-  nextPackage.version = '16.4.0';
+  nextPackage.version = '16.4.6';
 });
 
 afterEach(() => {
@@ -152,7 +155,7 @@ describe('the PostCSS setup', () => {
 });
 
 describe('the checks of the carrier setup', () => {
-  test.each(['16.4.0', '16.4.6', '16.5.3', '16.10.0', '17.0.0', '16.6.0-canary.30'])(
+  test.each(['16.4.6', '16.4.10', '16.5.0', '16.10.0', '17.0.0', '16.6.0-canary.30'])(
     'accepts Next.js %s',
     version => {
       nextPackage.version = version;
@@ -161,13 +164,16 @@ describe('the checks of the carrier setup', () => {
     }
   );
 
-  test.each(['15.5.0', '16.0.0', '16.3.9', '9.9.9'])('refuses Next.js %s', version => {
-    nextPackage.version = version;
+  test.each(['15.5.0', '16.0.0', '16.3.9', '16.4.0', '16.4.5', '9.9.9'])(
+    'refuses Next.js %s',
+    version => {
+      nextPackage.version = version;
 
-    expect(() => carrierConfig()).toThrow(
-      new RegExp(`needs Next\\.js 16\\.4 or later.*${version}.*@stylexswc/postcss-plugin`)
-    );
-  });
+      expect(() => carrierConfig()).toThrow(
+        new RegExp(`needs Next\\.js 16\\.4\\.6 or later.*${version}.*@stylexswc/postcss-plugin`)
+      );
+    }
+  );
 
   test('refuses a carrier stylesheet that does not exist, and names the path', () => {
     expect(() => carrierConfig({ carrierCss: './styles/missing.css' })).toThrow(
@@ -182,6 +188,18 @@ describe('the checks of the carrier setup', () => {
   test('accepts a relative and an absolute path of a carrier stylesheet', () => {
     expect(() => carrierConfig({ carrierCss: './carrier.css' })).not.toThrow();
     expect(() => carrierConfig({ carrierCss: path.join(projectDir, 'carrier.css') })).not.toThrow();
+  });
+
+  // A JavaScript config has no type check. `@acme/ui` would become a list of letters.
+  test.each(['extractionPackages', 'extractionRoots'])('refuses a text for %s', name => {
+    expect(() => carrierConfig({ [name]: '@acme/ui' })).toThrow(
+      `${name} must be an array, also for one value.`
+    );
+  });
+
+  test('refuses the option of the webpack plugin for packages, and names the correct one', () => {
+    // @ts-expect-error -- the types do not have this option.
+    expect(() => carrierConfig({ stylexPackages: ['@acme/ui'] })).toThrow(/Use extractionPackages/);
   });
 
   test("refuses a loader order other than 'first'", () => {
@@ -280,7 +298,7 @@ describe('the loader options of the carrier setup', () => {
       rsOptions: { ...rsOptions, enableFontSizePxToRem: true, dev: false },
       stylexImports: ['design-system'],
       transport: 'graph',
-      distDir: path.join(projectDir, '.next'),
+      stateDir: path.join(projectDir, '.next'),
       memoId: expect.stringMatching(/^[\w-]{36}$/) as string,
       pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
       compilerVersion: versionOf('@stylexswc/rs-compiler'),
@@ -299,9 +317,39 @@ describe('the loader options of the carrier setup', () => {
     expect(optionsWith(false)).toEqual(expected(false));
   });
 
+  // The file of a plugin can change and keep its path. Turbopack then uses its cache for each
+  // module whose text and options are the same.
+  test('change when the file of a SWC plugin changes', () => {
+    const plugin = path.join(projectDir, 'macros.wasm');
+    const local = path.join(projectDir, 'node_modules', 'macros');
+    const hashesOf = (...names: string[]): unknown => {
+      const swcPlugins = names.map((name): [string, Record<string, unknown>] => [name, {}]);
+
+      return loaderOptions(carrierConfig({ rsOptions: { swcPlugins } })).swcPluginHashes;
+    };
+
+    mkdirSync(local, { recursive: true });
+    writeFileSync(path.join(local, 'package.json'), '{ "main": "plugin.wasm" }');
+    writeFileSync(path.join(local, 'plugin.wasm'), 'first');
+    writeFileSync(plugin, 'first');
+
+    const first = hashesOf(plugin);
+
+    expect(first).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    expect(hashesOf(plugin)).toEqual(first);
+    expect(hashesOf('./macros.wasm', 'macros')).toEqual([first, first].flat());
+
+    writeFileSync(plugin, 'second');
+    expect(hashesOf(plugin)).not.toEqual(first);
+
+    // The compiler gives the error, which names the plugin.
+    expect(hashesOf(plugin, 'no-such-plugin')).toBeUndefined();
+    expect(hashesOf()).toBeUndefined();
+  });
+
   test('hold a custom output directory', () => {
     expect(loaderOptions(carrierConfig({}, { distDir: 'build/web' }))).toHaveProperty(
-      'distDir',
+      'stateDir',
       path.join(projectDir, 'build', 'web')
     );
   });
@@ -496,7 +544,7 @@ describe('the rules that make the stylesheet in a build', () => {
     expect(Object.keys(rulesOf(config))).toEqual([PAGES_APP_GLOB, CARRIER_GLOB, GLOB]);
     expect(loaderOptions(config)).toMatchObject({
       transport: 'ledger',
-      distDir: path.join(projectDir, '.next', 'dev'),
+      stateDir: path.join(projectDir, '.next', 'dev'),
       changeStamp,
     });
     // The loader of the carrier compiles token files, so it needs the same options.
@@ -525,7 +573,11 @@ describe('the rules that make the stylesheet in a build', () => {
 
     expect(condition.path.test(file)).toBe(isSelected);
     expect(item?.loaders).toEqual([
-      require.resolve('@stylexswc/turbopack-plugin/pages-app-loader'),
+      {
+        loader: require.resolve('@stylexswc/turbopack-plugin/pages-app-loader'),
+        // Without it, Turbopack keeps the old code in `_app` after an upgrade.
+        options: { pluginVersion: versionOf('@stylexswc/turbopack-plugin') },
+      },
     ]);
   });
 
@@ -630,17 +682,19 @@ describe('the check for missing styles', () => {
 
   const outputDir = (): string => path.join(projectDir, '.next');
 
+  const missingFiles = (...files: string[]): MissingStyles => ({
+    kind: 'checked',
+    files: files.map(file => path.join(projectDir, file)),
+    pages: [],
+  });
+
   /** Runs the hook of a build with this result. By default, the styles of one module are missing. */
   const check = async (
     options: CarrierOptions = {},
     nextConfig: NextConfig = {},
-    { files = ['card.js'], hasCarrier = true, pages = [] }: Partial<MissingStyles> = {}
+    missing: MissingStyles = missingFiles('card.js')
   ): Promise<void> => {
-    findMissingStyles.mockReturnValue({
-      hasCarrier,
-      files: files.map(file => path.join(projectDir, file)),
-      pages,
-    });
+    findMissingStyles.mockReturnValue(missing);
 
     await carrierConfig(options, nextConfig).compiler?.runAfterProductionCompile?.({
       projectDir,
@@ -659,7 +713,7 @@ describe('the check for missing styles', () => {
   });
 
   test('passes when no style is missing, and reads the directories of the build', async () => {
-    await check({}, {}, { files: [] });
+    await check({}, {}, missingFiles());
 
     expect(findMissingStyles).toHaveBeenCalledWith({
       stateDir: outputDir(),
@@ -671,39 +725,51 @@ describe('the check for missing styles', () => {
     [{}, "Import '@stylexswc/turbopack-plugin/stylex.css'"],
     [{ carrierCss: './carrier.css' }, 'Import the carrierCss file ./carrier.css'],
   ])('names the stylesheet that no module imports', async (options, text) => {
-    await expect(check(options, {}, { hasCarrier: false })).rejects.toThrow(text);
+    await expect(check(options, {}, { kind: 'no-sheet', files: ['card.js'] })).rejects.toThrow(
+      text
+    );
   });
 
   test('gives only a warning for a page that does not have the stylesheet', async () => {
     const warn = vi.spyOn(console, 'warn').mockReturnValue();
 
-    await check({}, {}, { files: [], pages: ['app/(shop)/page'] });
+    await check({}, {}, { kind: 'checked', files: [], pages: ['app/(shop)/page'] });
 
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(/ {2}- app\/\(shop\)\/page\n.*stylex\.css.*Each root layout/s)
     );
   });
 
-  test('gives only a warning if the stylesheet is in the output and no page has it', async () => {
+  test('passes when no page has the stylesheet and no page has styles', async () => {
+    await expect(check({}, {}, { kind: 'no-sheet', files: [] })).resolves.toBeUndefined();
+  });
+
+  // The next version of Next.js can change its files, and the build is still correct.
+  test.each<[string, Error | undefined, RegExp]>([
+    ['no page seems to have the stylesheet', undefined, /no page seems to have it/],
+    [
+      'a file has an unknown form',
+      new Error('StyleX cannot read server/manifest.json.'),
+      /did not run.*StyleX cannot read server\/manifest\.json/,
+    ],
+  ])('gives only a warning, also by default, if %s', async (_name, error, text) => {
     const warn = vi.spyOn(console, 'warn').mockReturnValue();
     const userHook = vi.fn<() => Promise<void>>().mockResolvedValue();
 
-    findMissingStyles.mockReturnValue(undefined);
-    await carrierConfig(
+    await check(
       {},
-      { compiler: { runAfterProductionCompile: userHook } }
-    ).compiler?.runAfterProductionCompile?.({ projectDir, distDir: outputDir() });
-
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining('no page seems to have it')
+      { compiler: { runAfterProductionCompile: userHook } },
+      { kind: 'unknown-output', cause: error }
     );
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(text));
     expect(userHook).toHaveBeenCalledOnce();
   });
 
   test('names a part of a long list', async () => {
     const files = Array.from({ length: 25 }, (_value, index) => `m${index}.js`);
 
-    await expect(check({}, {}, { files })).rejects.toThrow(
+    await expect(check({}, {}, missingFiles(...files))).rejects.toThrow(
       /(?: {2}- m\d+\.js\n){20} {2}- and 5 more\n/
     );
   });
@@ -752,20 +818,24 @@ describe('the check for missing styles', () => {
   test("uses .next for output: 'export' with a custom output directory", () => {
     const config = carrierConfig({}, { output: 'export', distDir: 'public-site' });
 
-    expect(loaderOptions(config)).toMatchObject({ distDir: path.join(projectDir, '.next') });
+    expect(loaderOptions(config)).toMatchObject({ stateDir: path.join(projectDir, '.next') });
     expect(existsSync(path.join(projectDir, 'public-site'))).toBe(false);
   });
 });
 
-test('a build on Windows stops with an error, and dev does not', () => {
+// `next typegen` reads the config in the phase of a build, and a developer on Windows runs it.
+test('the config loads on Windows in each phase', () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
 
-  expect(() => carrierConfig()).toThrow(/does not support next build on Windows/);
-  expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+  expect(() => carrierConfig()).not.toThrow();
   expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toThrow();
 });
 
-test('the types refuse an unknown option', () => {
+test('the types refuse an unknown option, and one of the webpack plugin', () => {
+  // @ts-expect-error -- Turbopack has no cache groups.
+  expect(withStyleX({ cacheGroup: {} })).toBeTypeOf('function');
+  // @ts-expect-error -- The two routers need no option.
+  expect(withStyleX({ nextjsAppRouterMode: true })).toBeTypeOf('function');
   // @ts-expect-error -- the name of the option has a typing error.
   expect(withStyleX({ cssExtraction: 'carrier', useCSSLayer: true })).toBeTypeOf('function');
   // @ts-expect-error -- the sheet option has the wrong type.

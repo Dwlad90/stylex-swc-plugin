@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { listGraphRoots } from '../src/carrier-setup';
-import type { GraphRootsOptions } from '../src/carrier-setup';
+import type { GraphRootsOptions } from '../src/graph-roots';
 import { writeFiles } from './run-rules-graph';
 
 let projectDir: string;

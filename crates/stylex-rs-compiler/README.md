@@ -139,6 +139,19 @@ When `swcPlugins` is set, the list describes the output of the plugins. The fiel
 is absent when `include` or `exclude` skips the file, because the compiler does
 not parse that file.
 
+If you need only this list, use `moduleImports`:
+
+```ts
+import { moduleImports } from '@stylexswc/rs-compiler';
+
+const imports = moduleImports('app/page.tsx', sourceCode);
+```
+
+It gives the same list as `transform`, and it throws the same error for a syntax
+error. It costs less, because it does not run the StyleX transform and does not
+print code. It has no options: it does not run `swcPlugins`, and it has no
+`include` or `exclude` filter.
+
 The `metadata.stylex` rules are what bundler plugins collect to build the final
 CSS file, through `processStylexRules`:
 

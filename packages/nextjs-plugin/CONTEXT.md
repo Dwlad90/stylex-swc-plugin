@@ -57,11 +57,12 @@ function, because only a function gets the Next.js phase, and the phase selects
 the [rule transport](../plugin-shared/CONTEXT.md). `NODE_ENV` cannot select it:
 `next build --debug-prerender` sets it to `development`. The StyleX rule of the
 carrier setup is always separate and comes first, so it reads the source that
-the user wrote. The carrier setup gives the same sheet as the webpack plugin, so
-`enableFontSizePxToRem` is on by default, and `dev` comes from the Next.js
+the user wrote. The sheet of a build has all rules of the webpack plugin, in the
+same order, and sometimes more; the README gives the limits. As with that
+plugin, `enableFontSizePxToRem` is on by default. `dev` comes from the Next.js
 phase, not from the user. In the PostCSS setup, `enableFontSizePxToRem` is off
 by default, and `dev` comes from the user. After the compile, a build with the
 carrier setup looks for [missing styles](../turbopack-plugin/CONTEXT.md), and
-`missingStyles` selects an error or a warning. A page without the stylesheet, when
-a different page has it, always gives a warning.
+`missingStyles` selects an error or a warning. A page without the stylesheet,
+when a different page has it, always gives a warning.
 _Avoid_: carrier mode, extraction mode

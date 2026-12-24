@@ -253,10 +253,11 @@ describe('turbopack rules that the user already wrote', () => {
   // The glob matches the same files, but the rule can have a different place.
   test.each<[string, TurbopackRuleConfigCollection]>([
     ['one rule with a condition', { condition: 'browser', loaders: ['a'] }],
-    ['a rule that gives a new name', { as: '*.js', loaders: ['a'] }],
     ['a list of conditions', [{ condition: 'browser', loaders: ['a'] }, { condition: 'node' }]],
     ['a list with short forms', ['a', { loader: 'b' }, { loaders: ['c'] }]],
     ['an empty list', []],
+    // Next.js 15 accepts this value, but its present type does not have it.
+    ['the value false', JSON.parse('false')],
   ])('leaves %s alone, and adds one rule', (_name, rule) => {
     const config: NextConfig = { turbopack: { rules: { '*.ts': rule } } };
     const first = buildRules(config);
@@ -272,6 +273,15 @@ describe('turbopack rules that the user already wrote', () => {
     expect(Object.keys(last)[0]).toBe('*.ts');
   });
 
+  test('adds a rule before a rule that gives a new name', () => {
+    const rule = { as: '*.js', loaders: ['a'] };
+    const rules = buildRules({ turbopack: { rules: { '*.ts': rule } } });
+
+    expect(rules['*.ts']).toEqual(rule);
+    expect(rules['*.{ts}']).toEqual({ loaders: [stylexLoader()] });
+    expect(Object.keys(rules).at(-1)).toBe('*.ts');
+  });
+
   // The rule of a different glob must not run between StyleX and its side.
   test.each([
     { globs: ['src/*.js', '*.js'], first: false, last: true },
@@ -280,6 +290,7 @@ describe('turbopack rules that the user already wrote', () => {
     { globs: ['*.js', '*.{js,jsx}'], first: true, last: false },
     // These globs cannot match a `.js` file.
     { globs: ['*.svg', '*.js', '*.ts'], first: true, last: true },
+    { globs: ['*.{ts,tsx}', '*.js', '*.{svg,png}'], first: true, last: true },
   ])('puts StyleX in the rule for *.js of $globs only if its place is correct', expected => {
     const rules = Object.fromEntries(expected.globs.map(glob => [glob, userRule]));
 
@@ -333,8 +344,10 @@ describe('turbopack rules that the user already wrote', () => {
 
     test.each<[string, TurbopackRuleConfigCollection]>([
       ['*.svg', typed],
-      // Turbopack matches the new name again, which gets to the StyleX rule.
-      ['src/*.ts', { as: '*.js', loaders: ['a'] }],
+      ['*.{svg,png}', typed],
+      ['*.svg', JSON.parse('false')],
+      // A second item, for scripts only, would also apply to the new name.
+      ['src/*', { as: '*.js', loaders: ['a'] }],
       // These two do not give a new name.
       ['src/*.ts', { as: '*', loaders: ['a'] }],
       ['src/*.ts', { as: '*.txt' }],
@@ -342,13 +355,25 @@ describe('turbopack rules that the user already wrote', () => {
       expect(lastRules({ [glob]: rule })[glob]).toEqual(rule);
     });
 
-    test('gets the loader if the new name is not a script', () => {
-      const rule = { as: '*.txt', loaders: ['a'] };
-
-      expect(lastRules({ 'src/*.ts': rule })['src/*.ts']).toEqual({
-        ...rule,
+    // StyleX makes the names of variables from the path, so it must read the module before
+    // the module has its new name.
+    test.each([
+      ['src/*.ts', '*.txt'],
+      ['src/*.ts', '*.js'],
+      ['src/*.{ts,tsx}', '*.js'],
+      ['src/*.ts', 'generated/*'],
+    ])('gets the loader for %s with the new name %s', (glob, as) => {
+      expect(lastRules({ [glob]: { as, loaders: ['a'] } })[glob]).toEqual({
+        as,
         loaders: [stylexLoader(), 'a'],
       });
+    });
+
+    test('gets no second rule if the loader always runs before the new name', () => {
+      const rules = lastRules({ '*.ts': { as: '*.js', loaders: ['a'] } });
+
+      expect(rules['*.ts']).toEqual({ as: '*.js', loaders: [stylexLoader(), 'a'] });
+      expect(rules).not.toHaveProperty('*.{ts}');
     });
 
     test('does not change when StyleX runs first', () => {
@@ -410,6 +435,8 @@ describe('a config that the plugin already changed', () => {
             '*.mts': [conditional, { ...conditional, ...typed }],
             '*': [typed, conditional],
             '*.cjs': conditional,
+            '*.tsx': { as: '*.js', loaders: ['a'] },
+            'src/*.{ts,tsx}': { ...conditional, as: '*.js' },
           },
         },
       });

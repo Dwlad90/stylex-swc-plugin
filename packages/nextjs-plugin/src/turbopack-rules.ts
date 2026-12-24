@@ -52,8 +52,9 @@ const isStyleXLoader = (loader: TurbopackLoaderItem): boolean =>
 const toRuleItem = (item: TurbopackLoaderItem | TurbopackRuleConfigItem): TurbopackRuleConfigItem =>
   typeof item === 'string' || 'loader' in item ? { loaders: [item] } : item;
 
+/** Next.js 15 also accepts the value `false`, which means no rule. */
 const toRuleItems = (rule: TurbopackRuleConfigCollection): TurbopackRuleConfigItem[] =>
-  [rule].flat().map(toRuleItem);
+  [rule].flat().filter(Boolean).map(toRuleItem);
 
 const hasStyleXLoader = ({ loaders }: TurbopackRuleConfigItem): boolean =>
   loaders?.some(isStyleXLoader) ?? false;
@@ -63,25 +64,28 @@ const alwaysRunsStyleX = (rule: TurbopackRuleConfigCollection | undefined): bool
   rule !== undefined &&
   toRuleItems(rule).some(item => item.condition === undefined && hasStyleXLoader(item));
 
-/** The extension of each file that a glob matches, or `undefined` if it can match more than one. */
-const extensionOf = (glob: string): string | undefined => /\.(\w+)$/.exec(glob)?.[1];
+/**
+ * The extensions of the files that a glob matches, for a glob such as `*.ts` or
+ * `*.{ts,tsx}`. The result is `undefined` for a glob that can match any extension.
+ */
+const extensionsOf = (glob: string): string[] | undefined =>
+  /\.(?:\w+|\{[\w,]+\})$/.exec(glob)?.[0].match(/\w+/g) ?? undefined;
 
-const isTransformable = (extension: string | undefined): boolean =>
-  extension !== undefined && INCLUDE_EXTENSIONS.some(included => included === extension);
+const isTransformable = (extension: string): boolean =>
+  INCLUDE_EXTENSIONS.some(included => included === extension);
+
+/** Tells whether a rule makes a new module. Turbopack ignores `as` without a loader. */
+const givesNewName = ({ loaders = [], as = '*' }: TurbopackRuleConfigItem): boolean =>
+  loaders.length > 0 && as !== '*';
 
 /**
  * Tells whether a module that matches this item can miss a StyleX rule at the
- * end. A `type` stops the rules after it. An `as` makes a new module, which
- * Turbopack matches again: a new name that StyleX transforms gets to the StyleX
- * rule, and a different one does not. Turbopack ignores `as` without a loader.
+ * end. A `type` stops the rules after it. With a new name, that rule gets a
+ * different module. This is too late for a token file, because StyleX makes the
+ * names of the variables from the path that the user wrote.
  */
-function missesLaterRules({ loaders = [], type, as = '*' }: TurbopackRuleConfigItem): boolean {
-  if (loaders.length === 0 || as === '*') {
-    return type !== undefined;
-  }
-
-  return !as.endsWith('*') && !isTransformable(extensionOf(as));
-}
+const missesLaterRules = (item: TurbopackRuleConfigItem): boolean =>
+  givesNewName(item) || item.type !== undefined;
 
 /**
  * Puts a StyleX rule before or after all rules of the user.
@@ -146,11 +150,11 @@ export function addStyleXLoader(
     glob: string,
     rule: TurbopackRuleConfigCollection
   ): TurbopackRuleConfigCollection => {
-    const extension = extensionOf(glob);
+    const extensions = extensionsOf(glob);
     const items = toRuleItems(rule);
 
     if (
-      (extension !== undefined && !isTransformable(extension)) ||
+      extensions?.some(isTransformable) === false ||
       items.some(hasStyleXLoader) ||
       !items.some(missesLaterRules)
     ) {
@@ -162,12 +166,12 @@ export function addStyleXLoader(
         return [item];
       }
 
-      if (extension !== undefined) {
+      if (extensions?.every(isTransformable)) {
         return [withLoader(item)];
       }
 
       // The two items below would both apply to a module with a new name.
-      if (item.type === undefined) {
+      if (givesNewName(item)) {
         return [item];
       }
 
@@ -217,7 +221,7 @@ export function addStyleXLoader(
 
     const sameSide = runsLast ? entries.slice(index + 1) : entries.slice(0, index);
 
-    if (sameSide.some(([glob]) => [undefined, extension].includes(extensionOf(glob)))) {
+    if (sameSide.some(([glob]) => extensionsOf(glob)?.includes(extension) ?? true)) {
       return undefined;
     }
 

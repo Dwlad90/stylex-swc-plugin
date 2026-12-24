@@ -34,6 +34,7 @@ export default (loaderOrder: 'first' | 'last'): NextConfig =>
           ],
           'typed.*': { loaders: [countingLoader('user')], type: 'typescript' },
           'renamed.*': { loaders: [countingLoader('user-a')], as: '*.js' },
+          '*.stylex.tsx': { loaders: [countingLoader('user-a')], as: '*.js' },
         },
       },
     })

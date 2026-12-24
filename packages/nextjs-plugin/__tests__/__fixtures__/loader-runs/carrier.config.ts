@@ -7,6 +7,8 @@ export default (phase: string): NextConfig =>
   countStyleXRuns(
     withStyleX({
       cssExtraction: 'carrier',
+      // This project has no stylesheet. Only the runs of the loaders are the subject.
+      missingStyles: 'warn',
       stylexImports: [{ from: '@acme/design.system', as: 'acmeStyles' }],
       rsOptions: { dev: false, runtimeInjection: false },
     })({

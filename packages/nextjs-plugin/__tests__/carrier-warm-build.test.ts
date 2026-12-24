@@ -135,16 +135,7 @@ const STEPS: Step[] = [
     deletesMemo: true,
     marks: [1, 3, 4, 7, 8, 9, 10],
     width: 900,
-    compiled: [],
-  },
-  {
-    name: 'one style is edited, and the compile memo is empty',
-    change: projectDir => {
-      writeFiles(projectDir, { 'modules/edited.js': styled(41) });
-    },
-    marks: [1, 3, 7, 8, 9, 10, 41],
-    width: 900,
-    // Turbopack has the other JavaScript, but the rules are only in the compile memo.
+    // The memo is also the record for the check of missing styles, so each loader runs again.
     compiled: [
       '_app.js',
       'constants.stylex.js',
@@ -157,6 +148,15 @@ const STEPS: Step[] = [
       'shared.js',
       ...MANY.map(index => `m${index}.js`),
     ].sort(),
+  },
+  {
+    name: 'one style is edited after the compile memo is complete again',
+    change: projectDir => {
+      writeFiles(projectDir, { 'modules/edited.js': styled(41) });
+    },
+    marks: [1, 3, 7, 8, 9, 10, 41],
+    width: 900,
+    compiled: ['edited.js'],
   },
 ];
 

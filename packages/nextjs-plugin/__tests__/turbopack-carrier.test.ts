@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import type * as CarrierSetup from '@stylexswc/turbopack-plugin/carrier-setup';
 import {
   PHASE_DEVELOPMENT_SERVER,
   PHASE_INFO,
@@ -44,6 +45,14 @@ interface Manifest {
 const nextPackage = vi.hoisted(() => ({ version: '16.4.0' }));
 
 vi.mock('next/package.json', () => ({ default: nextPackage }));
+
+/** The build tests run the real check. */
+const findMissingStyles = vi.hoisted(() => vi.fn<(typeof CarrierSetup)['findMissingStyles']>());
+
+vi.mock('@stylexswc/turbopack-plugin/carrier-setup', async importOriginal => ({
+  ...(await importOriginal<typeof CarrierSetup>()),
+  findMissingStyles,
+}));
 
 /** Reads the version from the manifest of an installed package. */
 const versionOf = (name: string): string =>
@@ -265,6 +274,7 @@ describe('the loader options of the carrier setup', () => {
       stylexImports: ['design-system'],
       transport: 'graph',
       distDir: path.join(projectDir, '.next'),
+      memoId: expect.stringMatching(/^[\w-]{36}$/) as string,
       pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
       compilerVersion: versionOf('@stylexswc/rs-compiler'),
     });
@@ -548,13 +558,14 @@ test('cleanBeforeBuild removes the saved results before a build only', () => {
 
   carrierConfig({}, nextConfig);
   carrierConfig({ cleanBeforeBuild: true }, nextConfig, PHASE_DEVELOPMENT_SERVER);
-  expect(readdirSync(memo)).toEqual(['entry.json']);
+  expect(readdirSync(memo)).toEqual(['entry.json', 'id']);
 
   carrierConfig({ cleanBeforeBuild: true }, nextConfig);
-  expect(existsSync(memo)).toBe(false);
+  expect(readdirSync(memo)).toEqual(['id']);
   expect(existsSync(other)).toBe(true);
   // A dev server can run during the build, and it needs these files.
   expect(existsSync(ledgerOfDev)).toBe(true);
+  rmSync(path.join(projectDir, 'out', 'cache', 'stylexswc'), { recursive: true });
   // The directory is absent now, and that is not an error.
   expect(() => carrierConfig({ cleanBeforeBuild: true }, nextConfig)).not.toThrow();
 });
@@ -563,7 +574,7 @@ describe('the generated files of dev', () => {
   test('are not in a project that is built', () => {
     carrierConfig();
 
-    expect(readdirSync(projectDir)).toEqual(['carrier.css']);
+    expect(readdirSync(projectDir).sort()).toEqual(['.next', 'carrier.css']);
   });
 
   test('give an error that names the project when they cannot be written', () => {
@@ -587,19 +598,128 @@ describe('the generated files of dev', () => {
   test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'give the same error for a project that is read-only',
     () => {
+      mkdirSync(path.join(projectDir, '.next'));
       chmodSync(projectDir, 0o555);
 
       try {
         expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).toThrow(
           `cannot write to ${projectDir} or to`
         );
-        // A build writes no file into the project.
+        // A build writes only into the output directory.
         expect(() => carrierConfig()).not.toThrow();
       } finally {
         chmodSync(projectDir, 0o755);
       }
     }
   );
+});
+
+describe('the check for missing styles', () => {
+  const memoOf = (distDir: string): string =>
+    path.join(projectDir, distDir, 'cache', 'stylexswc', 'compile');
+
+  const outputDir = (): string => path.join(projectDir, '.next');
+
+  /** Runs the hook of a build in which the styles of these modules are missing. */
+  const check = async (
+    options: CarrierOptions = {},
+    nextConfig: NextConfig = {},
+    files: string[] = ['card.js'],
+    hasCarrier = true
+  ): Promise<void> => {
+    findMissingStyles.mockReturnValue(
+      files.length === 0
+        ? undefined
+        : { hasCarrier, files: files.map(file => path.join(projectDir, file)) }
+    );
+
+    await carrierConfig(options, nextConfig).compiler?.runAfterProductionCompile?.({
+      projectDir,
+      distDir: outputDir(),
+    });
+  };
+
+  test('is only in a build with the carrier setup', () => {
+    expect(carrierConfig()).toHaveProperty('compiler.runAfterProductionCompile');
+    expect(carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).not.toHaveProperty('compiler');
+    expect(withStyleX()({})).not.toHaveProperty('compiler');
+  });
+
+  test('names the module and the remedy', async () => {
+    await expect(check()).rejects.toThrow(/ {2}- card\.js\n.*extractionRoots.*extractionPackages/s);
+  });
+
+  test('passes when no style is missing, and reads the directories of the build', async () => {
+    await check({}, {}, []);
+
+    expect(findMissingStyles).toHaveBeenCalledWith({
+      stateDir: outputDir(),
+      outputDir: outputDir(),
+    });
+  });
+
+  test.each([
+    [{}, "Import '@stylexswc/turbopack-plugin/stylex.css'"],
+    [{ carrierCss: './carrier.css' }, 'Import the carrierCss file ./carrier.css'],
+  ])('names the stylesheet that no module imports', async (options, text) => {
+    await expect(check(options, {}, ['card.js'], false)).rejects.toThrow(text);
+  });
+
+  test('names a part of a long list', async () => {
+    const files = Array.from({ length: 25 }, (_value, index) => `m${index}.js`);
+
+    await expect(check({}, {}, files)).rejects.toThrow(
+      /(?: {2}- m\d+\.js\n){20} {2}- and 5 more\n/
+    );
+  });
+
+  test('runs before the hook of the user, and keeps the other options', async () => {
+    const userHook = vi.fn(() => Promise.resolve());
+    const compiler = { removeConsole: true, runAfterProductionCompile: userHook };
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+    expect(carrierConfig({}, { compiler }).compiler).toMatchObject({ removeConsole: true });
+    await expect(check({}, { compiler })).rejects.toThrow('card.js');
+    expect(userHook).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+
+    await check({ missingStyles: 'warn' }, { compiler });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('card.js'));
+    expect(userHook).toHaveBeenCalledExactlyOnceWith({
+      projectDir,
+      distDir: path.join(projectDir, '.next'),
+    });
+  });
+
+  test('gives the error of the hook of the user', async () => {
+    const compiler = { runAfterProductionCompile: () => Promise.reject(new Error('upload')) };
+
+    vi.spyOn(console, 'warn').mockReturnValue();
+    await expect(check({ missingStyles: 'warn' }, { compiler })).rejects.toThrow('upload');
+  });
+
+  test('gives the loaders the same id in each build, and a new one for a new memo', () => {
+    const idOf = (config: NextConfig): unknown =>
+      (loaderOptions(config) as { memoId?: string }).memoId;
+    const first = idOf(carrierConfig());
+
+    expect(idOf(carrierConfig())).toBe(first);
+
+    writeFileSync(path.join(memoOf('.next'), 'id'), '');
+    const second = idOf(carrierConfig());
+
+    expect(second).toMatch(/^[\w-]{36}$/);
+    expect(second).not.toBe(first);
+    expect(idOf(carrierConfig({ cleanBeforeBuild: true }))).not.toBe(second);
+  });
+
+  // Next.js builds in `.next` and deletes the custom directory when it exports.
+  test("uses .next for output: 'export' with a custom output directory", () => {
+    const config = carrierConfig({}, { output: 'export', distDir: 'public-site' });
+
+    expect(loaderOptions(config)).toMatchObject({ distDir: path.join(projectDir, '.next') });
+    expect(existsSync(path.join(projectDir, 'public-site'))).toBe(false);
+  });
 });
 
 test('a build on Windows stops with an error, and dev does not', () => {

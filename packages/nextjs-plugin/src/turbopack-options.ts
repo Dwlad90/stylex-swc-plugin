@@ -8,6 +8,7 @@ import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-optio
 import {
   clearCompileMemo,
   listGraphRoots,
+  openCompileMemo,
   openLedger,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { CarrierLoaderOptions } from '@stylexswc/turbopack-plugin/carrier-setup';
@@ -47,7 +48,8 @@ export type StyleXTurbopackOptions = Omit<
   /**
    * The names of packages whose StyleX goes into the sheet, in addition to
    * `transpilePackages`. The packages that they import are not included. The build
-   * gives a warning if an imported file of a different package has styles.
+   * gives a warning if an imported file of a different package has styles. If a page uses
+   * these styles, `missingStyles` selects an error or a warning.
    */
   extractionPackages?: string[];
   /**
@@ -61,6 +63,16 @@ export type StyleXTurbopackOptions = Omit<
    * the directory `(group)`, write `*`, because the parentheses are a pattern.
    */
   extractionRoots?: string[];
+  /**
+   * What a build does if a page uses a style that no stylesheet has. This occurs if the
+   * plugin does not find a module, or if no module imports the carrier stylesheet.
+   *
+   * - `'error'`: the build fails with a message that gives the cause.
+   * - `'warn'`: the build only writes the message.
+   *
+   * @default 'error'
+   */
+  missingStyles?: 'error' | 'warn';
   /**
    * Deletes the saved state of this plugin before a build. It keeps the state of
    * `next dev`, because a dev server can run at the same time and would lose its styles.
@@ -87,7 +99,7 @@ function isSupportedNextVersion(version: string): boolean {
 }
 
 /** The stylesheet that gets the CSS if the user names no other one. */
-const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
+export const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
 
 const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
 
@@ -136,6 +148,14 @@ function resolveCarrier(carrierCss: string | undefined): string {
   return realpathSync(carrierPath);
 }
 
+/**
+ * The directory where a build writes its output. With `output: 'export'`, Next.js always
+ * builds in `.next`. A custom `distDir` is then for the exported files, and Next.js deletes
+ * that directory in each build.
+ */
+const buildDirectoryOf = ({ output, distDir = '.next' }: NextConfig): string =>
+  path.resolve(output === 'export' ? '.next' : distDir);
+
 /** Writes generated files into the directories. An error names all of them. */
 function generate<T>(directories: readonly string[], write: () => T): T {
   try {
@@ -160,6 +180,8 @@ export interface CarrierSetup {
   moduleLoader: Partial<StyleXTurbopackLoaderOptions>;
   /** For the loader of the carrier stylesheet. */
   carrierLoader: CarrierLoaderOptions;
+  /** Where Next.js writes the output of a build. Absent in dev. */
+  buildDir?: string;
 }
 
 /**
@@ -193,7 +215,6 @@ export function resolveCarrierSetup(
     dev: !isBuild(phase),
   };
   const projectDir = process.cwd();
-  const outputDir = path.resolve(nextConfig.distDir ?? '.next');
   const versions = {
     pluginVersion: versionOf('@stylexswc/turbopack-plugin'),
     compilerVersion: versionOf('@stylexswc/rs-compiler'),
@@ -208,7 +229,7 @@ export function resolveCarrierSetup(
   if (!isBuild(phase)) {
     // Next.js has the output and the cache of dev here. The two caches are thus deleted
     // together, and a build does not replace the saved results of dev.
-    const distDir = path.join(outputDir, 'dev');
+    const distDir = path.join(path.resolve(nextConfig.distDir ?? '.next'), 'dev');
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
@@ -218,11 +239,18 @@ export function resolveCarrierSetup(
     return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };
   }
 
+  const distDir = buildDirectoryOf(nextConfig);
+
   if (cleanBeforeBuild) {
-    clearCompileMemo(outputDir);
+    clearCompileMemo(distDir);
   }
 
-  const moduleLoader = { ...sharedLoader, transport: 'graph' as const, distDir: outputDir };
+  const moduleLoader = {
+    ...sharedLoader,
+    transport: 'graph' as const,
+    distDir,
+    memoId: generate([distDir], () => openCompileMemo(distDir)),
+  };
   const { files: roots, unusedGlobs } = listGraphRoots({
     projectDir,
     pageExtensions: nextConfig.pageExtensions,
@@ -231,6 +259,7 @@ export function resolveCarrierSetup(
 
   return {
     moduleLoader,
+    buildDir: distDir,
     carrierLoader: {
       ...carrier,
       moduleLoader,

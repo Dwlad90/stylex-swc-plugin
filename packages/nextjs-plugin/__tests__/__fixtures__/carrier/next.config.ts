@@ -18,6 +18,10 @@ export interface Settings {
   extractionPackages?: string[];
   extractionRoots?: string[];
   loaderRuntime?: 'forceWorkerThreads';
+  missingStyles?: StyleXTurbopackOptions['missingStyles'];
+  /** The output directory of the user. */
+  distDir?: string;
+  output?: 'export';
   pageExtensions?: string[];
   propertyValidationMode?: 'silent' | 'warn';
   resolveAlias?: Record<string, string>;
@@ -52,6 +56,8 @@ const nextConfig: NextConfig = {
     turbopackPluginRuntimeStrategy: settings.loaderRuntime,
   },
   cacheComponents: settings.cacheComponents,
+  distDir: settings.distDir,
+  output: settings.output,
   pageExtensions: settings.pageExtensions,
   transpilePackages: settings.transpilePackages,
   typescript: { ignoreBuildErrors: true },
@@ -84,4 +90,5 @@ export default settings.bundler === 'webpack'
       cleanBeforeBuild: settings.cleanBeforeBuild,
       extractionPackages: settings.extractionPackages,
       extractionRoots: settings.extractionRoots,
+      missingStyles: settings.missingStyles,
     })(nextConfig);

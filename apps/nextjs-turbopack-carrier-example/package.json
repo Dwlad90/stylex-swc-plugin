@@ -1,0 +1,36 @@
+{
+  "name": "@stylexswc/next-turbopack-carrier-example",
+  "version": "0.20.3-rc.1",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "clean": "rimraf .next",
+    "dev": "next dev",
+    "next:lint": "next lint",
+    "prebuild": "pnpm run clean",
+    "predev": "pnpm run clean",
+    "prestart": "pnpm run build",
+    "serve": "next start --port 3022",
+    "start": "next start",
+    "test:visual": "playwright test"
+  },
+  "dependencies": {
+    "@stylexjs/open-props": "catalog:runtime",
+    "@stylexjs/stylex": "catalog:runtime",
+    "@stylexswc/design-system": "catalog:internal",
+    "@stylexswc/nextjs-plugin": "catalog:internal",
+    "next": "catalog:frameworks",
+    "react": "catalog:frameworks",
+    "react-dom": "catalog:frameworks"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:testing",
+    "@stylexswc/playwright": "catalog:internal",
+    "@stylexswc/turbopack-plugin": "catalog:internal",
+    "@types/node": "catalog:types",
+    "@types/react": "catalog:types",
+    "@types/react-dom": "catalog:types",
+    "rimraf": "catalog:tooling",
+    "typescript": "catalog:types"
+  }
+}

@@ -31,8 +31,7 @@ export interface CompileOptions extends LoaderVersions {
   readonly rsOptions?: LoaderCompilerOptions;
   /**
    * A hash of the file of each SWC plugin in `rsOptions`. The file can change and keep its
-   * path, and the results of the old one are then not correct. Only the carrier setup gives
-   * it. Absent if a file was not found.
+   * path, and the results of the old one are then not correct. Absent if a file was not found.
    */
   readonly swcPluginHashes?: readonly string[];
 }

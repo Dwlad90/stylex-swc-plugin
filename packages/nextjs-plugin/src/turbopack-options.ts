@@ -101,8 +101,8 @@ export type StyleXTurbopackOptions = Omit<
 const MINIMUM_NEXT_VERSION = '16.4.6';
 
 /**
- * Loads the part of the Turbopack plugin that only the carrier setup needs. A project with
- * the PostCSS setup, also in `next start`, then does not load it.
+ * Loads the part of the Turbopack plugin that the carrier setup and the SWC plugins need. A
+ * different project, also in `next start`, then does not load it.
  */
 export const loadCarrierSetup = (): typeof CarrierSetupModule =>
   // oxlint-disable-next-line typescript/no-require-imports

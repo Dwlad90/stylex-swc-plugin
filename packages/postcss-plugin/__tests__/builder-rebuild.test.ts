@@ -151,4 +151,23 @@ describe('PostCSS builder file results', () => {
     fs.unlinkSync(file);
     expect(await build()).toBe('');
   });
+
+  // The Next.js plugin changes this file when the file of a plugin changes.
+  test('watches the record of the SWC plugins, if there is one', () => {
+    const builder = createBuilder();
+    const record = path.join(cwd, '.stylexswc', 'swc-plugins');
+    const watchedWith = (swcPlugins?: [string, Record<string, unknown>][]) => {
+      builder.configure({ cwd, include: ['*.js'], rsOptions: { swcPlugins } });
+
+      return builder.getDependencies().filter(dependency => dependency?.type === 'dependency');
+    };
+
+    expect(watchedWith([['a-plugin', {}]])).toEqual([]);
+
+    fs.mkdirSync(path.dirname(record));
+    fs.writeFileSync(record, 'hash');
+    expect(watchedWith([['a-plugin', {}]])).toEqual([{ type: 'dependency', file: record }]);
+    expect(watchedWith()).toEqual([]);
+    expect(watchedWith([])).toEqual([]);
+  });
 });

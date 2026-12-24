@@ -4,6 +4,7 @@ import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import { selectionPattern, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
 import { escapeRegExp, writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
+import type { StyleXOptions } from '@stylexswc/rs-compiler';
 import {
   PHASE_DEVELOPMENT_SERVER,
   PHASE_INFO,
@@ -18,7 +19,7 @@ import type {
 } from 'next/dist/server/config-shared';
 
 import { checkStylesAfterCompile } from './missing-styles';
-import { PLUGIN_NAME, resolveCarrierSetup } from './turbopack-options';
+import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
   CARRIER_SETUP_LOADERS,
@@ -84,13 +85,40 @@ const createStyleXLoader = (serializedOptions: string, loader: string): Turbopac
   options: JSON.parse(serializedOptions) as TurbopackLoaderOptions,
 });
 
+/**
+ * Gives the hashes of the SWC plugins to the loader, and also to the PostCSS plugin. Turbopack
+ * keeps the result of each, and the two results must come from one version of a plugin.
+ */
+function watchSwcPlugins(plugins: StyleXOptions['swcPlugins']): string[] | undefined {
+  // Without a plugin, this setup does not load the modules of the carrier setup.
+  if (!plugins?.length) {
+    return undefined;
+  }
+
+  const { hashSwcPlugins, recordSwcPlugins } = loadCarrierSetup();
+  const projectDir = process.cwd();
+  const hashes = hashSwcPlugins(plugins, projectDir);
+
+  if (hashes !== undefined) {
+    recordSwcPlugins(hashes, projectDir);
+  }
+
+  return hashes;
+}
+
 /** The setup in which `@stylexswc/postcss-plugin` makes the stylesheet. */
 const withPostcssSetup =
   ({ rsOptions, stylexImports, loaderOrder = 'first' }: StyleXTurbopackOptions) =>
   (nextConfig: NextConfig = {}): NextConfig => {
+    const swcPluginHashes = watchSwcPlugins(rsOptions?.swcPlugins);
+
     // Only the options that the loader reads. Turbopack runs each loader again
     // when its options change, so a different option must not be here.
-    const serializedOptions = serializeLoaderOptions({ rsOptions, stylexImports });
+    const serializedOptions = serializeLoaderOptions({
+      rsOptions,
+      stylexImports,
+      swcPluginHashes,
+    });
 
     return {
       ...nextConfig,

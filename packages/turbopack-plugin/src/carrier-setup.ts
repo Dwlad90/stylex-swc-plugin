@@ -10,4 +10,4 @@ export { findMissingStyles } from './missing-styles';
 export type { MissingStyles } from './missing-styles';
 export { openLedger } from './rule-ledger';
 export type { GraphLoaderOptions, LedgerLoaderOptions } from './types';
-export { hashSwcPlugins, loaderVersions } from './versions';
+export { hashSwcPlugins, loaderVersions, recordSwcPlugins } from './versions';

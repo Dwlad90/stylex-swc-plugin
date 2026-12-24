@@ -308,7 +308,8 @@ How it works:
 
 1. **Plugin execution phase**: if `swcPlugins` are provided, the source code is
    first transformed using `@swc/core`'s `transformSync` with the specified WASM
-   plugins
+   plugins. This phase removes the TypeScript types and keeps the JSX, which your
+   bundler compiles later
 2. **StyleX transformation phase**: the plugin-transformed code is then passed
    to the StyleX compiler
 

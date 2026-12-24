@@ -248,6 +248,7 @@ export function transform(
       inputSourceMap,
       jsc: {
         parser: { syntax: 'typescript', tsx: admitsJsx(filename) },
+        // A newer target does not keep a `using` declaration: SWC lowers it for each target.
         target: 'es2022',
         // This pass must change only what the plugins change. By default, SWC also compiles
         // JSX to `React.createElement`, but most modules do not import `React`. With the JSX
@@ -256,7 +257,8 @@ export function transform(
           react: { runtime: 'preserve' },
           verbatimModuleSyntax: JAVASCRIPT_MODULE.test(filename),
         },
-        experimental: { plugins: options.swcPlugins },
+        // Without the attributes, `import data from './data.json'` fails in Node.js.
+        experimental: { plugins: options.swcPlugins, keepImportAttributes: true },
       },
     });
     transformedCode = result.code;

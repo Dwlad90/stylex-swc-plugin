@@ -6,10 +6,10 @@
 // `file_syntax`), the bare `.ts` name included: `Path::extension` reads it as a
 // hidden file with no extension, so both sides keep JSX for it.
 //
-// No wasm plugin is installed to run the pre-pass for real, and one would pin
-// this suite to an ABI. A stand-in takes the place of `@swc/core` in Node's
+// Most cases need no plugin. A stand-in takes the place of `@swc/core` in Node's
 // require cache, which `dist/index.js` reads it from. It records the options, and
-// then runs the real `@swc/core` without the plugins.
+// then runs the real `@swc/core` without the plugins. The last cases run a real
+// plugin.
 import { createRequire } from 'node:module';
 
 import { describe, expect, test } from 'vitest';
@@ -69,7 +69,7 @@ describe('the swcPlugins pre-pass', () => {
   };
 
   interface PrePassOptions {
-    jsc: { parser: unknown; experimental?: unknown };
+    jsc: { parser: unknown; experimental?: { plugins?: unknown } };
   }
 
   const realSwc = require(swcCore) as {
@@ -85,8 +85,8 @@ describe('the swcPlugins pre-pass', () => {
     const standIn = {
       transformSync(code: string, options: PrePassOptions) {
         handed.push(options);
-        const { experimental: _plugins, ...jsc } = options.jsc;
-        return realSwc.transformSync(code, { ...options, jsc });
+        const { plugins: _plugins, ...experimental } = options.jsc.experimental ?? {};
+        return realSwc.transformSync(code, { ...options, jsc: { ...options.jsc, experimental } });
       },
     };
     const previous = require.cache[swcCore];
@@ -156,6 +156,22 @@ export const App = ({ label }) => <><div {...stylex.props(styles.root)}>{label}<
     );
   });
 
+  test.each(['/abs/path/data.js', '/abs/path/data.ts', '/abs/path/data.tsx'])(
+    'keeps the import attributes of %s',
+    filename => {
+      const source = `import data from './data.json' with { type: 'json' };
+export { a } from './a.json' with { type: 'json' };
+export * from './b.css' with { type: 'css' };
+export const load = () => import('./c.json', { with: { type: 'json' } });
+export default data;
+`;
+      const { code } = transform(filename, source, COMPILER_OPTIONS);
+
+      expect(code.match(/type: ['"](?:json|css)['"]/g)).toHaveLength(4);
+      expect(transformWithPlugins(filename, source).code).toBe(code);
+    }
+  );
+
   test('keeps no import of a type in a TypeScript module', () => {
     const source =
       "import { Label } from './types';\ninterface Props { label: Label }\nexport { Props };\nexport const App = (props: Props) => <p>{props.label}</p>;\n";
@@ -164,5 +180,52 @@ export const App = ({ label }) => <><div {...stylex.props(styles.root)}>{label}<
     expect(code).toContain('<p>');
     expect(code).not.toContain('Label');
     expect(code).not.toContain('Props');
+  });
+
+  describe('with a real plugin', () => {
+    const removeConsole = require.resolve('@swc/plugin-remove-console');
+    const source = `import React from 'react';
+import * as stylex from '@stylexjs/stylex';
+import data from './data.json' with { type: 'json' };
+const styles = stylex.create({ root: { color: 'red' } });
+export const App = () => { console.log(React); return <div {...stylex.props(styles.root)}>{data.label}</div>; };
+`;
+
+    test.each(['/abs/path/App.jsx', '/abs/path/App.tsx'])(
+      'applies the plugin to %s, and then StyleX',
+      filename => {
+        const result = transform(filename, source, {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [[removeConsole, {}]],
+        });
+
+        expect(result.code).not.toContain('console.log');
+        expect(result.code).toContain('<div');
+        expect(result.code).toMatch(/with \{\s*type: ['"]json['"]\s*\}/);
+        expect(result.metadata.stylex).toHaveLength(1);
+        expect(result.metadata.stylex).toStrictEqual(
+          transform(filename, source, COMPILER_OPTIONS).metadata.stylex
+        );
+      }
+    );
+
+    test('gives the configuration to the plugin', () => {
+      const { code } = transform('/abs/path/log.js', "console.log('a'); console.error('b');", {
+        ...COMPILER_OPTIONS,
+        swcPlugins: [[removeConsole, { exclude: ['error'] }]],
+      });
+
+      expect(code).not.toContain('console.log');
+      expect(code).toContain('console.error');
+    });
+
+    test('reports a plugin that does not exist', () => {
+      expect(() =>
+        transform('/abs/path/log.js', source, {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [['/abs/path/absent.wasm', {}]],
+        })
+      ).toThrow(/plugin/);
+    });
   });
 });

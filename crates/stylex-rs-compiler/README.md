@@ -319,6 +319,12 @@ Each entry in `swcPlugins` is a tuple of:
   (`/path/to/plugin.wasm`) or an npm package name (`@swc/plugin-emotion`)
 - **Plugin config** (object): plugin-specific configuration options
 
+`swcPlugins` needs `@swc/core` 1.13.5 or later. A plugin can need a later
+version: see the documentation of the plugin.
+
+SWC changes a `using` declaration to a `try` statement in the first phase. No SWC
+option prevents this change.
+
 ## Configuration Options
 
 The compiler accepts the standard StyleX options (`dev`, `debug`,
@@ -574,9 +580,10 @@ const options = { maxEvaluationDepth: 256 };
 > because it is unwrapped before evaluation. So raise it by measuring the input
 > that was refused, not by counting brackets in it.
 
-You can also set this ceiling with the `STYLEX_MAX_EVALUATION_DEPTH`
-environment variable. See [the three
-ceilings](#the-three-ceilings-share-a-precedence).
+Each of the three ceilings also has an environment variable:
+`STYLEX_MAX_EVALUATION_DEPTH`, `STYLEX_MAX_FOLDED_CHARACTERS` and
+`STYLEX_MAX_FOLDED_ENTRIES`. The option has precedence over the variable, and
+the variable has precedence over the default.
 
 The maximum value is `8192`. The compiler refuses a larger value, and does not
 clamp it. The compiler reserves stack memory for the depth that you ask for.
@@ -691,6 +698,12 @@ Resolution of the `exports` field in `package.json` is only partially supported.
 If you hit a problem, please open an
 [issue](https://github.com/Dwlad90/stylex-swc-plugin/issues/new) with a
 reproduction link.
+
+In a TypeScript file, the compiler removes an import that no value uses, and it
+keeps the JSX. Thus it also removes `import React from 'react'` when only the JSX
+needs it. The same is true for the import of a `@jsx` pragma. The automatic JSX
+runtime does not need such an import. If your bundler uses the classic runtime,
+write the component in a `.jsx` file, or use the imported name in the code.
 
 ## Documentation
 

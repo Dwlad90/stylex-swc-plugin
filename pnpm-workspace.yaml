@@ -127,6 +127,7 @@ catalogs:
     '@rspack/core': '^2.3.1'
     '@rspack/dev-server': '^2.2.2'
     '@swc/core': '^1.16.22'
+    '@swc/plugin-remove-console': '^18.0.7'
     '@vitejs/plugin-react': '^6.2.1'
     '@vitejs/plugin-react-swc': '^4.3.3'
     '@vitejs/plugin-vue': '^6.0.10'

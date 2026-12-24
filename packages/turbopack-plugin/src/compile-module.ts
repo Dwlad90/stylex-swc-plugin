@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { StyleXOptions, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
-import { memoizeCompile } from './compile-memo';
+import { memoizeCompile, recordRules } from './compile-memo';
 import { nearestPackageOf, packageOf } from './package-of';
 import { COMPILER_RESOLVE_OPTIONS, canRead, resolveImports } from './resolve-imports';
 import type { ResolvedImport } from './resolve-imports';
@@ -107,6 +107,11 @@ export async function compileModule(
 
   if (transport === undefined || distDir === undefined || !canBeSaved(options)) {
     const result = compile(sourceMap);
+
+    if (transport === 'graph' && distDir !== undefined) {
+      recordRules(distDir, { file: resourcePath, rules: result.metadata.stylex ?? [] });
+    }
+
     const tokenImports =
       transport === undefined ? [] : await resolveTokenFiles(loader, options, result.imports);
 

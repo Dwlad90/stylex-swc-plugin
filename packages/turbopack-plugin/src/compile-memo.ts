@@ -2,19 +2,29 @@
  * The compile memo: compile results on disk, so that all loaders and all their
  * processes compile a module one time.
  *
- * It is an optimization only. If the disk refuses a read or a write, the loader
- * compiles the module itself.
+ * If the disk refuses a read or a write, the loader compiles the module itself.
+ *
+ * The memo is also the record of the modules that a build compiled. The check for missing
+ * styles reads it after the build.
  */
 
-import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
+import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 
 import { fileStateOf, readIfPresent } from './file-state';
-import { stateDirectory, writeFileAtomic } from './generated-files';
+import { stateDirectory, writeFileAtomic, writeGeneratedFile } from './generated-files';
 
 /**
  * The longest time that a loader waits for a process that runs. A compile takes some
@@ -27,6 +37,8 @@ const LOCK_LIFETIME_MS = 10_000;
 const POLL_INTERVAL_MS = 5;
 
 interface MemoEntry {
+  /** The absolute path of the module. */
+  file: string;
   /** The hash of `MemoRequest.inputs`. */
   inputs: string;
   /** What the result needs from other files. */
@@ -55,9 +67,16 @@ export const memoDirectory = (distDir: string): string => stateDirectory(distDir
 export const hashOf = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+/** The name of the entry of a module. A new input replaces the entry and adds no file. */
+const entryNameOf = (file: string): string => `${hashOf(file)}.json`;
+
+const ENTRY_NAME = /^[0-9a-f]{64}\.json$/;
+
 const isEntry = (value: unknown): value is MemoEntry =>
   typeof value === 'object' &&
   value !== null &&
+  'file' in value &&
+  typeof value.file === 'string' &&
   'inputs' in value &&
   'dependencies' in value &&
   'result' in value &&
@@ -75,7 +94,10 @@ function readEntry(file: string): MemoEntry | undefined {
   }
 }
 
-/** The memo must not stop a build. Without the entry, the next loader compiles the module. */
+/**
+ * The memo must not stop a build. Without the entry, the next loader compiles the module, and
+ * the check for missing styles does not know the module.
+ */
 export function ignoreDiskError(change: () => void): void {
   try {
     change();
@@ -150,8 +172,7 @@ function removeAbandonedLock(lock: string): void {
 export async function memoizeCompile(request: MemoRequest): Promise<StyleXTransformResult> {
   const { dependenciesOf } = request;
   const directory = memoDirectory(request.distDir);
-  // One entry for each module, so a new input replaces it and adds no file.
-  const file = path.join(directory, `${hashOf(request.file)}.json`);
+  const file = path.join(directory, entryNameOf(request.file));
   const lock = `${file}.lock`;
   const inputs = hashOf(request.inputs);
 
@@ -163,7 +184,7 @@ export async function memoizeCompile(request: MemoRequest): Promise<StyleXTransf
       : undefined;
   };
 
-  const compile = async (): Promise<Omit<MemoEntry, 'inputs'>> => {
+  const compile = async (): Promise<Pick<MemoEntry, 'dependencies' | 'result'>> => {
     const result = request.compile();
 
     return { result, dependencies: await dependenciesOf(result) };
@@ -199,7 +220,10 @@ export async function memoizeCompile(request: MemoRequest): Promise<StyleXTransf
       const compiled = await compile();
 
       ignoreDiskError(() => {
-        writeFileAtomic(file, JSON.stringify({ inputs, ...compiled } satisfies MemoEntry));
+        writeFileAtomic(
+          file,
+          JSON.stringify({ file: request.file, inputs, ...compiled } satisfies MemoEntry)
+        );
       });
 
       return compiled.result;
@@ -209,6 +233,63 @@ export async function memoizeCompile(request: MemoRequest): Promise<StyleXTransf
       });
     }
   }
+}
+
+export interface CompiledRules {
+  /** The absolute path of the module. */
+  file: string;
+  rules: readonly StyleXRule[];
+}
+
+/** Records the rules of a module whose result no other loader can use. */
+export function recordRules(distDir: string, { file, rules }: CompiledRules): void {
+  const directory = memoDirectory(distDir);
+  const entry: MemoEntry = {
+    file,
+    // No hash is an empty text, so `memoizeCompile` does not use this entry.
+    inputs: '',
+    dependencies: '',
+    result: { code: '', metadata: { stylex: Array.from(rules) } },
+  };
+
+  mkdirSync(directory, { recursive: true });
+  writeFileAtomic(path.join(directory, entryNameOf(file)), JSON.stringify(entry));
+}
+
+/**
+ * Gives the rules of each module in the memo, without the modules in `skipped`. A module
+ * that an older build compiled, and that is not in the application now, can be there too.
+ */
+export function compiledRulesWithout(distDir: string, skipped: Iterable<string>): CompiledRules[] {
+  const directory = memoDirectory(distDir);
+  const skippedNames = new Set(Array.from(skipped, entryNameOf));
+
+  return readdirSync(directory)
+    .filter(name => ENTRY_NAME.test(name) && !skippedNames.has(name))
+    .flatMap(name => {
+      const entry = readEntry(path.join(directory, name));
+
+      return entry === undefined
+        ? []
+        : { file: entry.file, rules: entry.result.metadata.stylex ?? [] };
+    });
+}
+
+/**
+ * Makes the memo if there is none, and gives its id, which is a random text.
+ *
+ * The id is in the options of each loader. If the memo is lost, the new one has a new id,
+ * so Turbopack runs each loader again and the memo gets all its entries. With the old
+ * options, Turbopack would use its cache, and the memo would not have these modules.
+ */
+export function openCompileMemo(distDir: string): string {
+  const idFile = path.join(memoDirectory(distDir), 'id');
+  // The file can be empty if the system stopped during the write.
+  const id = readIfPresent(idFile) || randomUUID();
+
+  writeGeneratedFile(idFile, id);
+
+  return id;
 }
 
 /** Removes all saved results. */

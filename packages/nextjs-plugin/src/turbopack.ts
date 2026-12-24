@@ -17,6 +17,7 @@ import type {
   TurbopackRuleConfigItem,
 } from 'next/dist/server/config-shared';
 
+import { checkStylesAfterCompile } from './missing-styles';
 import { PLUGIN_NAME, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
@@ -123,7 +124,11 @@ function withCarrierSetup(
     );
   }
 
-  const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
+  const { moduleLoader, carrierLoader, buildDir } = resolveCarrierSetup(
+    pluginOptions,
+    nextConfig,
+    phase
+  );
   const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
     [
@@ -159,6 +164,10 @@ function withCarrierSetup(
 
   return {
     ...nextConfig,
+    // In dev, the stylesheet has only the modules that are compiled so far.
+    ...(buildDir !== undefined && {
+      compiler: checkStylesAfterCompile(nextConfig.compiler, pluginOptions, buildDir),
+    }),
     turbopack: {
       ...nextConfig.turbopack,
       // StyleX must read the source that the user wrote, so its rules are before

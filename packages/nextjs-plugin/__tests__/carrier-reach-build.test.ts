@@ -258,6 +258,8 @@ test(
       'carrier',
       {
         ...BASE,
+        // Some modules are not in the sheet on purpose.
+        'settings.json': settings({ missingStyles: 'warn' }),
         'app/page.js': [
           "import dynamic from 'next/dynamic';",
           "const Lazy = dynamic(() => import('../modules/lazy'));",
@@ -278,6 +280,7 @@ test(
         writeFileSync(
           path.join(result.projectDir, 'settings.json'),
           settings({
+            missingStyles: 'warn',
             extractionRoots: [
               './modules/computed/*.js',
               // It removes no route file.

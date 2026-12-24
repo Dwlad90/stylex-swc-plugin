@@ -45,7 +45,9 @@ There are two ways to make the stylesheet:
   `carrierCss`, `extractionPackages`, `extractionRoots`, `missingStyles`,
   `cleanBeforeBuild` and `useCSSLayers`. The [README of that
   package](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#carrier-setup)
-  describes them, their defaults, the migration and the limits.
+  describes them, their defaults, the migration and the limits. The entry points
+  `carrier-loader`, `carrier-setup` and `pages-app-loader` of this package are
+  internal to that setup, and can change in each release.
 - **The PostCSS setup.** You configure the loader, as shown below, and
   [`@stylexswc/postcss-plugin`](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/postcss-plugin#readme)
   makes the stylesheet. The loader then gives no CSS.
@@ -108,7 +110,8 @@ export default nextConfig;
 - Optional
 - Description: StyleX compiler options passed to `@stylexswc/rs-compiler`. For
   the standard options, see the
-  [official StyleX documentation](https://stylexjs.com/docs/api/configuration/babel-plugin/).
+  [official StyleX
+  documentation](https://stylexjs.com/docs/api/configuration/babel-plugin/).
 
 > [!NOTE]
 > The `include` and `exclude` options are exclusive to the Rust compiler
@@ -239,7 +242,8 @@ affiliated with or supported by Meta.
 ## Documentation
 
 - [StyleX documentation](https://stylexjs.com)
-- [`@stylexswc/rs-compiler` compiler options](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/crates/stylex-rs-compiler)
+- [`@stylexswc/rs-compiler` compiler
+  options](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/crates/stylex-rs-compiler)
 
 ## Acknowledgments
 

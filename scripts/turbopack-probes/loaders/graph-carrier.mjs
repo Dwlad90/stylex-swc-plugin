@@ -10,28 +10,28 @@ import path from 'node:path';
 import { readDirectives } from './directives.mjs';
 import { runtime } from './runtime.mjs';
 
-const IMPORT = /^import\s+(?:[^'"]+\s+from\s+)?['"]([^'"]+)['"]/gm;
+const IMPORT = /^import\s(?:[^'"]*\sfrom\s)?\s*['"]([^'"]+)['"]/gm;
 
-/** The options that the feature gives to `getResolve`, to find the files for the server. */
-function serverResolveOptions(mode) {
+/** The options that the feature gives to `getResolve`: for the browser, then for the server. */
+function resolveOptions(mode) {
   const shared = ['import', 'module', mode];
   const runtimes = [
     { conditionNames: ['node', ...shared], mainFields: ['module', 'main'], aliasFields: [] },
     { conditionNames: ['edge-light', 'browser', ...shared] },
   ];
 
-  return runtimes.flatMap(options => [
-    options,
-    { ...options, conditionNames: ['react-server', ...options.conditionNames] },
-  ]);
+  return [
+    { conditionNames: ['browser', ...shared] },
+    ...runtimes.flatMap(options => [
+      options,
+      { ...options, conditionNames: ['react-server', ...options.conditionNames] },
+    ]),
+  ];
 }
 
 async function graphCarrierLoader(source) {
   const { roots, outsideFile } = this.getOptions();
-  // With no options, the answer is the file for the browser.
-  const resolvers = [undefined, ...serverResolveOptions(this.mode)].map(options =>
-    this.getResolve(options)
-  );
+  const resolvers = resolveOptions(this.mode).map(options => this.getResolve(options));
   const projectDir = path.dirname(this.resourcePath);
   const reached = new Set();
   const collected = [];

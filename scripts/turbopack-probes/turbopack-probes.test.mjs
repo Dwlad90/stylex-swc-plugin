@@ -231,7 +231,7 @@ void describe('graph carrier loader', () => {
       mode: 'production',
       resourcePath: path.join(dir, 'carrier.css'),
       getResolve: options => {
-        conditions.push(options?.conditionNames.join(' '));
+        conditions.push(options.conditionNames.join(' '));
 
         return async (directory, specifier) => {
           const file = path.join(directory, specifier);
@@ -260,7 +260,7 @@ void describe('graph carrier loader', () => {
     assert.match(css, /--files: "a\.js\|b\.js";/);
     assert.match(css, /--outside: "refused";/);
     assert.deepEqual(conditions, [
-      undefined,
+      'browser import module production',
       'node import module production',
       'react-server node import module production',
       'edge-light browser import module production',

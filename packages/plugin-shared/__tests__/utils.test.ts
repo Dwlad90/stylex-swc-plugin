@@ -4,10 +4,10 @@ import { SourceMaps } from '@stylexswc/rs-compiler';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { describe, expect, test } from 'vitest';
 
+import { generateStyleXOutput } from '../src/compile';
 import { DEFAULT_STYLEX_PACKAGES, VIRTUAL_CSS_PATTERN } from '../src/constants';
 import {
   buildVirtualCssPattern,
-  generateStyleXOutput,
   isAllowlistedPackage,
   parseStylexRulesFromIdentifier,
   shouldProcessFile,

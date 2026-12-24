@@ -8,6 +8,7 @@ import { BUILD_INFO_STYLEX_KEY, LOADER_TRANSFORMED_FLAG } from '../src/constants
 import stylexLoader from '../src/stylex-loader';
 import stylexVirtualCssLoader from '../src/stylex-virtual-css-loader';
 import type { StyleXLoaderOptions } from '../src/types';
+import { parseStylexRulesFromIdentifier } from '../src/utils';
 
 const FIXTURE_PATH = path.join(__dirname, '__fixtures__', 'Button.jsx');
 const ROOT_CONTEXT = path.join(__dirname, '..');
@@ -93,6 +94,23 @@ describe('stylex-loader', () => {
 
     // webpack rule transport: rules stored on module buildInfo
     expect(buildInfo[BUILD_INFO_STYLEX_KEY]).toMatchObject({ resourcePath: FIXTURE_PATH });
+  });
+
+  // The query is JSON, which has no `Infinity`.
+  test('keeps the value of a constant in the dummy import', async () => {
+    const { context, result } = createStylexLoaderContext();
+    const source = [
+      "import * as stylex from '@stylexjs/stylex';",
+      'export const c = stylex.defineConsts({ max: Infinity });',
+    ].join('\n');
+
+    context.resourcePath = path.join(__dirname, '__fixtures__', 'c.stylex.js');
+    await stylexLoader.call(context, source, undefined);
+
+    const [, request = ''] = /import "([^"]+)"/.exec(String(result.code)) ?? [];
+    const rules = parseStylexRulesFromIdentifier(`css|${request}`) ?? [];
+
+    expect(rules.map(([, { constVal }]) => constVal)).toEqual(['Infinity']);
   });
 
   test('bails out when the input was already transformed', async () => {

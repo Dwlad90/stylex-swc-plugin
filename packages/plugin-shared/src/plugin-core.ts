@@ -5,6 +5,7 @@ import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/r
 import {
   BUILD_INFO_STYLEX_KEY,
   DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
+  DEFAULT_STYLEX_IMPORTS,
   DEFAULT_STYLEX_PACKAGES,
   NEXTJS_COMPILER_NAMES,
   VIRTUAL_ENTRYPOINT_CSS_PATTERN,
@@ -72,7 +73,7 @@ export class StyleXPluginCore {
   carrierPath?: string;
 
   constructor({
-    stylexImports = ['stylex', '@stylexjs/stylex'],
+    stylexImports = DEFAULT_STYLEX_IMPORTS,
     useCSSLayers = false,
     rsOptions = {},
     nextjsMode = false,

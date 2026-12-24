@@ -44,11 +44,14 @@ export type {
 export { resolveSourceMapOptions } from './source-map-options';
 export type { ResolvedSourceMapOptions } from './source-map-options';
 
+// Also available as `@stylexswc/plugin-shared/compile`, for loaders that compile a
+// module without pulling in the plugin core.
+export { generateStyleXOutput } from './compile';
+
 export { escapeRegExp } from './regexp';
 
 export {
   buildVirtualCssPattern,
-  generateStyleXOutput,
   isAllowlistedPackage,
   parseStylexRulesFromIdentifier,
   resolveLoaderPath,

@@ -41,6 +41,9 @@ export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN = /stylex-virtual\.css/;
  */
 export const DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM = true;
 
+/** The import sources of the compiler if the user gives none. */
+export const DEFAULT_STYLEX_IMPORTS = ['stylex', '@stylexjs/stylex'];
+
 /**
  * Every file extension that the StyleX loader transforms.
  *

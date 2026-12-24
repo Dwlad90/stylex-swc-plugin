@@ -1,7 +1,7 @@
 import path from 'path';
 
-import { normalizeRsOptions, shouldTransformFile, transform } from '@stylexswc/rs-compiler';
-import type { StyleXOptions, StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
+import { shouldTransformFile } from '@stylexswc/rs-compiler';
+import type { StyleXOptions, StyleXRule } from '@stylexswc/rs-compiler';
 import type webpack from 'webpack';
 
 import {
@@ -10,36 +10,11 @@ import {
   VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN,
 } from './constants';
 import { escapeRegExp } from './regexp';
-import { resolveSourceMapOptions } from './source-map-options';
-import type { SourceMap } from './types';
 
 export function stringifyRequest(loaderContext: webpack.LoaderContext<unknown>, request: string) {
   return JSON.stringify(
     loaderContext.utils.contextify(loaderContext.context || loaderContext.rootContext, request)
   );
-}
-
-export function generateStyleXOutput(
-  resourcePath: string,
-  inputSource: string,
-  rsOptions: Partial<StyleXOptions>,
-  inputSourceMap?: SourceMap,
-  sourceMapsEnabled?: boolean
-): StyleXTransformResult {
-  const options: StyleXOptions = {
-    ...normalizeRsOptions(rsOptions ?? {}),
-    ...resolveSourceMapOptions(rsOptions ?? {}, sourceMapsEnabled),
-  };
-
-  // Forward the previous loader's source map so debug source-map annotations
-  // and the emitted map resolve to the original authored file instead of the
-  // (possibly already transformed) loader input.
-  if (inputSourceMap != null && options.inputSourceMap === undefined) {
-    options.inputSourceMap =
-      typeof inputSourceMap === 'string' ? inputSourceMap : JSON.stringify(inputSourceMap);
-  }
-
-  return transform(resourcePath, inputSource, options);
 }
 
 export function isAllowlistedPackage(resourcePath: string, stylexPackages: string[]) {

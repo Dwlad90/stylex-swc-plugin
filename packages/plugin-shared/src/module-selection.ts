@@ -9,6 +9,7 @@
  * it in without also loading the plugin core and its webpack dependencies.
  */
 
+import { memoized } from './memoized';
 import { escapeRegExp } from './regexp';
 
 /**
@@ -87,38 +88,12 @@ function readSerializedFrom(text: string): string | undefined {
 }
 
 /**
- * Reads `key` from `memo`. If the memo does not hold it, works the answer out
- * and stores it.
- *
- * The scan runs once for every module in the project, while what it reads out
- * of the plugin options does not depend on the module. Each answer is
- * therefore worked out once.
- *
- * Bounded by the caller: the keys are plugin options, so a build holds one
- * entry per configured value. A caller of the published `shouldProcessSource`
- * that derived a key per module would grow the map without bound; no plugin
- * here does.
- *
- * `T` holds no nullish value, because a stored `undefined` reads the same as a
- * key the memo does not hold, and the answer would be worked out every time.
+ * The two memos below are for the scan, which runs once for every module in the
+ * project, while what it reads out of the plugin options does not depend on the
+ * module. The keys are plugin options, so a build holds one entry per configured
+ * value. A caller of the published `shouldProcessSource` that derived a key per
+ * module would grow a memo without bound; no plugin here does.
  */
-function memoized<T extends NonNullable<unknown>>(
-  memo: Map<string, T>,
-  key: string,
-  answer: (key: string) => T
-): T {
-  const cached = memo.get(key);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const value = answer(key);
-
-  memo.set(key, value);
-
-  return value;
-}
 
 /** Search texts already read, keyed by the specifier they came from. */
 const importSourceTexts = new Map<string, string>();

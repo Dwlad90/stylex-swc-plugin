@@ -251,6 +251,8 @@ pre-push:
     # (`"next": { "config": [] }` in knip.json). That config calls
     # `withRspack`, which stops the process outside the Next.js CLI, and knip
     # cannot catch an exit. Do not remove that key as a copy of `apps/*`.
+    # `apps/nextjs-turbopack-carrier-example` has the same key: its config writes
+    # a `.next` directory, and knip would put it in the repository root.
     - name: dead-exports
       glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'
       skip: *on_shared_branches

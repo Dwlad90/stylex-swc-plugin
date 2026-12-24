@@ -10,7 +10,7 @@ A committed reference screenshot, compared against on every run. The directory
 is `SNAPSHOT_DIR`, default `visual-tests/.playwright-snapshots`, and the path
 template is keyed by `{platform}`, so snapshots are per-OS. Comparison is
 zero-tolerance, so each test gets a new browser: a shared one keeps drawing
-results from the page before. WebKit, which runs the project `Chrome Mobile`, also
+results from the page before. WebKit, which runs the project `WebKit Mobile`, also
 needs some captures to get to its final picture, so the first two are discarded.
 Regenerating is deliberate: `PLAYWRIGHT_UPDATE_SNAPSHOTS`, via
 `pnpm test:visual:update`, against `updateSnapshots: 'none'` on CI.

@@ -264,3 +264,27 @@ test(
   },
   2 * BUILD_TEST_TIMEOUT
 );
+
+// A package manager can put an older copy of the package where the project finds it. The
+// loaders must be those of the copy that this plugin depends on.
+test(
+  'a build uses the loaders of the plugin, not those that the project finds',
+  () =>
+    buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.js': styled(301),
+        'node_modules/@stylexswc/turbopack-plugin/package.json': JSON.stringify({
+          name: '@stylexswc/turbopack-plugin',
+          version: '0.0.0',
+          exports: { './package.json': './package.json' },
+        }),
+      },
+      result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([301]);
+      }
+    ),
+  BUILD_TEST_TIMEOUT
+);

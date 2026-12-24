@@ -6,6 +6,8 @@ import type {
   TurbopackLoaderOptions,
 } from 'next/dist/server/config-shared';
 
+import { CARRIER_SETUP_LOADERS, LOADER_NAME } from '../../../src/turbopack-rules';
+
 /** The loader that writes its runs to the file that the test reads. */
 export const countingLoader = (
   count: string,
@@ -15,9 +17,12 @@ export const countingLoader = (
   options: { ...options, count, logFile: path.join(__dirname, 'runs.log') },
 });
 
+/** The StyleX loader of the PostCSS setup, and that of the carrier setup. */
+const STYLEX_LOADERS = new Set<string>([LOADER_NAME, CARRIER_SETUP_LOADERS.module]);
+
 /** Puts the loader that counts in the place of the StyleX loader. */
 const countRuns = (loader: TurbopackLoaderItem): TurbopackLoaderItem =>
-  typeof loader !== 'string' && loader.loader === '@stylexswc/turbopack-plugin/loader'
+  typeof loader !== 'string' && STYLEX_LOADERS.has(loader.loader)
     ? countingLoader('stylex', loader.options)
     : loader;
 

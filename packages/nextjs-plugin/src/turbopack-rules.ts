@@ -19,15 +19,30 @@ import type {
 type Rules = Record<string, TurbopackRuleConfigCollection>;
 type LoaderOrder = 'first' | 'last';
 
-export const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
-export const CARRIER_LOADER_PATH = '@stylexswc/turbopack-plugin/carrier-loader';
-export const PAGES_APP_LOADER_PATH = '@stylexswc/turbopack-plugin/pages-app-loader';
+/** The name of the loader in the PostCSS setup, and in a rule that the user writes. */
+export const LOADER_NAME = '@stylexswc/turbopack-plugin/loader';
 
-const STYLEX_LOADER_PATHS = new Set([LOADER_PATH, CARRIER_LOADER_PATH, PAGES_APP_LOADER_PATH]);
+/**
+ * The absolute path of each loader of the carrier setup.
+ *
+ * Turbopack searches for the name of a loader in the `node_modules` of the project. The
+ * project can have no copy of the package there, or a copy of a different version. The
+ * loaders must have the version of this plugin, because they share generated files with it.
+ *
+ * The PostCSS setup keeps the name, because it also supports versions of Next.js that do
+ * not change an absolute path to the form that Turbopack reads.
+ */
+export const CARRIER_SETUP_LOADERS = {
+  module: require.resolve(LOADER_NAME),
+  carrier: require.resolve('@stylexswc/turbopack-plugin/carrier-loader'),
+  pagesApp: require.resolve('@stylexswc/turbopack-plugin/pages-app-loader'),
+} as const;
+
+const STYLEX_LOADERS = new Set<string>([LOADER_NAME, ...Object.values(CARRIER_SETUP_LOADERS)]);
 
 /** Tells whether a loader entry is a loader of this plugin, in either of its forms. */
 const isStyleXLoader = (loader: TurbopackLoaderItem): boolean =>
-  STYLEX_LOADER_PATHS.has(typeof loader === 'string' ? loader : loader.loader);
+  STYLEX_LOADERS.has(typeof loader === 'string' ? loader : loader.loader);
 
 /**
  * A list item can be a loader name, or a loader with options, or a full rule.

@@ -6,7 +6,7 @@ how fast each way to extract the CSS is:
 - `webpack`: the webpack plugin of `@stylexswc/nextjs-plugin`.
 - `postcss`: Turbopack with the loader and `@stylexswc/postcss-plugin`.
 - `carrier`: Turbopack with `cssExtraction: 'carrier'`. The speed gate is for this
-  leg: it must be faster than each of the other two.
+  leg.
 
 The source text is the same for each leg. The environment variable `SPEED_LEG`
 selects a leg in the config of the application, and each leg has its own output
@@ -90,11 +90,16 @@ does not do the second part, because its dev server takes too long for 50 routes
 
 ## The speed gate
 
-If all three legs are measured on a quiet machine, the command prints a verdict. It is green if the
-`carrier` leg is faster than each other leg in the cold build, in the warm build and
-in the style edit. After each route is compiled, the edit must be faster than with the
-`postcss` leg. A leg is faster only if its slowest run is faster than the fastest
-run of the other leg.
+If all three legs are measured on a quiet machine, the command prints a verdict.
+It is green if the `carrier` leg is faster than each other leg in the cold
+build, in the warm build and in the style edit, with one exception below. After
+each route is compiled, the edit must be faster than with the `postcss` leg. A
+leg is faster only if its slowest run is faster than the fastest run of the
+other leg.
+
+The exception: in a cold build, the median of the `carrier` leg can be at most
+10% above the median of the `postcss` leg. Both legs compile each module there,
+so a clear difference is not expected.
 
 ## A quiet machine
 

@@ -23,6 +23,10 @@ mod unit_tests;
 
 pub const EXTENSIONS: [&str; 8] = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mdx", ".md"];
 
+/// The extensions that one module can have in the source and in the output. The
+/// order is the one of `EXTENSIONS` in `@stylexjs/babel-plugin`.
+const CODE_EXTENSIONS: [&str; 6] = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs"];
+
 pub static FILE_PATTERN: Lazy<Regex> =
   Lazy::new(|| Regex::new(r#"\.(jsx?|tsx?|mdx?|mjs|cjs)$"#).unwrap());
 
@@ -237,13 +241,11 @@ pub(crate) fn file_not_found_error(import_path: &str) -> std::io::Error {
   )
 }
 
-/// Resolves an import path to its filesystem location, consulting aliases,
-/// package.json, and `oxc_resolver`.
+/// Resolves an import path to its filesystem location.
 ///
-/// Many branches depend on real filesystem state (existence of files with
-/// particular extensions, node_modules layouts, symlinks, etc.) that cannot
-/// be reproduced deterministically in unit tests without an elaborate
-/// in-memory FS. Excluded from coverage instrumentation for that reason.
+/// TypeScript code can import `./tokens.stylex.js` when the file on the disk is
+/// `tokens.stylex.ts`. If no file has the exact path, this function thus tries
+/// the same path with each other code extension.
 ///
 /// # Arguments
 ///
@@ -258,8 +260,56 @@ pub(crate) fn file_not_found_error(import_path: &str) -> std::io::Error {
 /// Returns an [`std::io::Error`] when the source file path has no parent
 /// directory, or [`std::io::ErrorKind::NotFound`] when the import cannot be
 /// resolved to an existing file through any alias, package, or resolver branch.
-#[cfg_attr(coverage_nightly, coverage(off))]
 pub fn resolve_file_path(
+  import_path_str: &str,
+  source_file_path: &str,
+  root_path: &str,
+  aliases: &FxHashMap<String, Vec<String>>,
+  root_dir: Option<&str>,
+  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
+) -> std::io::Result<PathBuf> {
+  let mut resolve = |import_path: &str| {
+    resolve_exact_file_path(
+      import_path,
+      source_file_path,
+      root_path,
+      aliases,
+      root_dir,
+      package_json_seen,
+    )
+  };
+
+  resolve(import_path_str).or_else(|error| {
+    paths_with_other_extension(import_path_str)
+      .find_map(|path| resolve(&path).ok())
+      .ok_or(error)
+  })
+}
+
+/// Gives the path with each other code extension, or nothing if the path does not end
+/// with a code extension.
+fn paths_with_other_extension(path: &str) -> impl Iterator<Item = String> {
+  CODE_EXTENSIONS
+    .iter()
+    .find_map(|extension| Some((path.strip_suffix(extension)?, extension)))
+    .into_iter()
+    .flat_map(|(stem, extension)| {
+      CODE_EXTENSIONS
+        .iter()
+        .filter(move |other| *other != extension)
+        .map(move |other| format!("{stem}{other}"))
+    })
+}
+
+/// Resolves an import path as it is written, consulting aliases, package.json,
+/// and `oxc_resolver`.
+///
+/// Many branches depend on real filesystem state (existence of files with
+/// particular extensions, node_modules layouts, symlinks, etc.) that cannot
+/// be reproduced deterministically in unit tests without an elaborate
+/// in-memory FS. Excluded from coverage instrumentation for that reason.
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn resolve_exact_file_path(
   import_path_str: &str,
   source_file_path: &str,
   root_path: &str,
@@ -551,7 +601,8 @@ fn try_resolve_aliased_path(aliased_path: &Path, root_dir: Option<&Path>) -> Opt
 
 /// Tries to resolve a path by checking various file extensions.
 /// Handles three cases:
-/// 1. Path already has a valid extension (e.g., `.js`, `.ts`) - use as-is
+/// 1. Path already has a valid extension (e.g., `.js`, `.ts`) - use as-is, or
+///    with a different code extension
 /// 2. Path has a partial extension (e.g., `.stylex`) - append additional
 ///    extensions
 /// 3. Path has no extension - try each extension
@@ -580,9 +631,12 @@ fn try_resolve_with_extensions(base_path: &Path) -> Option<PathBuf> {
         .iter()
         .any(|e| e.ends_with(existing_ext_str.as_ref()))
       {
-        // Already has a valid extension and was checked above; no further resolution
-        // possible
-        return None;
+        // Already has a valid extension and was checked above. The file can still have a
+        // different code extension.
+        return paths_with_other_extension(&path_str)
+          .map(PathBuf::from)
+          .find(|path| path.exists())
+          .map(|path| path.clean());
       } else {
         // Has a partial extension like .stylex, append the new extension
         PathBuf::from(format!("{}{}", base_path.display(), ext))
@@ -612,9 +666,10 @@ pub(crate) fn possible_aliased_paths(
 
   for (alias, values) in aliases.iter() {
     if let Some((before, after)) = alias.split_once('*') {
-      if import_path_str.starts_with(before) && import_path_str.ends_with(after) {
-        let replacement_string =
-          &import_path_str[before.len()..import_path_str.len() - after.len()];
+      if let Some(replacement_string) = import_path_str
+        .strip_prefix(before)
+        .and_then(|rest| rest.strip_suffix(after))
+      {
         for value in values {
           result.push(PathBuf::from(value.replace('*', replacement_string)));
         }

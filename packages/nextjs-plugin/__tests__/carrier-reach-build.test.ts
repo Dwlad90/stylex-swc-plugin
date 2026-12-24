@@ -334,6 +334,32 @@ test(
   BUILD_TEST_TIMEOUT
 );
 
+// TypeScript with `moduleResolution: 'nodenext'` writes the extension of the output.
+test(
+  'a token import can have the extension of the output',
+  async () => {
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.tsx': [
+          "import * as stylex from '@stylexjs/stylex';",
+          "import { tokens } from '../modules/ink.stylex.js';",
+          'const styles = stylex.create({ root: { color: tokens.ink } });',
+          'export default function Page() { return <div {...stylex.props(styles.root)} />; }',
+        ].join('\n'),
+        'modules/ink.stylex.ts':
+          "import * as stylex from '@stylexjs/stylex';\nexport const tokens = stylex.defineVars({ ink: '#040506' });",
+      },
+      result => {
+        assertBuilt(result);
+        expect(usedColors(emittedCss(result), 'color')).toEqual(['#040506']);
+      }
+    );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
 // Windows permits no `?` in a name.
 const QUESTION_MARK = process.platform === 'win32' ? '' : '?';
 

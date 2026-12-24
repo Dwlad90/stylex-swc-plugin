@@ -326,22 +326,23 @@ Median of 5 runs, with 5,000 StyleX modules and Next.js 16.5.3:
 
 | Measure                                 | webpack plugin | PostCSS setup | Carrier setup |
 | --------------------------------------- | -------------- | ------------- | ------------- |
-| Cold build                              | 51.43 s        | 9.36 s        | 9.33 s        |
-| Warm build after one style edit         | 33.21 s        | 4.08 s        | 3.33 s        |
-| First load of a route in dev            | 3.11 s         | 3.91 s        | 1.34 s        |
-| Style edit to the browser               | 681 ms         | 275 ms        | 80 ms         |
-| Style edit, all routes compiled         | not measured   | 296 ms        | 248 ms        |
-| New JavaScript without its CSS          | 70 ms          | 2 ms          | 30 ms         |
-| The same, all routes compiled           | not measured   | 2 ms          | 190 ms        |
-| Dev start                               | 1.24 s         | 0.68 s        | 0.74 s        |
-| Peak memory of dev, all routes compiled | not measured   | 3.64 GiB      | 4.01 GiB      |
+| Cold build                              | 54.48 s        | 9.45 s        | 9.60 s        |
+| Warm build after one style edit         | 36.48 s        | 3.94 s        | 3.29 s        |
+| First load of a route in dev            | 3.19 s         | 3.80 s        | 1.36 s        |
+| Style edit to the browser               | 679 ms         | 178 ms        | 79 ms         |
+| Style edit, all routes compiled         | not measured   | 192 ms        | 154 ms        |
+| New JavaScript without its CSS          | 74 ms          | 2 ms          | 22 ms         |
+| The same, all routes compiled           | not measured   | 2 ms          | 100 ms        |
+| Dev start                               | 0.99 s         | 0.69 s        | 0.71 s        |
+| Peak memory of dev, all routes compiled | not measured   | 3.71 GiB      | 3.66 GiB      |
 
 The cold builds of the PostCSS setup and of the carrier setup are equal here,
 because their ranges overlap. On Next.js 16.4.6, a cold build of the carrier
-setup is 6% slower than one of the PostCSS setup: 12.33 s and 11.67 s.
+setup was 6% slower than one of the PostCSS setup, at commit `982025dd5`:
+12.33 s and 11.67 s.
 
-Measured on 2026-12-23 and 2026-12-24, at commit `982025dd5`, with an Apple M1
-Max (10 cores, 64 GiB), Node.js 24.22.1 and React 19.3.1. The [speed
+Measured on 2026-12-24, at commit `510bfe917`, with an Apple M1 Max (10 cores,
+64 GiB), Node.js 24.22.1 and React 19.3.1. The [speed
 fixture](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/scripts/speed-fixture)
 has the application and the command.
 

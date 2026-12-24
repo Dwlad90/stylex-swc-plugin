@@ -8,7 +8,7 @@ import { run, start, stop } from './process.mjs';
 
 /**
  * The limit of one build. The builds of the fixtures take less than 10 seconds
- * on a developer machine. A build that waits for itself never ends.
+ * on a developer machine. A build that hangs must not stop the job.
  */
 const BUILD_TIMEOUT_MS = 60_000;
 

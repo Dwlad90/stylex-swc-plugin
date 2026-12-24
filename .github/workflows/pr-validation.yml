@@ -824,8 +824,8 @@ jobs:
   # document of Next.js promises it. A pull request tests the oldest version that
   # the extraction supports and the current release, and each of the two blocks.
   # The nightly run also tests the canary, on Linux and on Windows. A red canary
-  # shows on its own job and does not block. The graph probe is red on Windows, so
-  # builds there are not supported. The canary shows when Next.js corrects this.
+  # shows on its own job and does not block. Builds of the feature on Windows are not
+  # supported yet. The Windows job runs the graph probe there.
   # See `scripts/turbopack-probes/README.md`.
   turbopack-probes:
     name: Turbopack probes (next@${{ matrix.next }}, ${{ matrix.host }})

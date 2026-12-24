@@ -1,32 +1,22 @@
 /** The fixture projects of the graph transport probe. */
 
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { loadersDir } from './lib/workspace.mjs';
 
-const QUERY = '?probe-data';
-
-/** The gather module is in a dot directory, as in the design. */
-export const GATHER = '.probe/gather.js';
-
-// Each `name` below is a fixed word of this file, so plain quotes are sufficient.
-
-/** Reports itself to the carrier loader if it runs in the loader process. */
-const sideEffect = name => `globalThis.turbopackProbe?.evaluated.push('${name}');\n`;
-
-/** The data of a fixture module, and the report that its real code must not make. */
-const marks = name => `// probe-data: ${name}\n${sideEffect(name)}`;
+const marks = name => `// probe-data: ${name}\n`;
 
 const component = (name, imports = '') =>
   `${imports}${marks(name)}export function C() { return '${name}'; }\n`;
+
+const page = (name, imports = '') =>
+  `${imports}${marks(name)}export default function Page() { return '${name}'; }\n`;
 
 /** Modules that each route reaches. Together they hold every graph shape. */
 const SHARED_MODULES = {
   'modules/shared.js': component(
     'shared',
-    ["import './side-effect.js';", "import { a } from './cycle-a.js';", ''].join('\n') +
-      'export const cycle = a;\n'
+    "import './side-effect.js';\nimport { a } from './cycle-a.js';\nexport const cycle = a;\n"
   ),
   'modules/cycle-a.js': `import { b } from './cycle-b.js';\n${marks('cycle-a')}export const a = 'a';\nexport const viaB = () => b;\n`,
   'modules/cycle-b.js': `import { a } from './cycle-a.js';\n${marks('cycle-b')}export const b = 'b';\nexport const viaA = () => a;\n`,
@@ -35,11 +25,9 @@ const SHARED_MODULES = {
 
 const SHARED_DATA = ['cycle-a', 'cycle-b', 'shared', 'side-effect'];
 
-const page = (name, imports = '') =>
-  `${imports}${marks(name)}export default function Page() { return '${name}'; }\n`;
-
 const ROUTERS = {
   app: {
+    roots: ['app/layout.js', 'app/page.js', 'app/nested/deep/page.js'],
     files: {
       'app/layout.js': `import '../carrier.css';
 ${marks('app-layout')}export default function Layout({ children }) {
@@ -60,6 +48,7 @@ ${marks('app-page')}export default function Page() { return <C />; }
     data: ['app-layout', 'app-nested-page', 'app-page', 'client', 'server-only'],
   },
   pages: {
+    roots: ['pages/_app.js', 'pages/legacy.js', 'pages/docs/intro.js'],
     files: {
       'pages/_app.js': `import '../carrier.css';
 ${marks('pages-app')}export default function App({ Component, pageProps }) { return <Component {...pageProps} />; }
@@ -71,46 +60,38 @@ ${marks('pages-app')}export default function App({ Component, pageProps }) { ret
   },
 };
 
-/** The carrier rule, and the terminal rule that answers the query. */
-export function graphConfig({ root, strategy, entry }) {
-  const loaders = loadersDir(root);
+/**
+ * The Next.js config of a fixture. The roots are absolute paths with the separators of
+ * the system, as in the feature.
+ */
+export function graphConfig({ root, dir, strategy, roots }) {
   const config = {
     turbopack: {
       root,
+      resolveAlias: { aliased: './modules/by-alias.js' },
       rules: {
-        // This rule must match every file and must be first. An `_app.js` or a
-        // layout imports the carrier, so its data module requests the carrier
-        // with the query. If the carrier rule answers that request, the carrier
-        // waits for itself, and the build stops with no message.
-        '*': {
-          condition: { query: QUERY },
-          loaders: [path.join(loaders, 'data-variant.mjs')],
-          type: 'ecmascript',
-        },
         'carrier.css': {
-          loaders: [{ loader: path.join(loaders, 'graph-carrier.mjs'), options: { entry } }],
+          loaders: [
+            {
+              loader: path.join(loadersDir(root), 'graph-carrier.mjs'),
+              options: {
+                roots: roots.map(file => path.join(dir, file)),
+                // This file exists, but it is not below the Turbopack root.
+                outsideFile: import.meta.filename,
+              },
+            },
+          ],
         },
       },
     },
-    experimental: { turbopackPluginRuntimeStrategy: strategy },
+    experimental: {
+      turbopackPluginRuntimeStrategy: strategy,
+      turbopackFileSystemCacheForBuild: true,
+    },
   };
 
   return `export default ${JSON.stringify(config, null, 2)};\n`;
 }
-
-const gatherModule = body => `${body}
-export function collect(seen, out) {
-  for (const module of Object.values(modules)) module.collect(seen, out);
-}
-`;
-
-const globGather = patterns =>
-  gatherModule(
-    `const modules = import.meta.glob(${JSON.stringify(patterns)}, { eager: true, query: '${QUERY}' });`
-  );
-
-/** Both routers are in the pattern list, also when the project has only one. */
-const ROUTE_GATHER = globGather(['../app/**/*.js', '../pages/**/*.js']);
 
 const base = { 'carrier.css': '.carrier-own-rule { color: red; }\n' };
 
@@ -119,133 +100,160 @@ export const ROUTER_FIXTURES = [['app'], ['pages'], ['app', 'pages']].map(router
   name: `routers-${routers.join('-')}`,
   title: `${routers.join(' and ')} router`,
   expected: [...SHARED_DATA, ...routers.flatMap(router => ROUTERS[router].data)],
+  roots: routers.flatMap(router => ROUTERS[router].roots),
   files: Object.assign(
-    { ...base, ...SHARED_MODULES, [GATHER]: ROUTE_GATHER },
+    { ...base, ...SHARED_MODULES },
     ...routers.map(router => ROUTERS[router].files)
   ),
 }));
 
 /** The smallest app that loads the carrier. The other fixtures add to it. */
-const minimalApp = files => ({
-  ...base,
-  'app/layout.js': ROUTERS.app.files['app/layout.js'],
-  'app/page.js': page('app-page'),
-  ...files,
+const minimalApp = ({ pageImports = '', files = {}, roots = [] }) => ({
+  roots: ['app/layout.js', 'app/page.js', ...roots],
+  files: {
+    ...base,
+    'app/layout.js': ROUTERS.app.files['app/layout.js'],
+    'app/page.js': page('app-page', pageImports),
+    ...files,
+  },
 });
 
-/** A data module that fails, in its loader and in its own code. */
-export const FAILURE_FIXTURES = ['loader', 'module'].map(place => ({
-  name: `failure-${place}`,
-  place,
-  files: minimalApp({
-    'app/page.js': page('app-page', "import '../modules/broken.js';\n"),
-    'modules/broken.js': `// probe-throws: ${place}\nexport const broken = true;\n`,
-    [GATHER]: ROUTE_GATHER,
-  }),
-}));
+/** A package in the project, with a module for each name in `modules`. */
+const packageFiles = (name, manifest, modules) => ({
+  [`node_modules/${name}/package.json`]: JSON.stringify({ name, version: '1.0.0', ...manifest }),
+  ...Object.fromEntries(
+    modules.map(module => [`node_modules/${name}/${module}.js`, marks(`${name}-${module}`)])
+  ),
+});
 
 /**
- * The gather module imports a real module, with no query. Its code then runs in
- * the loader process. This proves that the `evaluated` list can see user code,
- * so an empty list in the other fixtures is a result and not a blind spot.
+ * Imports whose file depends on the options of `getResolve` or on the config of the
+ * project. Each check has the data that the loader finds only if the search is correct.
  */
-export const CONTROL_FIXTURE = {
-  name: 'control-user-code',
-  files: minimalApp({
-    'modules/side-effect.js': sideEffect('side-effect'),
-    [GATHER]: "import '../modules/side-effect.js';\nexport function collect() {}\n",
+export const RESOLVE_FIXTURE = {
+  name: 'resolve',
+  checks: [
+    {
+      title: 'getResolve finds the file for the browser and for each server runtime',
+      expected: ['browser', 'node', 'edge', 'rsc-node', 'rsc-edge'].map(name => `exports-${name}`),
+    },
+    {
+      title: 'getResolve uses the conditions "import" and "production"',
+      expected: ['kind-import', 'mode-production'],
+    },
+    {
+      title: 'getResolve uses the main fields that the loader gives',
+      expected: ['fields-browser', 'fields-module'],
+    },
+    {
+      title: 'getResolve uses a browser map, and ignores it when the loader asks for that',
+      expected: ['map-replaced', 'map-index'],
+    },
+    { title: 'getResolve uses the paths of jsconfig.json', expected: ['by-path'] },
+    { title: 'getResolve uses turbopack.resolveAlias', expected: ['by-alias'] },
+    { title: 'getResolve finds a linked package', expected: ['linked'] },
+  ],
+  links: { 'node_modules/linked': 'packages/linked' },
+  linkedFile: 'packages/linked/index.js',
+  ...minimalApp({
+    pageImports: ['exports', 'kind', 'mode', 'fields', 'map', 'linked', '@/by-path.js', 'aliased']
+      .map(specifier => `import '${specifier}';\n`)
+      .join(''),
+    files: {
+      'jsconfig.json': '{ "compilerOptions": { "paths": { "@/*": ["./modules/*"] } } }\n',
+      'modules/by-path.js': marks('by-path'),
+      'modules/by-alias.js': marks('by-alias'),
+      'packages/linked/package.json': '{ "name": "linked", "version": "1.0.0" }\n',
+      'packages/linked/index.js': marks('linked'),
+      ...packageFiles('kind', { exports: { import: './import.js' } }, ['import']),
+      ...packageFiles(
+        'mode',
+        { exports: { development: './development.js', production: './production.js' } },
+        ['development', 'production']
+      ),
+      ...packageFiles(
+        'exports',
+        {
+          exports: {
+            'react-server': { 'edge-light': './rsc-edge.js', default: './rsc-node.js' },
+            'edge-light': './edge.js',
+            browser: './browser.js',
+            node: './node.js',
+            default: './default.js',
+          },
+        },
+        ['browser', 'default', 'edge', 'node', 'rsc-edge', 'rsc-node']
+      ),
+      ...packageFiles(
+        'fields',
+        { main: './main.js', module: './module.js', browser: './browser.js' },
+        ['browser', 'main', 'module']
+      ),
+      ...packageFiles('map', { main: './index.js', browser: { './index.js': './replaced.js' } }, [
+        'index',
+        'replaced',
+      ]),
+    },
+  }),
+};
+
+/** A module that only the loader reads imports a file that does not exist. */
+export const MISSING_FILE_FIXTURE = {
+  name: 'missing-file',
+  warning: 'probe: no file for ./absent.js',
+  ...minimalApp({
+    roots: ['modules/extra.js'],
+    files: { 'modules/extra.js': `import './absent.js';\n${marks('extra')}` },
+  }),
+};
+
+export const FAILURE_FIXTURE = {
+  name: 'failure',
+  ...minimalApp({
+    pageImports: "import '../modules/broken.js';\n",
+    files: { 'modules/broken.js': '// probe-throws\nexport const broken = true;\n' },
   }),
 };
 
 /**
- * Data modules that the gather module imports only for their side effect.
- * Each one reports that it ran. `pure` marks the report as free of side
- * effects, which is what Turbopack sees in a real data module. `flagged` is in
- * a package with `"sideEffects": false`. The same package has one module with a
- * used binding, which is the form that the design needs.
+ * Changes of a project between two builds that share a disk cache. `data` is what the
+ * sheet must have after the change. Each change stays for the next one.
  */
-export const UNUSED_BINDING_FIXTURE = {
-  name: 'unused-binding',
-  modules: ['flagged', 'impure', 'pure'],
-  files: minimalApp({
-    'modules/impure.js': '// probe-data: impure\n// probe-reports: impure\n',
-    'modules/pure.js': '// probe-data: pure\n// probe-reports: pure\n',
-    'modules/flagged/index.js': '// probe-data: flagged\n// probe-reports: impure\n',
-    'modules/flagged/package.json': '{ "sideEffects": false }\n',
-    'modules/flagged/used.js': '// probe-data: flagged-used\n',
-    [GATHER]: `import * as used from '../modules/flagged/used.js${QUERY}';
-import '../modules/impure.js${QUERY}';
-import '../modules/pure.js${QUERY}';
-import '../modules/flagged/index.js${QUERY}';
-export const collect = used.collect;
-`,
+export const WARM_FIXTURE = {
+  name: 'warm',
+  ...minimalApp({
+    pageImports: "import '../modules/first.js';\n",
+    roots: ['modules/extra.js'],
+    files: {
+      'modules/first.js': `import './second';\n${marks('first')}`,
+      'modules/second.js': marks('second'),
+      // Only the loader reads this module, so the build passes with no `late.js`.
+      'modules/extra.js': `import './late.js';\n${marks('extra')}`,
+    },
   }),
+  data: ['app-layout', 'app-page', 'extra', 'first', 'second'],
+  changes: [
+    {
+      title: 'an edit of a file from addDependency runs the loader again',
+      files: { 'modules/second.js': marks('edited') },
+      data: ['app-layout', 'app-page', 'edited', 'extra', 'first'],
+    },
+    // The next two changes touch no file from `addDependency`. Only the search knows them.
+    {
+      title: 'a new file that a search finds first runs the loader again',
+      files: { 'modules/second.jsx': marks('found-first') },
+      data: ['app-layout', 'app-page', 'extra', 'first', 'found-first'],
+    },
+    {
+      title: 'a new file that a search did not find before runs the loader again',
+      files: { 'modules/late.js': marks('late') },
+      data: ['app-layout', 'app-page', 'extra', 'first', 'found-first', 'late'],
+    },
+    {
+      title: 'a new root in the loader options runs the loader again',
+      files: { 'app/new/page.js': page('new-page') },
+      roots: ['app/new/page.js'],
+      data: ['app-layout', 'app-page', 'extra', 'first', 'found-first', 'late', 'new-page'],
+    },
+  ],
 };
-
-const posix = file => file.split(path.sep).join('/');
-const TARGET = 'modules/target.js';
-
-const importGather = specifier =>
-  gatherModule(
-    `import * as target from ${JSON.stringify(specifier)};\nconst modules = { target };`
-  );
-
-const gatherTarget = () => importGather(`../${TARGET}${QUERY}`);
-
-/**
- * Each way to name a module in generated code. An absolute path is different on
- * Windows, so each form is tested alone.
- *
- * `required` marks the forms that the design uses. `gather` and `entry` get the
- * absolute directory of the project.
- */
-export const SPECIFIER_FORMS = [
-  {
-    form: 'import: relative path',
-    required: true,
-    gather: gatherTarget,
-  },
-  {
-    form: 'import: absolute path, native separators',
-    gather: dir => importGather(path.join(dir, TARGET) + QUERY),
-  },
-  {
-    form: 'import: absolute path, / separators',
-    gather: dir => importGather(posix(path.join(dir, TARGET)) + QUERY),
-  },
-  {
-    form: 'import: file URL',
-    gather: dir => importGather(pathToFileURL(path.join(dir, TARGET)).href + QUERY),
-  },
-  {
-    form: 'import: relative path, \\ separators',
-    gather: () => importGather(`..\\${TARGET.replaceAll('/', '\\')}${QUERY}`),
-  },
-  {
-    form: 'glob: relative to the gather module',
-    required: true,
-    gather: () => globGather(['../modules/*.js']),
-  },
-  { form: 'glob: / as the project directory', gather: () => globGather(['/modules/*.js']) },
-  {
-    form: 'glob: / as the Turbopack root',
-    gather: (dir, root) => globGather([`/${posix(path.relative(root, dir))}/modules/*.js`]),
-  },
-  {
-    form: 'importModule: absolute path, native separators',
-    required: true,
-    entry: dir => path.join(dir, GATHER),
-  },
-  { form: 'importModule: relative path', entry: () => `./${GATHER}` },
-  {
-    form: 'importModule: absolute path, / separators',
-    entry: dir => posix(path.join(dir, GATHER)),
-  },
-].map(({ form, required = false, gather = gatherTarget, entry }, index) => ({
-  name: `specifier-${index}`,
-  form,
-  required,
-  gather,
-  entry,
-  files: minimalApp({ [TARGET]: component('target') }),
-}));

@@ -16,28 +16,12 @@ import { mapWithLimit } from './lib/concurrency.mjs';
 import { parseOptions } from './lib/options.mjs';
 import { run } from './lib/process.mjs';
 import { buildFailure, firstLine, formatMarkdown, formatText } from './lib/report.mjs';
-import dataVariant from './loaders/data-variant.mjs';
 import graphCarrier from './loaders/graph-carrier.mjs';
 import ledgerCarrier from './loaders/ledger-carrier.mjs';
 import { ledgerConfig } from './loaders/ledger-config.mjs';
 import ledgerSource from './loaders/ledger-source.mjs';
 
-const variant = (source, resourcePath = '/app/a.js') =>
-  dataVariant.call({ resourcePath, resourceQuery: '?probe-data' }, source);
-
 const idOf = config => config.turbopack.rules['*.js'].loaders[0].options.ledgerId;
-
-/** Runs the graph carrier loader on a gather module that `importModule` returns. */
-const runGraphCarrier = importModule =>
-  promisify(callback => {
-    const context = {
-      async: () => callback,
-      getOptions: () => ({ entry: '/app/gather.js' }),
-      importModule,
-    };
-
-    void graphCarrier.call(context, '.own { color: red; }');
-  })();
 
 const causeOf = output => firstLine(buildFailure({ code: 1, output }));
 
@@ -131,11 +115,11 @@ void describe('buildFailure', () => {
       'Error: Turbopack build failed with 2 errors:',
       './carrier.css',
       'Error: Error evaluating Node.js code',
-      'Error: importModule: unable to resolve ./a.js',
+      'Error: Could not read ./a.js',
       "Error: Module not found: Can't resolve './a.js'",
     ].join('\r\n');
 
-    assert.equal(causeOf(output), 'Error: importModule: unable to resolve ./a.js');
+    assert.equal(causeOf(output), 'Error: Could not read ./a.js');
     assert.ok(buildFailure({ code: 1, output }).includes('Module not found'));
   });
 
@@ -154,9 +138,10 @@ void describe('buildFailure', () => {
 });
 
 void describe('describeDifference', () => {
-  void it('names the missing and the extra items, and is empty for equal lists', () => {
+  void it('names the missing, the extra and the repeated items, and is empty for equal lists', () => {
     assert.equal(describeDifference(['a', 'c'], ['a', 'b']), 'missing: b; not expected: c');
     assert.equal(describeDifference(['b', 'a'], ['a', 'b']), '');
+    assert.equal(describeDifference(['a', 'a'], ['a']), 'repeated: a');
   });
 });
 
@@ -223,50 +208,77 @@ void describe('run', () => {
   });
 });
 
-void describe('data variant loader', () => {
-  void it('keeps the data and the relative imports, and drops the code of the user', () => {
-    const code = variant(
-      "import x from './x.js';\nimport '../y.js';\nimport react from 'react';\n// probe-data: a\nsideEffect();\n"
-    );
-
-    assert.match(code, /from "\.\/x\.js\?probe-data"/);
-    assert.match(code, /from "\.\.\/y\.js\?probe-data"/);
-    assert.match(code, /out\.push\("a"\)/);
-    assert.doesNotMatch(code, /react|sideEffect/);
-  });
-
-  void it('answers a file that is not JavaScript with an empty module', () => {
-    assert.equal(variant('.a { color: red }', '/app/a.css'), 'export function collect() {}');
-  });
-
-  void it('fails in the loader or in the data module, as the comment asks', () => {
-    assert.throws(() => variant('// probe-throws: loader\n'), /loader of a data module failed/);
-    assert.match(variant('// probe-throws: module\n'), /^throw new Error/m);
-  });
-});
-
 void describe('graph carrier loader', () => {
-  void it('writes the collected data, and the user code that ran, after the own rules', async () => {
-    const css = await runGraphCarrier(async entry => {
-      assert.equal(entry, '/app/gather.js');
-      globalThis.turbopackProbe.evaluated.push('leaked');
+  const dir = mkdtempSync(path.join(tmpdir(), 'graph-loader-'));
 
-      return { collect: (_seen, out) => out.push('a', 'b') };
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** Runs the loader from `a.js`, with a search that knows only relative files. */
+  const runLoader = async files => {
+    const dependencies = [];
+    const warnings = [];
+    const conditions = [];
+
+    for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, file), text);
+
+    const context = {
+      addDependency: file => dependencies.push(path.basename(file)),
+      emitWarning: ({ message }) => warnings.push(message),
+      getOptions: () => ({
+        roots: [path.join(dir, 'a.js')],
+        outsideFile: path.join(dir, 'outside.js'),
+      }),
+      mode: 'production',
+      resourcePath: path.join(dir, 'carrier.css'),
+      getResolve: options => {
+        conditions.push(options?.conditionNames.join(' '));
+
+        return async (directory, specifier) => {
+          const file = path.join(directory, specifier);
+
+          if (!fs.existsSync(file)) throw new Error('not found');
+
+          return file;
+        };
+      },
+    };
+    const css = await graphCarrier.call(context, '.own { color: red; }');
+
+    return { css, dependencies, warnings, conditions };
+  };
+
+  void it('follows a cycle one time, and writes the data after the own rules', async () => {
+    const { css, dependencies, warnings, conditions } = await runLoader({
+      'a.js': "import { b } from './b.js';\n// probe-data: a\n",
+      'b.js': "import './a.js';\n// probe-data: b\n",
     });
 
     assert.match(css, /^\.own \{ color: red; \}\n\.probe-graph \{/);
     assert.match(css, /--data: "a\|b";/);
-    assert.match(css, /--evaluated: "leaked";/);
+    assert.deepEqual(dependencies, ['a.js', 'b.js']);
+    assert.deepEqual(warnings, []);
+    assert.match(css, /--files: "a\.js\|b\.js";/);
+    assert.match(css, /--outside: "refused";/);
+    assert.deepEqual(conditions, [
+      undefined,
+      'node import module production',
+      'react-server node import module production',
+      'edge-light browser import module production',
+      'react-server edge-light browser import module production',
+    ]);
   });
 
-  void it('reports a failed import, and leaves no global after it', async () => {
-    await assert.rejects(
-      runGraphCarrier(async () => {
-        throw new Error('no gather module');
-      }),
-      /no gather module/
-    );
-    assert.equal(globalThis.turbopackProbe, undefined);
+  void it('gives a warning for an import with no file', async () => {
+    const { css, warnings } = await runLoader({
+      'a.js': "import './absent.js';\n// probe-data: a\n",
+    });
+
+    assert.match(css, /--data: "a";/);
+    assert.deepEqual(warnings, ['probe: no file for ./absent.js']);
+  });
+
+  void it('fails for a module that asks for it', async () => {
+    await assert.rejects(runLoader({ 'a.js': '// probe-throws\n' }), /carrier loader failed/);
   });
 });
 

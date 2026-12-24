@@ -91,8 +91,9 @@ module.exports = stylexPlugin({
 });
 ```
 
-Using Turbopack? Import from `@stylexswc/nextjs-plugin/turbopack` instead and
-add `@stylexswc/postcss-plugin` for CSS extraction — see the
+Using Turbopack? Import from `@stylexswc/nextjs-plugin/turbopack` instead, and
+set `cssExtraction: 'carrier'` or add `@stylexswc/postcss-plugin` for CSS
+extraction — see the
 [plugin README](./packages/nextjs-plugin/README.md#using-with-turbopack).
 
 ### Vite (and other bundlers via unplugin)

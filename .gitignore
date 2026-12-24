@@ -76,6 +76,9 @@ __pycache__/
 # Per-developer lefthook overrides
 lefthook-local.yml
 
+# Compiled plugins, which `@swc/core` writes when a test runs a real plugin
+.swc/
+
 # Watchman probe files, dropped in the repo root by the daemon
 .watchman-cookie-*
 

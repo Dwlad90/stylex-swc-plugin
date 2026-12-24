@@ -11,37 +11,14 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
-import { BUILD_TEST_TIMEOUT, developProject, withDevProject, writeFiles } from './build-project';
+import { assertBuilt, developProject, withDevProject, writeFiles } from './build-project';
 import type { DevServer, ProjectFiles } from './build-project';
-import { BASE, PAGES_APP, marksIn, styled } from './carrier-project';
+import { BASE, PAGES_APP, emittedCss, marksIn, styled } from './carrier-project';
 import { LOG_ENVIRONMENT, compilerRuns, logFileOf, takeLogOf, threadsOf } from './compile-log';
-
-/** The first compile of a page is slow on a busy system. */
-const PAGE = { timeout: 60_000, interval: 100 };
-
-/** The CSS that a page of the server gives to the browser. */
-async function cssOf({ address }: DevServer, route = '/'): Promise<string> {
-  const html = await (await fetch(address + route)).text();
-  const links = new Set(
-    Array.from(html.matchAll(/href="([^"]+\.css[^"]*)"/g), ([, link = '']) =>
-      link.replaceAll('&amp;', '&')
-    )
-  );
-  const sheets = await Promise.all(
-    Array.from(links, async link => (await fetch(new URL(link, address))).text())
-  );
-
-  return sheets.join('\n');
-}
-
-/** Waits until the sheet of a page has these marks. The CSS comes after the JavaScript. */
-const waitForMarks = (server: DevServer, marks: number[], route?: string): Promise<void> =>
-  vi.waitFor(async () => {
-    expect(marksIn(await cssOf(server, route))).toEqual(marks);
-  }, PAGE);
+import { DEV_TEST_TIMEOUT, cssOf, pageOf, waitFor, waitForMarks } from './served-styles';
 
 /** The names of the variables that the sheet uses, and of those that it sets. */
 const variablesOf = (css: string): { used: string[]; set: string[] } => ({
@@ -53,18 +30,19 @@ const variablesOf = (css: string): { used: string[]; set: string[] } => ({
 const watchedText = ({ projectDir }: DevServer, name: 'id' | 'stamp'): string =>
   readFileSync(path.join(projectDir, '.stylexswc', name), 'utf8');
 
-const page = async ({ address }: DevServer, route = '/'): Promise<string> =>
-  (await fetch(address + route)).text();
-
 /**
- * Turbopack writes its disk cache only after some seconds of work. A small project can
- * have less work than that, and then its last compiles are never written.
+ * What `waitForDiskCache` needs. Turbopack writes its disk cache only after some seconds of
+ * work. A small project can have less work than that, and then its last compiles are never
+ * written.
  */
-const WRITE_CACHE_SOON = { TURBO_ENGINE_SNAPSHOT_MIN_ACTIVE_TIME_MILLIS: '0' };
+const CACHE_ENVIRONMENT = {
+  ...LOG_ENVIRONMENT,
+  TURBO_ENGINE_SNAPSHOT_MIN_ACTIVE_TIME_MILLIS: '0',
+};
 
 /**
  * Waits until the disk cache of Turbopack has the last compile. The server must run with
- * `LOG_ENVIRONMENT` and `WRITE_CACHE_SOON`.
+ * `CACHE_ENVIRONMENT`.
  *
  * Turbopack writes the cache about 2 seconds after its work stops, and replaces the file
  * `CURRENT` at the end. If the server stops earlier, the next one runs each loader again.
@@ -74,14 +52,15 @@ async function waitForDiskCache(server: DevServer): Promise<void> {
   const cacheDir = path.join(server.projectDir, '.next', 'dev', 'cache', 'turbopack');
   const lastCompile = statSync(logFileOf(server.projectDir)).mtimeMs;
 
-  await vi.waitFor(
+  await waitFor(
+    'write of the disk cache of Turbopack',
     async () => {
       const times = globSync('*/CURRENT', { cwd: cacheDir }).map(
         file => statSync(path.join(cacheDir, file)).mtimeMs
       );
 
       // Turbopack does not always write after its last work, so each check gives it some more.
-      await page(server);
+      await pageOf(server);
       expect(Math.max(0, ...times)).toBeGreaterThan(lastCompile + 1000);
     },
     { timeout: 40_000, interval: 3000 }
@@ -145,7 +124,7 @@ describe.concurrent('the carrier setup in next dev', () => {
         await waitForMarks(server, [4, 5, 20]);
       });
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
   );
 
   test(
@@ -154,27 +133,32 @@ describe.concurrent('the carrier setup in next dev', () => {
       const withText = (mark: number, text: string): string =>
         styled(mark).replace('{children}', text);
 
-      await developProject(
+      await withDevProject(
         'carrier',
         { ...BASE, 'app/page.js': withText(1, 'first text') },
-        async server => {
-          await waitForMarks(server, [1]);
+        (_projectDir, develop) =>
+          develop(async server => {
+            await waitForMarks(server, [1]);
 
-          const stamp = watchedText(server, 'stamp');
+            const stamp = watchedText(server, 'stamp');
 
-          writeFiles(server.projectDir, { 'app/page.js': withText(1, 'second text') });
-          await vi.waitFor(async () => {
-            expect(await page(server)).toContain('second text');
-          }, PAGE);
-          expect(watchedText(server, 'stamp')).toBe(stamp);
+            writeFiles(server.projectDir, { 'app/page.js': withText(1, 'second text') });
+            await waitFor('page with the second text', async () => {
+              expect(await pageOf(server)).toContain('second text');
+            });
+            // The page can come before the last loader ran. Turbopack writes its cache only
+            // after all work stops.
+            await waitForDiskCache(server);
+            expect(watchedText(server, 'stamp')).toBe(stamp);
 
-          writeFiles(server.projectDir, { 'app/page.js': withText(2, 'second text') });
-          await waitForMarks(server, [2]);
-          expect(watchedText(server, 'stamp')).not.toBe(stamp);
-        }
+            writeFiles(server.projectDir, { 'app/page.js': withText(2, 'second text') });
+            await waitForMarks(server, [2]);
+            expect(watchedText(server, 'stamp')).not.toBe(stamp);
+          }),
+        CACHE_ENVIRONMENT
       );
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
   );
 
   test(
@@ -199,14 +183,106 @@ describe.concurrent('the carrier setup in next dev', () => {
 
         // The browser gets the code that corrects the first load of a page.
         const scripts = Array.from(
-          (await page(server)).matchAll(/src="([^"]+\.js[^"]*)"/g),
+          (await pageOf(server)).matchAll(/src="([^"]+\.js[^"]*)"/g),
           ([, source = '']) => fetch(new URL(source, server.address)).then(body => body.text())
         );
 
         expect((await Promise.all(scripts)).join('\n')).toContain('refreshStylesheets');
       });
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
+  );
+
+  test(
+    'gives an edit of a shared module to the routes of both routers',
+    async () => {
+      const files: ProjectFiles = {
+        ...BASE,
+        'app/page.js': `export { default } from '../modules/shared';\n${styled(1).replace('default ', '')}`,
+        'pages/_app.js': "import '../app/carrier.css';\nexport { default } from 'next/app';",
+        'pages/legacy.js': `export { default } from '../modules/shared';\n${styled(2).replace('default ', '')}`,
+        'modules/shared.js': styled(3),
+      };
+
+      await developProject('carrier', files, async server => {
+        await waitForMarks(server, [1, 3]);
+        await waitForMarks(server, [1, 2, 3], '/legacy');
+
+        writeFiles(server.projectDir, { 'modules/shared.js': styled(30) });
+        await waitForMarks(server, [1, 2, 30]);
+        await waitForMarks(server, [1, 2, 30], '/legacy');
+
+        const newClass = /\.([\w-]+)\s*\{\s*z-index:\s*30/.exec(await cssOf(server))?.[1];
+
+        expect(newClass).toBeDefined();
+        // Each router compiles the module for itself. The sheet is new after the first
+        // compile, so a page can have the old class for a moment.
+        for (const route of ['/', '/legacy']) {
+          await waitFor(`new class on ${route}`, async () => {
+            expect(await pageOf(server, route)).toContain(newClass);
+          });
+        }
+      });
+    },
+    DEV_TEST_TIMEOUT
+  );
+
+  // No page imports the module when it comes back, so no loader runs on it. Only the loader
+  // of the stylesheet can see that the file is there again.
+  test(
+    'gives the rule of a deleted module again when the same text comes back',
+    async () => {
+      const deleted = { 'modules/deleted.js': styled(2) };
+      const files: ProjectFiles = {
+        ...BASE,
+        ...deleted,
+        'app/page.js': styled(1, ['../modules/deleted']),
+      };
+
+      await developProject('carrier', files, async server => {
+        await waitForMarks(server, [1, 2]);
+
+        writeFiles(server.projectDir, { 'app/page.js': styled(10) });
+        rmSync(path.join(server.projectDir, 'modules', 'deleted.js'));
+        await waitForMarks(server, [10]);
+
+        writeFiles(server.projectDir, deleted);
+        await waitForMarks(server, [2, 10]);
+        expect(await cssOf(server)).toContain('.own-content');
+      });
+    },
+    DEV_TEST_TIMEOUT
+  );
+
+  // A build also deletes its own state here, and this must not be the state of dev.
+  test(
+    'keeps all styles when a build runs in the same project',
+    async () => {
+      const files: ProjectFiles = {
+        ...APP,
+        'settings.json': JSON.stringify({ cleanBeforeBuild: true } satisfies Settings),
+      };
+
+      await withDevProject('carrier', files, (projectDir, develop, build) =>
+        develop(async server => {
+          await waitForMarks(server, [1, 2, 3]);
+
+          const id = watchedText(server, 'id');
+          const result = await build();
+
+          assertBuilt(result);
+          expect(marksIn(emittedCss(result))).toEqual([1, 2, 3, 4]);
+          expect(marksIn(await cssOf(server))).toEqual([1, 2, 3]);
+
+          // The new sheet must have the modules that have no edit too.
+          writeFiles(projectDir, { 'modules/client.js': styled(20, [], "'use client';") });
+          await waitForMarks(server, [1, 3, 20]);
+          // A lost ledger gets a new id, and its styles come back only after more work.
+          expect(watchedText(server, 'id')).toBe(id);
+        })
+      );
+    },
+    DEV_TEST_TIMEOUT
   );
 
   test(
@@ -253,9 +329,9 @@ describe.concurrent('the carrier setup in next dev', () => {
         writeFiles(server.projectDir, {
           'modules/tokens.stylex.ts': "import '@stylexjs/stylex'; (",
         });
-        await vi.waitFor(async () => {
-          expect(await page(server)).toContain('tokens.stylex.ts');
-        }, PAGE);
+        await waitFor('page with the error of the token file', async () => {
+          expect(await pageOf(server)).toContain('tokens.stylex.ts');
+        });
         writeFiles(server.projectDir, { 'modules/tokens.stylex.ts': tokenFile(44, 'five') });
         await waitForMarks(server, [22, 44]);
 
@@ -263,28 +339,28 @@ describe.concurrent('the carrier setup in next dev', () => {
         const namesOfPackage = variablesOf(await cssOf(server));
 
         writeFiles(server.projectDir, { 'package.json': '{ "name": "renamed-app" }' });
-        await vi.waitFor(async () => {
+        await waitFor('new name of the package in the variables', async () => {
           const names = variablesOf(await cssOf(server));
 
           expect(names.used).not.toEqual(namesOfPackage.used);
           expect(names.set).toEqual(expect.arrayContaining(names.used));
-        }, PAGE);
+        });
 
         // The path is a part of the names of the variables, so the code and the sheet must
         // both change.
         const oldNames = variablesOf(await cssOf(server));
 
         renameSync(tokens, tokens.replace('.ts', '.js'));
-        await vi.waitFor(async () => {
+        await waitFor('new name of the token file in the variables', async () => {
           const names = variablesOf(await cssOf(server));
 
           expect(names.used).not.toEqual(oldNames.used);
           expect(names.set).toEqual(expect.arrayContaining(names.used));
-        }, PAGE);
+        });
         await waitForMarks(server, [22, 44]);
       });
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
   );
 
   test(
@@ -322,9 +398,9 @@ describe.concurrent('the carrier setup in next dev', () => {
           mkdirSync(path.join(projectDir, ...oldCache), { recursive: true });
           await develop(async server => {
             await waitForMarks(server, [1, 2, 3, 4]);
-            await vi.waitFor(() => {
+            await waitFor('removal of the old cache', () => {
               expect(existsSync(path.join(projectDir, ...oldCache))).toBe(false);
-            }, PAGE);
+            });
           });
           expect(takeRuns()).toEqual({});
           expect(existsSync(path.join(state, 'ledger'))).toBe(true);
@@ -332,9 +408,9 @@ describe.concurrent('the carrier setup in next dev', () => {
           remove(state);
           await develop(async server => {
             // Next.js 16.4 also runs the loaders of the other route now, and 16.5 does not.
-            await vi.waitFor(async () => {
+            await waitFor('sheet with the styles of the first route', async () => {
               expect(marksIn(await cssOf(server))).toEqual(expect.arrayContaining([1, 2, 3]));
-            }, PAGE);
+            });
             await waitForMarks(server, [1, 2, 3, 4], '/other');
 
             expect(takeRuns()).toEqual(ONE_RUN_EACH);
@@ -345,10 +421,10 @@ describe.concurrent('the carrier setup in next dev', () => {
             await waitForMarks(server, [1, 3, 4, 20]);
           });
         },
-        { ...LOG_ENVIRONMENT, ...WRITE_CACHE_SOON }
+        CACHE_ENVIRONMENT
       );
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
   );
 
   test(
@@ -369,7 +445,7 @@ describe.concurrent('the carrier setup in next dev', () => {
           }
 
           writeFiles(server.projectDir, edit);
-          await vi.waitFor(async () => {
+          await waitFor('complete sheet after the ledger was lost', async () => {
             expect(watchedText(server, 'id')).not.toBe(lostId);
             // Next.js 16.5 runs only the loaders of a route that the browser requests.
             expect(marksIn(await cssOf(server, '/other'))).toContain(4);
@@ -379,7 +455,7 @@ describe.concurrent('the carrier setup in next dev', () => {
             // The sheet from before the edit does not have both.
             expect(css).toContain(expected.content);
             expect(marksIn(css)).toEqual([1, 3, 4, expected.clientMark]);
-          }, PAGE);
+          });
         };
 
         await waitForMarks(server, [1, 2, 3]);
@@ -403,7 +479,7 @@ describe.concurrent('the carrier setup in next dev', () => {
         });
       });
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
   );
 
   test.each([undefined, 'forceWorkerThreads'] as const)(
@@ -432,6 +508,6 @@ describe.concurrent('the carrier setup in next dev', () => {
         LOG_ENVIRONMENT
       );
     },
-    BUILD_TEST_TIMEOUT
+    DEV_TEST_TIMEOUT
   );
 });

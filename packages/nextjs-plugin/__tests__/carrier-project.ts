@@ -37,8 +37,8 @@ export const BASE: ProjectFiles = {
 };
 
 /** The text of each stylesheet that the build gives to the browser. */
-function stylesheetsOf({ projectDir }: BuildResult): string[] {
-  const directory = path.join(projectDir, '.next', 'static');
+function stylesheetsOf({ projectDir }: BuildResult, distDir = '.next'): string[] {
+  const directory = path.join(projectDir, distDir, 'static');
 
   return readdirSync(directory, { recursive: true, encoding: 'utf8' })
     .filter(file => file.endsWith('.css'))
@@ -46,7 +46,8 @@ function stylesheetsOf({ projectDir }: BuildResult): string[] {
 }
 
 /** All CSS that the build gives to the browser. */
-export const emittedCss = (result: BuildResult): string => stylesheetsOf(result).join('\n');
+export const emittedCss = (result: BuildResult, distDir?: string): string =>
+  stylesheetsOf(result, distDir).join('\n');
 
 /**
  * The one stylesheet of a good build. A project that imports only the carrier has no

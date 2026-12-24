@@ -9,6 +9,7 @@ import { chromium, firefox, webkit } from 'playwright';
 import type { Browser } from 'playwright';
 import { afterAll, beforeAll, describe, test } from 'vitest';
 
+import type { Settings } from '../__fixtures__/carrier/next.config';
 import { BUILD_TEST_TIMEOUT, developProject, writeFiles } from '../build-project';
 import type { ProjectFiles } from '../build-project';
 import { BASE, PAGES_APP } from '../carrier-project';
@@ -58,6 +59,13 @@ const routeOf = (specifier: string): string =>
     'export default function R() { return <main><C /></main>; }',
   ].join('\n');
 
+const PAGES_ROUTER: ProjectFiles = {
+  ...MODULES,
+  'pages/_app.js': PAGES_APP,
+  'pages/index.js': HOME,
+  'pages/other.js': routeOf('../modules/other'),
+};
+
 const ROUTERS: Record<string, ProjectFiles> = {
   'App Router': {
     ...MODULES,
@@ -65,13 +73,29 @@ const ROUTERS: Record<string, ProjectFiles> = {
     'app/page.js': HOME,
     'app/other/page.js': routeOf('../../modules/other'),
   },
-  'Pages Router': {
-    ...MODULES,
-    'pages/_app.js': PAGES_APP,
-    'pages/index.js': HOME,
-    'pages/other.js': routeOf('../modules/other'),
-  },
+  'Pages Router': PAGES_ROUTER,
 };
+
+const BASE_PATH = '/docs';
+
+interface FirstLoad {
+  readonly name: string;
+  readonly files: ProjectFiles;
+  readonly basePath: string;
+}
+
+const FIRST_LOADS: FirstLoad[] = [
+  ...Object.entries(ROUTERS).map(([name, files]) => ({ name, files, basePath: '' })),
+  {
+    name: 'Pages Router with a basePath',
+    // The code that corrects the first load finds a stylesheet by its URL.
+    files: {
+      ...PAGES_ROUTER,
+      'settings.json': JSON.stringify({ basePath: BASE_PATH } satisfies Settings),
+    },
+    basePath: BASE_PATH,
+  },
+];
 
 describe.each([chromium, firefox, webkit])('next dev in a browser', browserType => {
   let browser: Browser;
@@ -84,16 +108,16 @@ describe.each([chromium, firefox, webkit])('next dev in a browser', browserType 
     await browser.close();
   }, BUILD_TEST_TIMEOUT);
 
-  test.concurrent.for(Object.entries(ROUTERS))(
-    `shows the styles of a route that was not compiled before in the %s (${browserType.name()})`,
+  test.concurrent.for(FIRST_LOADS)(
+    `shows the styles of a route that was not compiled before in the $name (${browserType.name()})`,
     { timeout: BUILD_TEST_TIMEOUT },
-    async ([, files], { expect, onTestFinished }) => {
+    async ({ files, basePath }, { expect, onTestFinished }) => {
       await developProject('carrier', files, async ({ address }) => {
-        const home = await openDevPage(browser, address, onTestFinished);
+        const home = await openDevPage(browser, address + basePath, onTestFinished);
 
         await expect.poll(home.paddings, UPDATE).toEqual({ counter: '11px', text: '12px' });
 
-        const other = await openDevPage(browser, `${address}/other`, onTestFinished);
+        const other = await openDevPage(browser, `${address}${basePath}/other`, onTestFinished);
 
         await expect.poll(other.paddings, UPDATE).toEqual({ other: '13px' });
       });

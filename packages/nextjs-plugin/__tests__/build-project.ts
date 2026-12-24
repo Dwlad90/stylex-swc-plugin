@@ -1,14 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -92,7 +85,8 @@ async function withProject<T>(
     return await use(projectDir);
   } finally {
     // A build that was stopped can still write a file for a short time.
-    rmSync(projectDir, { recursive: true, force: true, maxRetries: 5 });
+    // On Windows this fails until the last process has stopped.
+    await rm(projectDir, { recursive: true, force: true, maxRetries: 20 });
   }
 }
 

@@ -139,6 +139,16 @@ describe('the files of extractionRoots', () => {
     expect(list({ extractionRoots: [`${directory()}/modules/*.js`] })).toEqual(['modules/a.js']);
   });
 
+  test.each([
+    [path.join('modules', '*.js'), 'modules/a.js'],
+    [path.join('modules', '**', 'b.js'), 'modules/deep/b.js'],
+    [path.join('node_modules', '@acme', 'ui', '*.js'), 'node_modules/@acme/ui/index.js'],
+  ])('come from the glob %s of path.join', (glob, expected) => {
+    write('modules/a.js', 'modules/deep/b.js', 'node_modules/@acme/ui/index.js');
+
+    expect(list({ extractionRoots: [glob] })).toEqual([expected]);
+  });
+
   test('do not have the files of a negative glob, which removes no route file', () => {
     write('app/page.js', 'modules/a.js', 'modules/page.js');
 

@@ -106,13 +106,22 @@ function listExtractionRoots(projectDir: string, globs: readonly string[]): Glob
   // `convertPathToPattern` of the library keeps the `\` before a name such as `(group)`.
   const base = escapePath(projectDir.split(path.sep).join('/'));
   const prefixLength = projectDir.length + 1;
-  const toAbsolute = (glob: string): string => {
+  const toAbsolute = (userGlob: string): string => {
+    // `path.join` writes `\` on Windows. It stays only where it can be an escape: a name there
+    // has no `*` and no `?`, but it can have the other characters of a pattern.
+    const glob =
+      path.sep === '\\' ? userGlob.replace(/\\(?![()[\]{}]|[!+@]\(|(?<=^\\)!)/g, '/') : userGlob;
     const isInProject = path.normalize(glob.slice(0, prefixLength)) === `${projectDir}${path.sep}`;
     const relative = isInProject ? glob.slice(prefixLength) : glob;
 
     return path.isAbsolute(relative) ? relative : path.posix.join(base, relative);
   };
-  const ignore = globs.filter(glob => glob.startsWith('!')).map(glob => toAbsolute(glob.slice(1)));
+  // On Windows the library compares an absolute negative glob with a path that has `\`, so it
+  // never matches. A drive in brackets is not absolute, and is compared with the `/` path.
+  const toNegative = (glob: string): string => glob.replace(/^([a-z]):/i, '[$1]:');
+  const ignore = globs
+    .filter(glob => glob.startsWith('!'))
+    .map(glob => toNegative(toAbsolute(glob.slice(1))));
 
   return positiveGlobs.map(glob => {
     const absolute = toAbsolute(glob);
@@ -122,7 +131,7 @@ function listExtractionRoots(projectDir: string, globs: readonly string[]): Glob
       files: globSync(absolute, {
         absolute: true,
         followSymbolicLinks: false,
-        ignore: [...ignore, `${fixedDirectory(absolute)}/**/node_modules/**`],
+        ignore: [...ignore, toNegative(`${fixedDirectory(absolute)}/**/node_modules/**`)],
       }),
     };
   });

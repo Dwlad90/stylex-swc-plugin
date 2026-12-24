@@ -125,14 +125,18 @@ function shareId(ledger: RuleLedger): boolean {
 }
 
 /**
- * Runs the loader of each module again if the ledger was deleted while the server runs.
+ * Runs the loader of each module again if the ledger was deleted while the server runs. If
+ * only the watched file was deleted, it gets the same id again.
  *
  * This does not compare the two copies of the id. A server with a different output
  * directory can write its id into the watched file, and each new rule would then run all
  * loaders of both servers.
  */
 export function recoverLostLedger(ledger: RuleLedger): void {
-  if (savedIdIn(ledgerIdFileOf(ledger.stateDir)) === undefined) {
+  if (
+    savedIdIn(ledgerIdFileOf(ledger.stateDir)) === undefined ||
+    !existsSync(watchedIdFileOf(ledger))
+  ) {
     shareId(ledger);
   }
 }

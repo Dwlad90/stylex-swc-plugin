@@ -47,13 +47,6 @@ export default async function carrierLoader(this: Context, source: string): Prom
     return source;
   }
 
-  // The config does not stop here, because `next typegen` reads it in the phase of a build.
-  if (options.graph !== undefined && process.platform === 'win32') {
-    throw new Error(
-      "StyleX does not support next build on Windows with cssExtraction: 'carrier' yet. Build on a different system, or remove the option and extract the CSS with @stylexswc/postcss-plugin."
-    );
-  }
-
   const rulesPerModule =
     options.graph === undefined
       ? await rulesOfLedger(this, options.moduleLoader)

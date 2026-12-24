@@ -36,6 +36,32 @@ export const ID_NAME = 'id';
 /** The id in a file. The file can be empty if the system stopped during the write. */
 export const savedIdIn = (file: string): string | undefined => readIfPresent(file) || undefined;
 
+const LOCKED_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/** The last wait of `replaceFile`. All waits together are about two seconds. */
+const MAX_WAIT_MS = 1024;
+
+/** Whether Windows refused to replace a file because a different process has it open. */
+const isLocked = (error: unknown): boolean =>
+  process.platform === 'win32' && LOCKED_CODES.has((error as NodeJS.ErrnoException).code ?? '');
+
+/** Renames a file. On Windows it waits until no other process has the old file open. */
+function replaceFile(from: string, to: string): void {
+  for (let wait = 1; ; wait *= 2) {
+    try {
+      renameSync(from, to);
+
+      return;
+    } catch (error) {
+      if (!isLocked(error) || wait > MAX_WAIT_MS) {
+        throw error;
+      }
+
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
+}
+
 /**
  * Writes a file with a rename, so that a reader never sees a part of it. The
  * temporary name is different for each write, because two processes can write one
@@ -46,7 +72,7 @@ export function writeFileAtomic(file: string, text: string): void {
 
   try {
     writeFileSync(temporary, text);
-    renameSync(temporary, file);
+    replaceFile(temporary, file);
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;

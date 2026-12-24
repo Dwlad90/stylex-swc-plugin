@@ -272,7 +272,7 @@ describe('the change stamp', () => {
 
     await load('a.js', styled(1));
     expect(readStamp()).not.toBe('');
-    expect(readdirSync(path.dirname(changeStamp)).sort()).toEqual(['.gitignore', 'stamp']);
+    expect(readdirSync(path.dirname(changeStamp)).sort()).toEqual(['.gitignore', 'id', 'stamp']);
   });
 });
 
@@ -333,6 +333,17 @@ describe('the ledger id', () => {
     expect(readId()).toBe(id);
     expect(marksIn((await makeSheet()).css)).toEqual([1, 2]);
     expect(start()).toBe(id);
+  });
+
+  // Each loader watches this file, so a loader that runs must make it again.
+  test('stays when only the watched file is deleted while the server runs', async () => {
+    const id = readId();
+
+    await load('a.js', styled(1));
+    rmSync(path.dirname(changeStamp), { recursive: true });
+    await load('a.js', styled(1));
+
+    expect(readId()).toBe(id);
   });
 
   // An edit of the carrier or of a token file runs only the loader of the carrier.

@@ -106,7 +106,8 @@ describe('the rules graph', () => {
 
   // A request of Turbopack cannot have these characters in its path.
   test('reads a file whose path has a #, a ?, a quote or a space', async () => {
-    const names = ['c#d', 'e?f', `g"'h`, 'i j'];
+    // Windows permits no `?` and no `"` in a name.
+    const names = ['c#d', "g'h", 'i j', process.platform === 'win32' ? 'e' : 'e?f"'];
     const { marks } = await collect({
       'page.js': names.map(name => `import ${JSON.stringify(`./${name}`)};`).join('\n'),
       ...Object.fromEntries(names.map((name, index) => [`${name}.js`, styled(index + 1)])),

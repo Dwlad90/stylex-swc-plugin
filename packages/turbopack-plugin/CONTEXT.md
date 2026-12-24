@@ -35,11 +35,13 @@ matching `empty|client-only`. Everything else empty gets a warning in the
 carrier setup. The PostCSS setup has no logger.
 _Avoid_: ignored file, excluded module
 
-**Transport**:
-The loader option that names the [rule transport](../plugin-shared/CONTEXT.md)
-of the carrier setup: `graph` in a build, where the carrier loader follows the
-imports to the rules, or `ledger` in dev, where the rules arrive through files
-on disk. It is absent in the PostCSS setup.
+**Graph transport**, **ledger transport**:
+The two [rule transports](../plugin-shared/CONTEXT.md) of the carrier setup,
+which the loader option `transport` names. With `graph`, in a build, the carrier
+loader follows the imports to the rules. With `ledger`, in dev, the rules arrive
+through files on disk. The option is absent in the PostCSS setup.
+[ADR 0004](../../docs/adr/0004-turbopack-rules-reach-one-sheet-by-two-transports.md)
+gives the reason for two.
 _Avoid_: mode, strategy
 
 **Rules graph**:
@@ -152,7 +154,8 @@ name, for example `tokens.stylex.ts`. After the compile, the code has the names
 of the variables and often does not use the import. Turbopack then drops the
 import and runs no loader on the file. In dev, the carrier loader thus compiles
 each token file that the ledger names. An edit of a token file runs the carrier
-loader and not each module that imports the file. _Avoid_: theme file, vars file
+loader and not each module that imports the file.
+_Avoid_: theme file, vars file
 
 **Stylesheet refresh**:
 The code that the plugin adds to `pages/_app` in dev. It requests each stylesheet of

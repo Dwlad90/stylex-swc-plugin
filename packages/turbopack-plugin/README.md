@@ -36,34 +36,41 @@ npm install @stylexjs/stylex
 
 ## Usage
 
-> [!IMPORTANT]
-> Turbopack does not support webpack plugins
-> ([see Next.js docs](https://nextjs.org/docs/app/api-reference/turbopack#webpack-plugins)),
-> so this loader only compiles StyleX code — it does not extract CSS.
->
-> For CSS extraction, configure
-> [`@stylexswc/postcss-plugin`](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/postcss-plugin#readme)
-> in your `postcss.config.js`:
->
-> <!-- stylex:include-extensions -->
->
-> ```js
-> // postcss.config.js
-> module.exports = {
->   plugins: {
->     '@stylexswc/postcss-plugin': {
->       include: [
->         'app/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
->         'components/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
->       ],
->       rsOptions: {
->         dev: process.env.NODE_ENV === 'development',
->       },
->     },
->     autoprefixer: {},
->   },
-> };
-> ```
+There are two ways to make the stylesheet:
+
+- **The carrier setup.** The loaders of this package write the CSS into a
+  carrier stylesheet, and compile each module one time. Only
+  [`@stylexswc/nextjs-plugin`](https://www.npmjs.com/package/@stylexswc/nextjs-plugin)
+  can configure it, with `cssExtraction: 'carrier'`. Its options are
+  `carrierCss`, `extractionPackages`, `extractionRoots`, `missingStyles`,
+  `cleanBeforeBuild` and `useCSSLayers`. The [README of that
+  package](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#carrier-setup)
+  describes them, their defaults, the migration and the limits.
+- **The PostCSS setup.** You configure the loader, as shown below, and
+  [`@stylexswc/postcss-plugin`](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/postcss-plugin#readme)
+  makes the stylesheet. The loader then gives no CSS.
+
+For the PostCSS setup, add the plugin to your `postcss.config.js`:
+
+<!-- stylex:include-extensions -->
+
+```js
+// postcss.config.js
+module.exports = {
+  plugins: {
+    '@stylexswc/postcss-plugin': {
+      include: [
+        'app/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
+        'components/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
+      ],
+      rsOptions: {
+        dev: process.env.NODE_ENV === 'development',
+      },
+    },
+    autoprefixer: {},
+  },
+};
+```
 
 Modify your `next.config.ts` to configure the loader for Turbopack:
 
@@ -94,8 +101,6 @@ export default nextConfig;
 ```
 
 ## Loader Options
-
-### Basic Options
 
 #### `rsOptions`
 
@@ -133,39 +138,6 @@ export default nextConfig;
 - Default: `['stylex', '@stylexjs/stylex']`
 - Description: Specifies where StyleX is imported from. Supports both string
   paths and import aliases.
-
-#### `useCSSLayers`
-
-- Type: `UseLayersType`
-- Default: `false`
-- Description: Wraps the generated CSS in cascade layers for better style
-  isolation.
-
-#### `nextjsMode`
-
-- Type: `boolean`
-- Default: `false`
-- Description: Enables Next.js-specific optimizations and compatibility
-  features.
-
-#### `extractCSS`
-
-- Type: `boolean`
-- Optional
-- Default: `true`
-- Description: Controls whether CSS should be extracted into a separate file.
-  Under Turbopack the loader cannot extract CSS itself (see the note above), so
-  extraction is handled by the PostCSS plugin.
-
-### Advanced Options
-
-#### `transformCss`
-
-- Type:
-  `(css: string, filePath: string | undefined) => string | Buffer | Promise<string | Buffer>`
-- Optional
-- Description: Custom CSS post-processing hook, applied when the loader emits
-  CSS. Use it to run PostCSS or other CSS transformations.
 
 ### Example Configuration
 
@@ -241,9 +213,11 @@ accepts a `RegExp` object and does this for you.
 
 ### Why are my styles missing in the browser?
 
-The loader compiles StyleX code but cannot extract CSS under Turbopack. Make
-sure `@stylexswc/postcss-plugin` is configured in `postcss.config.js` and that
-your app imports a CSS file containing the `@stylex;` directive.
+In the carrier setup, make sure that each root layout, or `pages/_app`, imports
+the carrier stylesheet. A build tells you which styles are missing.
+
+In the PostCSS setup, `postcss.config.js` must have `@stylexswc/postcss-plugin`.
+Your app must also import a CSS file that has the `@stylex;` directive.
 
 ### Should I use this package directly or `@stylexswc/nextjs-plugin`?
 

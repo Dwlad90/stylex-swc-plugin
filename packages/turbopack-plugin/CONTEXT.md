@@ -101,11 +101,15 @@ _Avoid_: manifest, sheet cache
 **Missing styles**:
 The styles that a page uses and that no stylesheet of a build has. The check runs
 after the compile. It takes the modules of the compile memo that are not in the
-sheet record, and searches the scripts of the output for the keys of their
-rules. The memo alone is not enough: it can have a module that is not in the
-application now, and Turbopack can remove a style that nobody uses. If the
-stylesheets do not have the content of the sheet record, no module imports the
-carrier stylesheet.
+sheet record, and searches the scripts of each page for the keys of their rules.
+It finds these scripts through the names in the manifests of Next.js, because a
+directory of the output can have files of an older build. The memo alone is not
+enough: it can have a module that is not in the application now, and Turbopack
+can remove a style that nobody uses. If the stylesheets do not have the content
+of the sheet record, no module imports the carrier stylesheet. If only some
+pages have it, the other pages that use its rules are named. If the output
+has the stylesheet and no page seems to have it, the check gives only a warning,
+because the manifests can have a new format.
 _Avoid_: coverage, lost rules, unreachable modules
 
 **Import lists**:

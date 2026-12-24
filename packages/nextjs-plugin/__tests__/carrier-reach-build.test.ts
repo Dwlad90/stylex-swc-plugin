@@ -12,7 +12,13 @@ import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
-import { BUILD_TEST_TIMEOUT, assertBuilt, buildProject, serveProject } from './build-project';
+import {
+  BUILD_TEST_TIMEOUT,
+  assertBuilt,
+  buildProject,
+  serveProject,
+  writeFiles,
+} from './build-project';
 import type { BuildResult } from './build-project';
 import { BASE, emittedCss, marksIn, styled } from './carrier-project';
 import { LOG_COMPILES, compilerRuns, takeLog } from './compile-log';
@@ -573,6 +579,43 @@ test(
     );
   },
   3 * BUILD_TEST_TIMEOUT
+);
+
+// The compiler accepts only a direct import of a token file, so the warning is always there.
+test(
+  'a token file of a package that is in no list gives a warning, although no script uses it',
+  async () => {
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.js': [
+          "import * as stylex from '@stylexjs/stylex';",
+          "import { tokens } from 'unlisted/tokens.stylex';",
+          'const styles = stylex.create({ root: { width: tokens.size } });',
+          'export default function P() { return <p {...stylex.props(styles.root)} />; }',
+        ].join('\n'),
+        'node_modules/unlisted/package.json': manifest('unlisted'),
+        'node_modules/unlisted/tokens.stylex.js':
+          "import * as stylex from '@stylexjs/stylex';\nexport const tokens = stylex.defineVars({ size: '7px' });",
+      },
+      async result => {
+        assertBuilt(result);
+        expect(result.output).toContain('The package "unlisted" has styles');
+
+        writeFiles(result.projectDir, {
+          'settings.json': JSON.stringify({ extractionPackages: ['unlisted'] }),
+        });
+
+        const corrected = await result.rebuild();
+
+        assertBuilt(corrected);
+        expect(corrected.output).not.toContain('"unlisted"');
+        expect(emittedCss(corrected)).toMatch(/--\w+:7px/);
+      }
+    );
+  },
+  2 * BUILD_TEST_TIMEOUT
 );
 
 // The stylesheet has the name of the constant and not its value, so its syntax is wrong.

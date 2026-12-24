@@ -15,13 +15,14 @@ export interface Settings {
   aliases?: Record<string, string[]>;
   cacheComponents?: boolean;
   cleanBeforeBuild?: boolean;
+  cleanDistDir?: boolean;
   extractionPackages?: string[];
   extractionRoots?: string[];
   loaderRuntime?: 'forceWorkerThreads';
   missingStyles?: StyleXTurbopackOptions['missingStyles'];
   /** The output directory of the user. */
   distDir?: string;
-  output?: 'export';
+  output?: 'export' | 'standalone';
   pageExtensions?: string[];
   propertyValidationMode?: 'silent' | 'warn';
   resolveAlias?: Record<string, string>;
@@ -56,6 +57,7 @@ const nextConfig: NextConfig = {
     turbopackPluginRuntimeStrategy: settings.loaderRuntime,
   },
   cacheComponents: settings.cacheComponents,
+  cleanDistDir: settings.cleanDistDir,
   distDir: settings.distDir,
   output: settings.output,
   pageExtensions: settings.pageExtensions,

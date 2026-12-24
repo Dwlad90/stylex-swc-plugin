@@ -12,32 +12,51 @@ import type { StyleXTurbopackOptions } from './turbopack-options';
 type CompilerConfig = NonNullable<NextConfig['compiler']>;
 
 /** A long list hides the text after it. */
-const MAX_NAMED_FILES = 20;
+const MAX_NAMES = 20;
 
 const HOW_TO_WARN = "To only get a warning, set missingStyles: 'warn'.";
 
-/** The message for the user. It names the cause, the modules and the remedy. */
-function messageOf({ hasCarrier, files }: MissingStyles, carrierCss: string | undefined): string {
-  if (!hasCarrier) {
-    const carrier =
-      carrierCss === undefined ? `'${DEFAULT_CARRIER}'` : `the carrierCss file ${carrierCss}`;
+/** Writes one name on each line, and not more than the first ones. */
+function listOf(names: readonly string[]): string {
+  const more = names.length - MAX_NAMES;
 
-    return `${PLUGIN_NAME}: No page has the StyleX stylesheet. Import ${carrier} in your root layout, or in pages/_app for the Pages Router. ${HOW_TO_WARN}`;
-  }
-
-  const names = files
-    .slice(0, MAX_NAMED_FILES)
-    .map(file => `  - ${path.relative(process.cwd(), file)}`);
-  const more = files.length - names.length;
-
-  return [
-    `${PLUGIN_NAME}: These modules have styles that are not in the stylesheet:`,
-    ...names,
-    ...(more > 0 ? [`  - and ${more} more`] : []),
-    'No route imports them with a constant path, or they are in a package that is in no list. Add the modules to extractionRoots, or the names of their packages to extractionPackages.',
-    HOW_TO_WARN,
-  ].join('\n');
+  return [...names.slice(0, MAX_NAMES), ...(more > 0 ? [`and ${more} more`] : [])]
+    .map(name => `  - ${name}`)
+    .join('\n');
 }
+
+/** Tells the user which stylesheet to import, and where. */
+const howToImport = (carrierCss: string | undefined): string => {
+  const carrier =
+    carrierCss === undefined ? `'${DEFAULT_CARRIER}'` : `the carrierCss file ${carrierCss}`;
+
+  return `Import ${carrier} in your root layout, or in pages/_app for the Pages Router.`;
+};
+
+/** The message about the modules, or about a stylesheet that no page has. */
+const moduleMessageOf = (
+  { hasCarrier, files }: MissingStyles,
+  carrierCss: string | undefined
+): string =>
+  hasCarrier
+    ? [
+        `${PLUGIN_NAME}: These modules have styles that are not in the stylesheet:`,
+        listOf(files.map(file => path.relative(process.cwd(), file))),
+        'No route imports them with a constant path, or they are in a package that is in no list. Add the modules to extractionRoots, or the names of their packages to extractionPackages.',
+        HOW_TO_WARN,
+      ].join('\n')
+    : `${PLUGIN_NAME}: No page has the StyleX stylesheet. ${howToImport(carrierCss)} ${HOW_TO_WARN}`;
+
+/** The message for an output that has the stylesheet, when no page seems to have it. */
+const unknownMessageOf = (carrierCss: string | undefined): string =>
+  `${PLUGIN_NAME}: The build output has the StyleX stylesheet, but no page seems to have it. ${howToImport(carrierCss)} If you import it there, the check for missing styles does not know this version of Next.js, and you can ignore this warning.`;
+
+const pageMessageOf = (pages: readonly string[], carrierCss: string | undefined): string =>
+  [
+    `${PLUGIN_NAME}: These pages use StyleX and do not have the stylesheet:`,
+    listOf(pages),
+    `${howToImport(carrierCss)} Each root layout must import it.`,
+  ].join('\n');
 
 type AfterCompile = NonNullable<CompilerConfig['runAfterProductionCompile']>;
 
@@ -64,8 +83,17 @@ export function checkStylesAfterCompile(
   const runAfterProductionCompile: AfterCompile = async metadata => {
     const missing = findMissingStyles({ stateDir, outputDir: metadata.distDir });
 
-    if (missing !== undefined) {
-      const message = messageOf(missing, carrierCss);
+    if (missing === undefined) {
+      console.warn(unknownMessageOf(carrierCss));
+    }
+
+    // Only a warning: Turbopack can put a module that a page does not use into its scripts.
+    if (missing !== undefined && missing.pages.length > 0) {
+      console.warn(pageMessageOf(missing.pages, carrierCss));
+    }
+
+    if (missing !== undefined && missing.files.length > 0) {
+      const message = moduleMessageOf(missing, carrierCss);
 
       if (missingStyles !== 'warn') {
         throw new Error(message);

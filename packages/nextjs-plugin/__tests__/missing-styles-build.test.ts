@@ -3,62 +3,20 @@ import path from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
-import type { Settings } from './__fixtures__/carrier/next.config';
-import { BUILD_TEST_TIMEOUT, assertBuilt, buildProject, writeFiles } from './build-project';
-import type { BuildResult, ProjectFiles } from './build-project';
+import { BUILD_TEST_TIMEOUT, assertBuilt, buildProject } from './build-project';
 import { BASE, PAGES_APP, emittedCss, marksIn, styled } from './carrier-project';
-
-const NOT_IN_SHEET = 'have styles that are not in the stylesheet';
-const NO_SHEET = 'No page has the StyleX stylesheet';
-
-const settings = (value: Settings): ProjectFiles => ({ 'settings.json': JSON.stringify(value) });
-
-/** A layout that does not import the carrier stylesheet. */
-const PLAIN_LAYOUT =
-  'export default function L({ children }) { return <html><body>{children}</body></html>; }';
-
-/** A route that shows a module of which only a part of the path is constant. */
-const COMPUTED_ROUTE = [
-  "export const dynamic = 'force-dynamic';",
-  'export default async function P({ searchParams }) {',
-  "  const { name = 'one' } = await searchParams;",
-  '  const { default: Widget } = await import(`../modules/widgets/${name}.js`);',
-  '  return <Widget />;',
-  '}',
-].join('\n');
-
-const FILES: ProjectFiles = {
-  ...BASE,
-  'app/page.js': COMPUTED_ROUTE,
-  'app/styled/page.js': styled(1),
-  'modules/widgets/one.js': styled(2),
-  'modules/widgets/two.js': styled(3, [], "'use client';"),
-};
-
-const change = (result: BuildResult, files: ProjectFiles): Promise<BuildResult> => {
-  writeFiles(result.projectDir, files);
-
-  return result.rebuild();
-};
-
-/** Deletes a part of the output, for example a cache. */
-const remove = ({ projectDir }: BuildResult, name: string): void => {
-  rmSync(path.join(projectDir, name), { recursive: true });
-};
-
-/** The build failed, and it named each of the modules and no other one. */
-const expectMissing = ({ succeeded, output }: BuildResult, modules: string[]): void => {
-  expect(output).toContain(NOT_IN_SHEET);
-  expect(output).toContain('extractionRoots');
-  expect(output).toContain('extractionPackages');
-  // Next.js writes the message two times.
-  expect(new Set(Array.from(output.matchAll(/^ {2}- (.+\.js)$/gm), ([, file]) => file))).toEqual(
-    new Set(modules)
-  );
-  expect(succeeded).toBe(false);
-};
-
-const WIDGETS = ['modules/widgets/one.js', 'modules/widgets/two.js'];
+import {
+  CARRIER_LAYOUT,
+  FILES,
+  NOT_IN_SHEET,
+  NO_SHEET,
+  PLAIN_LAYOUT,
+  WIDGETS,
+  change,
+  expectMissing,
+  remove,
+  settings,
+} from './missing-styles-project';
 
 describe('a build with a module that the rules graph does not reach', () => {
   test(
@@ -175,7 +133,7 @@ describe('a build in which no module imports the carrier stylesheet', () => {
         }
 
         const corrected = await change(cold, {
-          'app/layout.js': `import '@stylexswc/turbopack-plugin/stylex.css';\n${PLAIN_LAYOUT}`,
+          'app/layout.js': CARRIER_LAYOUT,
         });
 
         assertBuilt(corrected);

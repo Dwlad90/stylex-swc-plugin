@@ -101,10 +101,14 @@ function listExtractionRoots(projectDir: string, globs: readonly string[]): Glob
   // oxlint-disable-next-line typescript/no-require-imports
   const { escapePath, globSync } = require('fast-glob') as typeof FastGlob;
   // The user writes a pattern, but the path of the project is a plain text. It can have a
-  // character such as `(`, also in an absolute glob.
-  const base = escapePath(projectDir);
+  // character such as `(`, also in an absolute glob. On Windows it has `\` separators, but
+  // a pattern needs `/`, and an absolute glob can have the two forms. The function
+  // `convertPathToPattern` of the library keeps the `\` before a name such as `(group)`.
+  const base = escapePath(projectDir.split(path.sep).join('/'));
+  const prefixLength = projectDir.length + 1;
   const toAbsolute = (glob: string): string => {
-    const relative = glob.startsWith(`${projectDir}/`) ? glob.slice(projectDir.length + 1) : glob;
+    const isInProject = path.normalize(glob.slice(0, prefixLength)) === `${projectDir}${path.sep}`;
+    const relative = isInProject ? glob.slice(prefixLength) : glob;
 
     return path.isAbsolute(relative) ? relative : path.posix.join(base, relative);
   };

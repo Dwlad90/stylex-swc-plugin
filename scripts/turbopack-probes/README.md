@@ -57,10 +57,9 @@ you need these numbers.
 - `next dev` writes its disk cache some seconds after the last change. A server
   that stops earlier leaves a cold cache, and the next start then runs each
   loader. The ledger probe waits for the write.
-- The feature does not support builds on Windows yet, because no test builds a
-  StyleX project there. The nightly job runs the graph probe on Windows. A green
-  result shows that Next.js does there what this probe tests, and not that the
-  feature works.
+- The nightly job runs the graph probe on Windows with the canary. The job
+  `nextjs-windows` builds StyleX projects there, with the Next.js version of the
+  lockfile.
 - While other programs write many files, `next dev` can lose an update, or show
   it much later. A failed edit check in the ledger probe can have this cause.
   Run the probe again on a quiet machine before you look for a change in

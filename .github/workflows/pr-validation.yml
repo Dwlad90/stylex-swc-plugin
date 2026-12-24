@@ -826,8 +826,7 @@ jobs:
   # document of Next.js promises it. A pull request tests the oldest version that
   # the extraction supports and the current release, and each of the two blocks.
   # The nightly run also tests the canary, on Linux and on Windows. A red canary
-  # shows on its own job and does not block. Builds of the feature on Windows are not
-  # supported yet. The Windows job runs the graph probe there.
+  # shows on its own job and does not block. The Windows job runs the graph probe.
   # See `scripts/turbopack-probes/README.md`.
   turbopack-probes:
     name: Turbopack probes (next@${{ matrix.next }}, ${{ matrix.host }})
@@ -927,6 +926,41 @@ jobs:
       - name: Run the suites
         run: pnpm run test:next-version --next ${{ matrix.next }}
 
+  # The suites that build with Turbopack, on Windows. A pull request does not run them,
+  # because the job compiles the Rust code and takes about 50 minutes.
+  nextjs-windows:
+    name: Next.js plugin suites (Windows)
+    if: github.event_name == 'schedule' && github.ref_name == 'develop'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      # Some snapshot paths are longer than the limit of Windows.
+      - name: Enable long path support
+        run: git config --system core.longpaths true
+
+      # No `ref`, for the reason that `glibc-shim-x64` gives.
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          rust-target: x86_64-pc-windows-msvc
+
+      - name: Build the packages
+        run: pnpm run build --filter "@stylexswc/nextjs-plugin..."
+
+      - name: Run the suites of the Turbopack plugin
+        working-directory: packages/turbopack-plugin
+        run: pnpm run test
+
+      - name: Run the suites of the Next.js plugin
+        if: ${{ !cancelled() }}
+        working-directory: packages/nextjs-plugin
+        run: pnpm run test
+
   pr-validation:
     name: PR Validation
     if:
@@ -946,8 +980,9 @@ jobs:
       - parity-sweep
       - glibc-shim-x64
       - turbopack-probes
-      # Also nightly only, so it reports `skipped` on a pull request.
+      # Also nightly only, so they report `skipped` on a pull request.
       - nextjs-versions
+      - nextjs-windows
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -959,7 +994,7 @@ jobs:
 
           jobs="basic-checks checks build-public-packages playwright-image"
           jobs="$jobs visual-tests benchmark parity-sweep glibc-shim-x64"
-          jobs="$jobs turbopack-probes nextjs-versions"
+          jobs="$jobs turbopack-probes nextjs-versions nextjs-windows"
 
           for job in $jobs; do
             result=$(echo "$NEEDS_JSON" | jq -r --arg job "$job" '.[$job].result')

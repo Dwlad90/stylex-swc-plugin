@@ -30,10 +30,11 @@ export type StyleXTurbopackOptions = Omit<
    * - `'postcss'`: `@stylexswc/postcss-plugin`, which you add to your PostCSS config.
    * - `'carrier'`: the loaders of this plugin, which write the CSS into the
    *   carrier stylesheet. Needs Next.js 16.4 or later. In `next dev`, the sheet has the
-   *   styles of the modules that are compiled so far. In a build, the sheet is the same
-   *   as with the webpack plugin. `rsOptions.enableFontSizePxToRem` is thus `true` by
-   *   default, and `rsOptions.dev` comes from Next.js: `true` in `next dev` and `false`
-   *   in a build.
+   *   styles of the modules that are compiled so far. In a build, the sheet has all
+   *   rules of the webpack plugin, in the same order, and sometimes more: for example
+   *   those of a module that webpack removes as dead code. The README gives the limits.
+   *   `rsOptions.enableFontSizePxToRem` is `true` by default, as with that plugin.
+   *   `rsOptions.dev` comes from Next.js: `true` in `next dev` and `false` in a build.
    *
    *   With the Pages Router in `next dev`, code in `_app` requests the stylesheet again
    *   after the first load. If you have a Content Security Policy, it must permit this

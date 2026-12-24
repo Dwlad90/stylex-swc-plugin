@@ -84,6 +84,8 @@ The package includes the following default configuration:
   directories
 - CI-specific settings when the CI environment variable is set
 - Strict screenshot comparisons with no diff tolerance
+- A new browser for each test, so that one test does not change the screenshot of
+  the next
 - A dev server started with `pnpm run serve`
 
 ## Advanced Configuration

@@ -102,6 +102,29 @@ export default defineConfig({
 export const test = base.extend<{
   screenshotOptions: PageAssertionsToHaveScreenshotOptions;
 }>({
+  // Starts a new browser for each test. Chromium keeps the blurred corners of a box
+  // shadow and uses them again on the next page, where they can differ by one or two
+  // color steps. The comparison permits no difference, so in one shared browser the
+  // result of a test depends on the tests before it.
+  // `newContext` has no options here, because Playwright adds the `use` options.
+  // The fixture has its own time limit, so that a slow start of the browser does not
+  // use the time of the test.
+  context: [
+    async ({ playwright, browserName }, use) => {
+      const browser = await playwright[browserName].launch();
+
+      try {
+        const context = await browser.newContext();
+
+        await use(context);
+        // Playwright saves the trace here. `browser.close()` alone does not save it.
+        await context.close();
+      } finally {
+        await browser.close();
+      }
+    },
+    { scope: 'test', timeout: 30000 },
+  ],
   // oxlint-disable-next-line no-empty-pattern
   screenshotOptions: async ({}, use) => {
     const options: PageAssertionsToHaveScreenshotOptions = {

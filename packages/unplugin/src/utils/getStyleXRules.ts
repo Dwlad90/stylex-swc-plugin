@@ -1,4 +1,4 @@
-import { processStylexRules } from '@stylexswc/rs-compiler';
+import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import type { StyleXRule as Rule, TransformedOptions } from '@stylexswc/rs-compiler';
 
 export default function getStyleXRules(
@@ -13,5 +13,5 @@ export default function getStyleXRules(
   // Take styles for the modules that were included in the last compilation.
   const allRules = rules.filter((rule): rule is Rule => !!rule);
 
-  return processStylexRules(allRules, transformedOptions);
+  return buildStylesheet([allRules], transformedOptions);
 }

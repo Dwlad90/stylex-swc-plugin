@@ -1,8 +1,5 @@
-import {
-  transform as stylexTransform,
-  normalizeRsOptions,
-  processStylexRules,
-} from '@stylexswc/rs-compiler';
+import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
+import { transform as stylexTransform, normalizeRsOptions } from '@stylexswc/rs-compiler';
 import type { StyleXOptions, TransformedOptions } from '@stylexswc/rs-compiler';
 
 import type { TransformOptions } from './types';
@@ -67,10 +64,7 @@ export default function createBundler() {
 
   //  Bundles all collected StyleX rules into a single CSS string.
   function bundle(transformedOptions: TransformedOptions) {
-    const rules = Array.from(styleXRulesMap.values()).flat();
-
-    const css = processStylexRules(rules, transformedOptions);
-    return css;
+    return buildStylesheet(styleXRulesMap.values(), transformedOptions);
   }
 
   return {

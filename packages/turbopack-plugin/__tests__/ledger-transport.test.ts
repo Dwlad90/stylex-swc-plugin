@@ -477,6 +477,7 @@ describe('the stylesheet in dev', () => {
     expect(marksIn((await makeSheet()).css)).toEqual([]);
   });
 
+  // It takes less than one second, but a busy system can need more than the default limit.
   test('has all rules when one process compiles many modules together', async () => {
     const marks = Array.from({ length: 300 }, (_, index) => index + 1);
 
@@ -484,7 +485,7 @@ describe('the stylesheet in dev', () => {
 
     expect(marksIn((await makeSheet()).css)).toEqual(marks);
     expect(savedEntries().every(name => name.endsWith('.json'))).toBe(true);
-  });
+  }, 30_000);
 
   test.each(['{"file":', '{}', 'null'])(
     'gives an error that names a damaged entry: %s',

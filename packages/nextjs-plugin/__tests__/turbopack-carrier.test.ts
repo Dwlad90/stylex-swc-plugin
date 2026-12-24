@@ -33,6 +33,8 @@ import withStyleX from '../src/turbopack';
 import type { StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
+const MODULE_LOADER_PATH = require.resolve(LOADER_PATH);
+const CARRIER_LOADER_PATH = require.resolve('@stylexswc/turbopack-plugin/carrier-loader');
 const GLOB = '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
 const CARRIER_GLOB = '*.{css}';
 const PAGES_APP_GLOB = '_app.*';
@@ -94,7 +96,7 @@ const itemsAt = (config: NextConfig, glob: string): TurbopackRuleConfigItem[] =>
 function loaderOptions(
   config: NextConfig,
   glob = GLOB,
-  loaderPath = LOADER_PATH
+  loaderPath = MODULE_LOADER_PATH
 ): Record<string, unknown> {
   const loader = itemsAt(config, glob)[0]?.loaders?.[0];
 
@@ -365,8 +367,6 @@ describe('the content condition of the carrier setup', () => {
   });
 });
 
-const CARRIER_LOADER_PATH = '@stylexswc/turbopack-plugin/carrier-loader';
-
 describe('the rules that make the stylesheet in a build', () => {
   const carrierOptions = (options?: CarrierOptions, nextConfig?: NextConfig) =>
     loaderOptions(carrierConfig(options, nextConfig), CARRIER_GLOB, CARRIER_LOADER_PATH);
@@ -520,7 +520,9 @@ describe('the rules that make the stylesheet in a build', () => {
     const condition = item?.condition as { path: RegExp };
 
     expect(condition.path.test(file)).toBe(isSelected);
-    expect(item?.loaders).toEqual(['@stylexswc/turbopack-plugin/pages-app-loader']);
+    expect(item?.loaders).toEqual([
+      require.resolve('@stylexswc/turbopack-plugin/pages-app-loader'),
+    ]);
   });
 
   // Next.js can read the config more than one time in a run. A new text would make the

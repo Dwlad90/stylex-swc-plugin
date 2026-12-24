@@ -21,9 +21,8 @@ import { checkStylesAfterCompile } from './missing-styles';
 import { PLUGIN_NAME, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
-  CARRIER_LOADER_PATH,
-  LOADER_PATH,
-  PAGES_APP_LOADER_PATH,
+  CARRIER_SETUP_LOADERS,
+  LOADER_NAME,
   addStyleXLoader,
   placeStyleXRule,
 } from './turbopack-rules';
@@ -80,10 +79,7 @@ const serializeLoaderOptions = (options: object): string => {
  * The write succeeded, which proves that the options hold only what JSON can
  * carry. The named type states that proof. It passes no check by.
  */
-const createStyleXLoader = (
-  serializedOptions: string,
-  loader = LOADER_PATH
-): TurbopackLoaderItem => ({
+const createStyleXLoader = (serializedOptions: string, loader: string): TurbopackLoaderItem => ({
   loader,
   options: JSON.parse(serializedOptions) as TurbopackLoaderOptions,
 });
@@ -104,7 +100,7 @@ const withPostcssSetup =
         // to the options of one rule cannot reach another.
         rules: addStyleXLoader(
           nextConfig?.turbopack?.rules,
-          () => createStyleXLoader(serializedOptions),
+          () => createStyleXLoader(serializedOptions, LOADER_NAME),
           loaderOrder
         ),
       },
@@ -135,7 +131,9 @@ function withCarrierSetup(
       `*.{${ext.slice(1)}}`,
       {
         condition: { path: new RegExp(`(?:^|/)${escapeRegExp(base)}$`) },
-        loaders: [createStyleXLoader(serializeLoaderOptions(carrierLoader), CARRIER_LOADER_PATH)],
+        loaders: [
+          createStyleXLoader(serializeLoaderOptions(carrierLoader), CARRIER_SETUP_LOADERS.carrier),
+        ],
       },
     ],
     [
@@ -148,7 +146,9 @@ function withCarrierSetup(
             withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
           ),
         },
-        loaders: [createStyleXLoader(serializeLoaderOptions(moduleLoader))],
+        loaders: [
+          createStyleXLoader(serializeLoaderOptions(moduleLoader), CARRIER_SETUP_LOADERS.module),
+        ],
       },
     ],
   ];
@@ -158,7 +158,7 @@ function withCarrierSetup(
     // because Turbopack does not join the source maps of two rules.
     stylexRules.unshift([
       PAGES_APP_GLOB,
-      { condition: { path: PAGES_APP_PATH }, loaders: [PAGES_APP_LOADER_PATH] },
+      { condition: { path: PAGES_APP_PATH }, loaders: [CARRIER_SETUP_LOADERS.pagesApp] },
     ]);
   }
 

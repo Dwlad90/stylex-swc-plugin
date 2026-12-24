@@ -220,6 +220,10 @@ The [PostCSS
 example](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/apps/nextjs-turbopack-example)
 uses this setup.
 
+Next.js searches for the loader in the `node_modules` of your project. Add
+`@stylexswc/turbopack-plugin` to your `devDependencies` if Next.js does not find
+it.
+
 In this setup, `useCSSLayers` and `carrierCss` have no effect here. Set
 `useCSSLayers` in the PostCSS config.
 

@@ -47,7 +47,8 @@
     "test:crates:workspace:doc": "cargo test --doc --workspace --all-features",
     "test:crates:workspace:regular": "cargo nextest run --workspace --all-features --profile ci",
     "test:flamegraph": "turbo run test:flamegraph --continue",
-    "test:scripts": "node --test .github/scripts/*.test.mjs scripts/git/*.test.mjs scripts/speed-fixture/*.test.mjs scripts/turbopack-probes/*.test.mjs",
+    "test:next-version": "node scripts/next-suites/run.mjs",
+    "test:scripts": "node --test .github/scripts/*.test.mjs scripts/git/*.test.mjs scripts/next-suites/*.test.mjs scripts/packages/check/*.test.mjs scripts/speed-fixture/*.test.mjs scripts/turbopack-probes/*.test.mjs",
     "test:visual": "turbo run test:visual",
     "test:visual:update": "bash ./scripts/visual/snap.sh",
     "typecheck": "turbo run typecheck --continue"

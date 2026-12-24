@@ -102,14 +102,19 @@ export async function runRulesGraph({
         return file;
       },
   });
+  const stateDir = options?.stateDir ?? path.join(path.dirname(roots[0] ?? ''), '.next');
+
+  // The Next.js config makes this directory before a loader runs.
+  mkdirSync(stateDir, { recursive: true });
+
   const rules = await rulesOfGraph(
     context,
     {
       transport: 'graph',
-      stateDir: path.join(path.dirname(roots[0] ?? ''), '.next'),
       memoId: 'id',
       rsOptions: { dev: false },
       ...options,
+      stateDir,
     },
     { roots, followedPackages, unusedGlobs, extraConditions }
   );

@@ -69,7 +69,14 @@ test('processes that ask for the same modules at one time share the results', as
 
   expect(reports.flatMap(({ wrong }) => wrong)).toEqual([]);
 
-  expect(reports.reduce((sum, report) => sum + report.compiles, 0)).toBe(MODULE_COUNT);
+  const compiles = reports.reduce((sum, report) => sum + report.compiles, 0);
+
+  // Windows can refuse a lock file that is just deleted. The process then compiles the module
+  // itself, which is safe.
+  expect(compiles).toBeGreaterThanOrEqual(MODULE_COUNT);
+  expect(compiles).toBeLessThanOrEqual(
+    process.platform === 'win32' ? MODULE_COUNT + 10 : MODULE_COUNT
+  );
 
   // No lock and no temporary file stays.
   const files = readdirSync(path.join(stateDir, 'cache', 'stylexswc', 'compile'));

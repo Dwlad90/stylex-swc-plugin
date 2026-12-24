@@ -334,6 +334,9 @@ test(
   BUILD_TEST_TIMEOUT
 );
 
+// Windows permits no `?` in a name.
+const QUESTION_MARK = process.platform === 'win32' ? '' : '?';
+
 // Turbopack reads a request for `c#d.js` as a request for `c.js`. The build must not run
 // that module in a loader process.
 test(
@@ -351,7 +354,7 @@ test(
         'modules/c.js': decoy,
         'modules/c#d.js': styled(2),
         'modules/e#f/index.js': styled(3),
-        'modules/g?h.js': styled(4),
+        [`modules/g${QUESTION_MARK}h.js`]: styled(4),
       },
       result => {
         assertBuilt(result);
@@ -395,7 +398,9 @@ test(
         'carrier',
         {
           ...BASE,
-          'settings.json': settings({ extractionRoots: [`${outside}/*.js`] }),
+          'settings.json': settings({
+            extractionRoots: [path.join(outside, 'far.js')],
+          }),
           'app/page.js': styled(1),
         },
         ({ succeeded, output }) => {

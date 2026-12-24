@@ -136,7 +136,7 @@ test(
       },
       ({ succeeded, output }) => {
         expect(succeeded).toBe(false);
-        expect(output).toContain('modules/broken.js');
+        expect(output.replaceAll('\\', '/')).toContain('modules/broken.js');
       }
     );
   },

@@ -35,7 +35,8 @@ const howToImport = (carrierCss: string | undefined): string => {
 const moduleMessageOf = (files: readonly string[]): string =>
   [
     `${PLUGIN_NAME}: These modules have styles that are not in the stylesheet:`,
-    listOf(files.map(file => path.relative(process.cwd(), file))),
+    // With `/`, the user can copy a path into `extractionRoots`, also on Windows.
+    listOf(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))),
     'No route imports them with a constant path, or they are in a package that is in no list. Add the modules to extractionRoots, or the names of their packages to extractionPackages.',
     HOW_TO_WARN,
   ].join('\n');

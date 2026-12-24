@@ -258,21 +258,21 @@ In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
 
 #### Limits of the carrier setup
 
-| Limit                                                                                                                                                                     | What to do                                                                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `next build` does not work on Windows. It stops with an error.                                                                                                            | Build on a different system, or use the PostCSS setup.                                             |
-| The build follows only imports with a constant path. It does not follow `import(variable)`, `require`, the imports of an MDX file, or an import that another loader adds. | Add the module that is not found to [`extractionRoots`](#extractionroots).                         |
-| The build does not find the styles of a package that is not in `transpilePackages`. This includes a workspace package that also has an alias with its name.               | Add the package to [`extractionPackages`](#extractionpackages).                                    |
-| A compile error in one module stops the full stylesheet. The module can be a file for a runtime that you do not use.                                                      | Correct the module, or skip it with `rsOptions.exclude`.                                           |
-| `loaderOrder: 'last'` gives an error, because StyleX must read the source before other loaders change it.                                                                 | Use `'first'`. For a SWC plugin, see [below](#run-a-swc-plugin-before-stylex).                     |
-| With the Pages Router, import the carrier only in `pages/_app` of the app. Turbopack ignores CSS in `_document`, and Next.js refuses global CSS from a shared package.    | Move the import to `pages/_app`.                                                                   |
-| In `next dev`, a new class can show for a moment before its rule.                                                                                                         | There is no remedy. A build does not have this effect.                                             |
-| In `next dev` with the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                   | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`. |
-| In `next dev` with the Pages Router, this request stops about 2 seconds after the load, and `_app.mdx` does not have it. A slow first load can then have no styles.       | Load the page again, or use `_app.js` or `_app.tsx`.                                               |
-| `next dev` on Windows is not tested.                                                                                                                                      | Report a problem if you find one.                                                                  |
-| In `next dev`, a style can be absent if you delete single files in `.next/dev/cache/stylexswc`.                                                                           | Delete the full `.next/dev` directory and start again.                                             |
-| `next dev <dir>` keeps its state in the current directory, and not in `<dir>`.                                                                                            | Start Next.js in the directory of the project.                                                     |
-| The saved state of a module that is deleted or has a new path stays, and each build reads it. A CI that restores `.next/cache` to a different path has this.              | Set [`cleanBeforeBuild`](#cleanbeforebuild).                                                       |
+| Limit                                                                                                                                                                     | What to do                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| The build follows only imports with a constant path. It does not follow `import(variable)`, `require`, the imports of an MDX file, or an import that another loader adds. | Add the module that is not found to [`extractionRoots`](#extractionroots).                            |
+| The build does not find the styles of a package that is not in `transpilePackages`. This includes a workspace package that also has an alias with its name.               | Add the package to [`extractionPackages`](#extractionpackages).                                       |
+| A compile error in one module stops the full stylesheet. The module can be a file for a runtime that you do not use.                                                      | Correct the module, or skip it with `rsOptions.exclude`.                                              |
+| `loaderOrder: 'last'` gives an error, because StyleX must read the source before other loaders change it.                                                                 | Use `'first'`. For a SWC plugin, see [below](#run-a-swc-plugin-before-stylex).                        |
+| With the Pages Router, import the carrier only in `pages/_app` of the app. Turbopack ignores CSS in `_document`, and Next.js refuses global CSS from a shared package.    | Move the import to `pages/_app`.                                                                      |
+| In `next dev`, a new class can show for a moment before its rule.                                                                                                         | There is no remedy. A build does not have this effect.                                                |
+| In `next dev`, Next.js sometimes keeps the old version of a page after an edit, if the system is busy. The page then has a class with no rule.                            | Save the file again. If this occurs frequently, set `experimental.turbopackServerFastRefresh: false`. |
+| In `next dev` with the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                   | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`.    |
+| In `next dev` with the Pages Router, this request stops about 2 seconds after the load, and `_app.mdx` does not have it. A slow first load can then have no styles.       | Load the page again, or use `_app.js` or `_app.tsx`.                                                  |
+| In `next dev`, a style can be absent if you delete single files in `.next/dev/cache/stylexswc`.                                                                           | Delete the full `.next/dev` directory and start again.                                                |
+| On Windows, a relative glob in `extractionRoots` finds no file if the project is on a network path, such as `\\server\share`.                                             | Map the network path to a drive letter.                                                               |
+| `next dev <dir>` keeps its state in the current directory, and not in `<dir>`.                                                                                            | Start Next.js in the directory of the project.                                                        |
+| The saved state of a module that is deleted or has a new path stays, and each build reads it. A CI that restores `.next/cache` to a different path has this.              | Set [`cleanBeforeBuild`](#cleanbeforebuild).                                                          |
 
 A package can have different files for the browser, for Node.js, for the edge
 runtime and for the server components, for example with the `react-server`
@@ -473,7 +473,8 @@ does not change the result.
 - Description: Globs of modules whose StyleX goes into the stylesheet, but that
   no route imports with a constant path. A relative glob starts at the directory
   where you run Next.js. A `!` before a glob removes files. Use `/` as the
-  separator on all systems, because `\` escapes a character of the pattern. The
+  separator on all systems, because `\` before a character such as `(` or `[`
+  escapes it. The
   build gives a warning for a glob that matches no file.
 
 #### `missingStyles`

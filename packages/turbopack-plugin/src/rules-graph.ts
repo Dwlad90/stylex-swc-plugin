@@ -7,7 +7,7 @@
  * compiled, so the compiler runs one time for each module.
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { INCLUDE_REGEXP } from '@stylexswc/plugin-shared/constants';
@@ -218,20 +218,40 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
   }
 }
 
+const driveOf = (file: string): string => path.parse(file).root.toLowerCase();
+
 /**
  * Stops with an error if Turbopack cannot read a root. A read of such a file stops Turbopack
  * itself, with an error that does not name the cause. Turbopack finds each other file, so
  * only a root can have this problem.
  */
-async function assertReadable(loader: LoaderOfGraph, root: string): Promise<void> {
-  // A request cannot have these characters, so there is no answer for such a file.
-  if (/[#?]/.test(path.basename(root)) || (await canRead(loader, root))) {
-    return;
+async function assertReadable(
+  loader: LoaderOfGraph,
+  roots: readonly string[],
+  stateDir: string
+): Promise<void> {
+  // The roots are real paths, and the project can be a link to a different drive.
+  const projectDrive = driveOf(realpathSync(stateDir));
+  // A search on a different drive also stops Turbopack, so this is before the first search.
+  const farRoot = roots.find(root => driveOf(root) !== projectDrive);
+
+  if (farRoot !== undefined) {
+    throw new Error(
+      `StyleX cannot read ${farRoot}, because it is not on the drive of the project. Move the file to that drive, or remove it from extractionRoots.`
+    );
   }
 
-  throw new Error(
-    `StyleX cannot read ${root}, because it is outside the root directory of Turbopack. Set turbopack.root in the Next.js config to a directory that contains this file, or remove the file from extractionRoots.`
+  const answers = await Promise.all(
+    // A request cannot have these characters, so there is no answer for such a file.
+    roots.map(async root => /[#?]/.test(path.basename(root)) || canRead(loader, root))
   );
+  const unreadable = roots.find((_, index) => !answers[index]);
+
+  if (unreadable !== undefined) {
+    throw new Error(
+      `StyleX cannot read ${unreadable}, because it is outside the root directory of Turbopack. Set turbopack.root in the Next.js config to a directory that contains this file, or remove the file from extractionRoots.`
+    );
+  }
 }
 
 /**
@@ -316,7 +336,7 @@ export async function rulesOfGraph(
     await Promise.all(files.map(visit));
   };
 
-  await Promise.all(roots.map(root => assertReadable(cachedLoader, root)));
+  await assertReadable(cachedLoader, roots, loaderOptions.stateDir);
   await Promise.all(roots.map(visit));
   run.importLists.save();
 

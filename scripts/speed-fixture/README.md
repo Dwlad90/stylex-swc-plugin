@@ -5,13 +5,13 @@ how fast each way to extract the CSS is:
 
 - `webpack`: the webpack plugin of `@stylexswc/nextjs-plugin`.
 - `postcss`: Turbopack with the loader and `@stylexswc/postcss-plugin`.
-- `carrier`: Turbopack with `cssExtraction: 'carrier'`. The speed gate is for this
-  leg.
+- `carrier`: Turbopack with `cssExtraction: 'carrier'`. The speed gate is for
+  this leg.
 
 The source text is the same for each leg. The environment variable `SPEED_LEG`
 selects a leg in the config of the application, and each leg has its own output
-directory. The `carrier` leg runs without the PostCSS config, because its setup does
-not need one.
+directory. The `carrier` leg runs without the PostCSS config, because its setup
+does not need one.
 
 ## Run
 
@@ -41,9 +41,10 @@ pnpm speed:fixture:all ~/speed-results
 ```
 
 To read the source of the application, write it to a new directory. The same
-seed gives the same files. Only `measure` installs it: to get an application that
-you can build, use `measure --keep`. The command removes `postcss.config.mjs`
-for the `carrier` leg, and the last leg can leave it like that.
+seed gives the same files. Only `measure` installs it: to get an application
+that you can build, use `measure --keep`. The command removes
+`postcss.config.mjs` for the `carrier` leg, and the last leg can leave it like
+that.
 
 ```sh
 pnpm speed:fixture generate --out /tmp/speed-app
@@ -75,18 +76,20 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
   marker. A build fails the measurement if a marker is not in the sheet, because
   a build that loses rules is fast for the wrong reason.
 - The two edit times are the medians of 7 edits of one client component.
-- Each component also imports one module that does not use StyleX, because a real
-  application has many of them. `--modules` does not count these.
+- Each component also imports one module that does not use StyleX and has an
+  import of its own, because a real application has many of them. `--modules`
+  does not count these.
 - The type check is off. It takes the same time in each leg.
 - The legs take turns, and each run changes their order. The first run of each
   leg is not counted.
-- "Ready" of Next.js is not the end of the start, because Next.js writes it before
-  it loads the config.
+- "Ready" of Next.js is not the end of the start, because Next.js writes it
+  before it loads the config.
 
-The two edit times and the memory of dev are measured two times: after one route is
-open, and again after the server compiled each route. The second time, the page must
-have the rule of each module, so the sheet of dev has its full size. The `webpack` leg
-does not do the second part, because its dev server takes too long for 50 routes.
+The two edit times and the memory of dev are measured two times: after one route
+is open, and again after the server compiled each route. The second time, the
+page must have the rule of each module, so the sheet of dev has its full size.
+The `webpack` leg does not do the second part, because its dev server takes too
+long for 50 routes.
 
 ## The speed gate
 
@@ -106,8 +109,7 @@ so a clear difference is not expected.
 Before each run, the command reads the process table for 5 seconds. It waits
 while other programs use more than 20% of all CPU cores. It also reads the table
 during the run, and it discards a run that had more load than that in one of its
-phases, for example in the warm build. An open
-desktop uses about 10%.
+phases, for example in the warm build. An open desktop uses about 10%.
 
 Memory pages that two processes share count two times, so the peak memory is
 useful to compare the legs, and not as an absolute number.
@@ -132,7 +134,7 @@ CPU time in full seconds, so the check of the load is less exact there.
 | `lib/statistics.mjs`, `lib/report.mjs` | The median, the range, the table and the verdict   |
 | `speed-fixture.test.mjs`               | Tests that need no Next.js, in `pnpm test:scripts` |
 
-To add a leg, add it to `LEGS` and to the config files in `setup.mjs`. If it needs
-one more of our packages, add that to `lib/install.mjs`. The processes,
+To add a leg, add it to `LEGS` and to the config files in `setup.mjs`. If it
+needs one more of our packages, add that to `lib/install.mjs`. The processes,
 the dev server and the command line helpers come from
 [`scripts/turbopack-probes/lib`](../turbopack-probes/README.md).

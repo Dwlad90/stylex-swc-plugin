@@ -3,10 +3,10 @@
 These probes test Next.js, not StyleX. They prove the two behaviours that CSS
 extraction under Turbopack depends on:
 
-- **Graph transport** (`next build`): a loader on a CSS file calls
-  `this.importModule` on a gather module. The gather module lists the route
-  files with `import.meta.glob` and a query. One rule answers the query with a
-  data module that has no code of the user.
+- **Graph transport** (`next build`): a loader on a CSS file gets the route files
+  in its options, and follows the imports itself. It finds each file with
+  `this.getResolve`, for the browser and for the server, and reads it. In a build
+  with a disk cache, a changed file or a changed option runs the loader again.
 - **Ledger transport** (`next dev`): a loader on JavaScript files writes one
   file for each module, and then a change stamp. A loader on a CSS file reads
   the stamp through the tracked read of Turbopack, and then reads all the files.
@@ -56,14 +56,9 @@ you need these numbers.
 - `next dev` writes its disk cache some seconds after the last change. A server
   that stops earlier leaves a cold cache, and the next start then runs each
   loader. The ledger probe waits for the write.
-- A build that makes no progress and prints no error can be a carrier that waits
-  for itself. This occurs if the carrier rule, and not the query rule, answers a
-  request for the carrier with the query.
-- The graph probe is red on Windows, on each version that was tested. The code of
-  Next.js that runs an `importModule` bundle does not find its own chunks there,
-  so no form of the path works. Builds on Windows are thus not supported. The
-  nightly job shows when a canary corrects this. The report is
-  [vercel/next.js#103741](https://github.com/vercel/next.js/issues/103741).
+- The feature does not support builds on Windows yet, because no test builds a StyleX
+  project there. The nightly job runs the graph probe on Windows. A green result
+  shows that Next.js does there what this probe tests, and not that the feature works.
 - While other programs write many files, `next dev` can lose an update, or show
   it much later. A failed edit check in the ledger probe can have this cause. Run
   the probe again on a quiet machine before you look for a change in Next.js.

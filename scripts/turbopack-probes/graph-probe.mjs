@@ -1,44 +1,51 @@
-/** Graph transport probe: `this.importModule` on a gather module, in a build. */
+/** Graph transport probe: a loader on a CSS file that follows the imports, in a build. */
 
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 
 import {
-  CONTROL_FIXTURE,
-  FAILURE_FIXTURES,
-  GATHER,
+  FAILURE_FIXTURE,
+  MISSING_FILE_FIXTURE,
+  RESOLVE_FIXTURE,
   ROUTER_FIXTURES,
-  SPECIFIER_FORMS,
-  UNUSED_BINDING_FIXTURE,
+  WARM_FIXTURE,
   graphConfig,
 } from './graph-fixtures.mjs';
-import { check, describeDifference, observe } from './lib/checks.mjs';
+import { check, describeDifference } from './lib/checks.mjs';
 import { mapWithLimit } from './lib/concurrency.mjs';
 import { buildProject } from './lib/next.mjs';
-import { buildFailure, firstLine } from './lib/report.mjs';
+import { buildFailure } from './lib/report.mjs';
 import { RUNTIMES } from './lib/runtimes.mjs';
-import { projectDir, writeProject } from './lib/workspace.mjs';
+import { projectDir, writeFiles, writeProject } from './lib/workspace.mjs';
 
 /** Turbopack uses many threads for one build, so only a few run together. */
 const BUILDS_AT_ONCE = 3;
 
-/** Builds one fixture and reads the carrier rules from the CSS that it emitted. */
-async function build(install, runtime, fixture) {
-  const dir = projectDir(install, `${fixture.name}-${runtime}`);
-
-  writeProject(dir, {
-    ...fixture.files,
-    ...(fixture.gather && { [GATHER]: fixture.gather(dir, install.root) }),
-    'next.config.mjs': graphConfig({
-      root: install.root,
-      strategy: RUNTIMES[runtime].strategy,
-      entry: fixture.entry?.(dir) ?? path.join(dir, GATHER),
-    }),
+/** Makes the project of a fixture, and returns the functions that build and change it. */
+function openProject({ install, runtime }, { name, files, links = {}, roots }) {
+  const dir = projectDir(install, `${name}-${runtime}`);
+  const { strategy } = RUNTIMES[runtime];
+  const configFile = allRoots => ({
+    'next.config.mjs': graphConfig({ root: install.root, dir, strategy, roots: allRoots }),
   });
 
-  const { code, timedOut, output } = await buildProject(install, dir);
+  writeProject(dir, { ...files, ...configFile(roots) });
 
-  return { code, timedOut, output, carriers: code === 0 ? readCarriers(dir) : [] };
+  for (const [link, target] of Object.entries(links)) {
+    // A junction needs no special right on Windows. Other systems ignore the type.
+    symlinkSync(path.join(dir, target), path.join(dir, link), 'junction');
+  }
+
+  return {
+    async build() {
+      const { code, timedOut, output } = await buildProject(install, dir);
+
+      return { code, timedOut, output, carriers: code === 0 ? readCarriers(dir) : [] };
+    },
+    change(changed, allRoots) {
+      writeFiles(dir, { ...changed, ...configFile(allRoots) });
+    },
+  };
 }
 
 /**
@@ -57,135 +64,156 @@ function readCarriers(dir) {
       const value = name => new RegExp(`--${name}:\\s*"([^"]*)"`).exec(rule)?.[1];
       const list = name => value(name)?.split('|').filter(Boolean) ?? [];
 
-      return { data: list('data'), evaluated: list('evaluated'), runtime: value('runtime') };
+      return {
+        data: list('data'),
+        files: list('files'),
+        outside: value('outside'),
+        run: value('run'),
+        runtime: value('runtime'),
+      };
     });
   });
 }
 
-function checkRouters(fixture, runtime, built) {
+/** Checks that each sheet has the expected data and no other data. */
+function checkData(title, built, expected) {
   const { carriers } = built;
-  const title = name => `${fixture.title}: ${name}`;
 
-  if (carriers.length === 0) {
-    return [check(title('the CSS has the data of each route'), false, buildFailure(built))];
-  }
+  if (carriers.length === 0) return check(title, false, buildFailure(built));
 
   const differences = carriers
-    .map(({ data }) => describeDifference(data, fixture.expected))
+    .map(({ data }) => describeDifference(data, expected))
     .filter(Boolean);
-  const evaluated = carriers.flatMap(carrier => carrier.evaluated);
-  const runtimes = [...new Set(carriers.map(carrier => carrier.runtime))];
+
+  return check(title, differences.length === 0, differences.join('; '));
+}
+
+async function probeRouters(context, fixture) {
+  const built = await openProject(context, fixture).build();
+  const runtimes = [...new Set(built.carriers.map(carrier => carrier.runtime))];
 
   return [
     // The expected data includes two modules that import each other.
+    checkData(`${fixture.title}: the CSS has the data of each route`, built, fixture.expected),
     check(
-      title('the CSS has the data of each route'),
-      differences.length === 0,
-      differences.join('; ') || `sheets: ${carriers.length}`
-    ),
-    check(
-      title('no user module runs in the loader process'),
-      evaluated.length === 0,
-      evaluated.join(', ')
-    ),
-    check(
-      title('the carrier runs in the runtime that the config asks for'),
-      runtimes.length === 1 && runtimes[0] === RUNTIMES[runtime].observed,
+      `${fixture.title}: the carrier runs in the runtime that the config asks for`,
+      runtimes.length === 1 && runtimes[0] === RUNTIMES[context.runtime].observed,
       `observed: ${runtimes.join(', ')}`
     ),
   ];
 }
 
-function checkFailure({ place }, built) {
-  // A build that hangs until its limit did not stop because of the error.
-  const isStopped = built.code !== 0 && !built.timedOut;
-  const namesFile = built.output.includes('modules/broken.js');
-
-  if (place === 'loader') {
-    const passed = isStopped && namesFile;
-
-    return [
-      check(
-        'a data module whose loader fails stops the build and is named',
-        passed,
-        passed ? '' : buildFailure(built)
-      ),
-    ];
-  }
-
-  // The message shows that the build stopped for this reason and no other.
-  const passed = isStopped && built.output.includes('probe: a data module failed');
-
-  const title = 'a data module that throws stops the build';
-
-  // A build that stopped for a different reason says nothing about this error.
-  if (!passed) return [check(title, false, buildFailure(built))];
+async function probeResolve(context, fixture) {
+  const built = await openProject(context, fixture).build();
+  const [carrier] = built.carriers;
+  const data = carrier?.data ?? [];
+  const known = ['app-layout', 'app-page', ...fixture.checks.flatMap(({ expected }) => expected)];
 
   return [
-    check(title, true),
-    // Not a check: the loader makes the whole data module, so it can fail itself
-    // or put the path in its own message.
-    observe(
-      'the error of a data module that throws',
-      namesFile ? 'names the source file' : 'does not name the source file'
+    ...fixture.checks.map(({ title, expected }) => {
+      const missing = expected.filter(name => !data.includes(name));
+
+      return check(
+        title,
+        missing.length === 0,
+        carrier === undefined
+          ? buildFailure(built)
+          : missing.map(name => `missing: ${name}`).join(', ')
+      );
+    }),
+    checkData('getResolve gives no other file, and each file one time', built, known),
+    check(
+      'getResolve gives the real path of a linked package',
+      carrier?.files.includes(fixture.linkedFile),
+      carrier === undefined ? buildFailure(built) : carrier.files.join(', ')
+    ),
+    check(
+      'a search for a file outside the Turbopack root fails, and the loader continues',
+      carrier?.outside === 'refused',
+      carrier === undefined ? buildFailure(built) : `the file was ${carrier.outside}`
     ),
   ];
 }
 
-function checkControl(built) {
-  const passed = built.carriers.some(({ evaluated }) => evaluated.includes('side-effect'));
+async function probeMissingFile(context, fixture) {
+  const built = await openProject(context, fixture).build();
+
+  return [
+    checkData('a search that finds no file does not stop the build', built, [
+      'app-layout',
+      'app-page',
+      'extra',
+    ]),
+    check(
+      'a build shows the warning of a loader',
+      built.output.includes(fixture.warning),
+      built.code === 0 ? `expected in the output: ${fixture.warning}` : buildFailure(built)
+    ),
+  ];
+}
+
+async function probeFailure(context, fixture) {
+  const built = await openProject(context, fixture).build();
+  // A build that hangs until its limit did not stop because of the error.
+  const passed =
+    built.code !== 0 &&
+    !built.timedOut &&
+    built.output.includes('probe: the carrier loader failed');
 
   return [
     check(
-      'control: a user module that runs in the loader process is seen',
+      'an error of the carrier loader stops the build, with its message',
       passed,
       passed ? '' : buildFailure(built)
     ),
   ];
 }
 
-function checkUnusedBinding(fixture, built) {
-  const [carrier] = built.carriers;
-  const title = 'an import with a used binding is kept in a package with no side effects';
+async function probeWarmBuilds(context, { data, changes, ...fixture }) {
+  const project = openProject(context, fixture);
+  const runOf = ({ carriers }) => carriers[0]?.run;
+  const cold = await project.build();
+  const results = [checkData('the first build with a disk cache has all data', cold, data)];
 
-  // With no such data, a module that is not there was not necessarily removed.
-  if (!carrier?.data.includes('flagged-used')) return [check(title, false, buildFailure(built))];
+  // The other builds then prove nothing, and each one can take the full time limit.
+  if (cold.carriers.length === 0) return results;
 
-  return [
-    check(title, true),
-    ...fixture.modules.map(name =>
-      observe(
-        `an import with no used binding, module "${name}"`,
-        carrier.evaluated.includes(name) ? 'kept' : 'removed'
-      )
-    ),
-  ];
-}
+  const unchanged = await project.build();
 
-function checkSpecifier({ form, required }, built) {
-  const works = built.carriers.some(({ data }) => data.includes('target'));
+  results.push(
+    // Without this, the loader could run in each build, and the checks after it prove nothing.
+    check(
+      'a second build with no change does not run the loader again',
+      runOf(cold) === runOf(unchanged),
+      unchanged.code === 0 ? `runs: ${runOf(cold)}, ${runOf(unchanged)}` : buildFailure(unchanged)
+    )
+  );
 
-  if (required) return [check(form, works, works ? '' : buildFailure(built))];
+  const roots = [...fixture.roots];
 
-  return [observe(form, works ? 'works' : `does not work: ${firstLine(buildFailure(built))}`)];
+  for (const change of changes) {
+    roots.push(...(change.roots ?? []));
+    project.change(change.files, roots);
+    results.push(checkData(change.title, await project.build(), change.data));
+  }
+
+  return results;
 }
 
 /** Runs the graph checks for one Next.js install and one loader runtime. */
-export async function probeGraph({ install, runtime }, results) {
+export async function probeGraph(context, results) {
   const cases = [
-    ...ROUTER_FIXTURES.map(fixture => [fixture, built => checkRouters(fixture, runtime, built)]),
-    ...FAILURE_FIXTURES.map(fixture => [fixture, built => checkFailure(fixture, built)]),
-    [CONTROL_FIXTURE, checkControl],
-    [UNUSED_BINDING_FIXTURE, built => checkUnusedBinding(UNUSED_BINDING_FIXTURE, built)],
-    // The loader runtime does not resolve modules, so one runtime is enough.
-    ...(runtime === 'childProcesses'
-      ? SPECIFIER_FORMS.map(fixture => [fixture, built => checkSpecifier(fixture, built)])
-      : []),
+    // The longest case is first, so that the others fill the time.
+    [probeWarmBuilds, WARM_FIXTURE],
+    ...ROUTER_FIXTURES.map(fixture => [probeRouters, fixture]),
+    [probeResolve, RESOLVE_FIXTURE],
+    [probeMissingFile, MISSING_FILE_FIXTURE],
+    [probeFailure, FAILURE_FIXTURE],
   ];
 
-  const checked = await mapWithLimit(cases, BUILDS_AT_ONCE, async ([fixture, inspect]) => {
+  const checked = await mapWithLimit(cases, BUILDS_AT_ONCE, async ([probe, fixture]) => {
     try {
-      return inspect(await build(install, runtime, fixture));
+      return await probe(context, fixture);
     } catch (error) {
       // One broken case must not remove the results of the others.
       return [check(`the case "${fixture.name}" finishes`, false, error.stack)];

@@ -75,6 +75,16 @@ export function writeProject(dir, files) {
   // Windows can keep a file of a stopped server open for a moment.
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 
+  writeFiles(dir, files);
+}
+
+/**
+ * Writes files into a project that exists.
+ *
+ * @param {string} dir
+ * @param {Record<string, string>} files File text by path, with `/` separators.
+ */
+export function writeFiles(dir, files) {
   for (const [file, text] of Object.entries(files)) {
     const target = path.join(dir, ...file.split('/'));
 

@@ -8,18 +8,12 @@ export type InputCode = AsyncFnParams['1'];
 export type SourceMap = AsyncFnParams['2'];
 
 /**
- * How the rules of a module reach the loader of the carrier stylesheet:
- * through the rules graph in a build, or through files on disk in dev.
- */
-export type RuleTransport = 'graph' | 'ledger';
-
-/**
  * A new version changes the options, so Turbopack runs each loader again, and the
  * compile memo does not use an old entry.
  */
 export interface LoaderVersions {
-  pluginVersion?: string;
-  compilerVersion?: string;
+  readonly pluginVersion?: string;
+  readonly compilerVersion?: string;
 }
 
 /** A glob or a regular expression. Next.js accepts only the JSON form of the second one. */
@@ -31,19 +25,45 @@ export type LoaderCompilerOptions = Omit<Partial<StyleXOptions>, 'include' | 'ex
   exclude?: PathPattern[];
 };
 
-export type StyleXTurbopackLoaderOptions = LoaderVersions & {
-  stylexImports: StyleXOptions['importSources'];
-  rsOptions: LoaderCompilerOptions;
-  /** Absent if PostCSS extracts the CSS. */
-  transport?: RuleTransport;
+/** What each setup gives to the loader that compiles a module. */
+export interface CompileOptions extends LoaderVersions {
+  readonly stylexImports?: StyleXOptions['importSources'];
+  readonly rsOptions?: LoaderCompilerOptions;
+  /**
+   * A hash of the file of each SWC plugin in `rsOptions`. The file can change and keep its
+   * path, and the results of the old one are then not correct. Only the carrier setup gives
+   * it. Absent if a file was not found.
+   */
+  readonly swcPluginHashes?: readonly string[];
+}
+
+/** The PostCSS setup: PostCSS extracts the CSS, and this loader only compiles. */
+export interface PostcssSetupLoaderOptions extends CompileOptions {
+  readonly transport?: undefined;
+}
+
+/** The rules reach the loader of the carrier stylesheet through the rules graph, in a build. */
+export interface GraphLoaderOptions extends CompileOptions {
+  readonly transport: 'graph';
   /**
    * The absolute path of the directory where Next.js writes its output, which also
-   * holds the saved state of this plugin. In dev, it is `dev` in the `distDir` of the
-   * Next.js config.
+   * holds the saved state of this plugin.
    */
-  distDir?: string;
-  /** The id of the compile memo. Present with the `graph` transport. */
-  memoId?: string;
-  /** The absolute path of the change stamp. Present with the `ledger` transport. */
-  changeStamp?: string;
-};
+  readonly stateDir: string;
+  /** The id of the compile memo. */
+  readonly memoId: string;
+}
+
+/** The rules reach the loader of the carrier stylesheet through files on disk, in dev. */
+export interface LedgerLoaderOptions extends CompileOptions {
+  readonly transport: 'ledger';
+  /** As with the `graph` transport. In dev, it is `dev` in the `distDir` of the Next.js config. */
+  readonly stateDir: string;
+  /** The absolute path of the change stamp. */
+  readonly changeStamp: string;
+}
+
+/** The options of a loader in the carrier setup. */
+export type CarrierSetupLoaderOptions = GraphLoaderOptions | LedgerLoaderOptions;
+
+export type StyleXTurbopackLoaderOptions = PostcssSetupLoaderOptions | CarrierSetupLoaderOptions;

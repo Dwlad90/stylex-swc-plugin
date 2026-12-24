@@ -3,13 +3,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { LoaderContext } from 'webpack';
 
 import { compileOtherFile } from './compile-module';
 import { namedPackageOf, packageNameIn } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
-import type { StyleXTurbopackLoaderOptions } from './types';
+import type { GraphLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
 type Context = Pick<LoaderContext<unknown>, 'addDependency' | 'getResolve' | 'sourceMap'>;
@@ -23,7 +24,7 @@ const hasStylesByFile = new Map<string, Promise<boolean>>();
  */
 async function findStyles(
   context: Context,
-  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
+  loaderOptions: GraphLoaderOptions,
   file: string
 ): Promise<boolean> {
   try {
@@ -35,7 +36,7 @@ async function findStyles(
 
     const { metadata } = await compileOtherFile(context, loaderOptions, file, source);
 
-    return (metadata?.stylex?.length ?? 0) > 0;
+    return metadata.stylex.length > 0;
   } catch {
     // The JavaScript loader reports the error, if the application uses the file.
     return false;
@@ -44,17 +45,13 @@ async function findStyles(
 
 function hasStyles(
   context: Context,
-  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
+  loaderOptions: GraphLoaderOptions,
   file: string
 ): Promise<boolean> {
   // Turbopack does not see this read. If the file changes, the loader must run again.
   context.addDependency(file);
 
-  const answer = hasStylesByFile.get(file) ?? findStyles(context, loaderOptions, file);
-
-  hasStylesByFile.set(file, answer);
-
-  return answer;
+  return memoized(hasStylesByFile, file, () => findStyles(context, loaderOptions, file));
 }
 
 /** The name that the user must add to a list. */
@@ -78,7 +75,7 @@ function nameOfPackage({ specifier, file }: Required<ResolvedImport>): string {
  */
 export async function unlistedPackageWarning(
   context: Context,
-  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
+  loaderOptions: GraphLoaderOptions,
   { specifier, file }: Required<ResolvedImport>
 ): Promise<string | undefined> {
   return (await hasStyles(context, loaderOptions, file))

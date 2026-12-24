@@ -8,8 +8,9 @@ this package.
 
 ## Language
 
-**Loader**:
-The function Turbopack calls per module, exported from its own entry point. It
+**Loader**, **JavaScript loader**:
+The function Turbopack calls per module, exported from its own entry point. The
+second name is for a text that also speaks of the **carrier loader**. It
 has nowhere to emit a stylesheet from. In the PostCSS setup, extracted metadata
 is dropped. With the **ledger transport**, it goes into the **rule ledger**. The
 package's main export is a plugin that throws, since Turbopack runs no webpack
@@ -40,7 +41,8 @@ The two [rule transports](../plugin-shared/CONTEXT.md) of the carrier setup,
 which the loader option `transport` names. With `graph`, in a build, the carrier
 loader follows the imports to the rules. With `ledger`, in dev, the rules arrive
 through files on disk. The option is absent in the PostCSS setup.
-[ADR 0004](../../docs/adr/0004-turbopack-rules-reach-one-sheet-by-two-transports.md)
+[ADR
+0004](../../docs/adr/0004-turbopack-rules-reach-one-sheet-by-two-transports.md)
 gives the reason for two.
 _Avoid_: mode, strategy
 
@@ -88,11 +90,12 @@ each context (server, client, edge) read one result, so the compiler runs one
 time for each module. A lock file makes the other loaders wait. It has the
 number of the process that made it, so the next build does not wait for a
 process that stopped. An entry is not used if a token file or a package that it
-depends on has a new name. The sheet and the JavaScript are the same without it.
+depends on has a new name, or if the file of a SWC plugin changed. The sheet and
+the JavaScript are the same without it.
 In a build, it is also the record of the modules that a loader compiled, which
-the **missing styles** check reads. Its id, a random text, is then in the options
-of each loader. A lost memo gets a new id, and Turbopack then runs each loader
-again.
+the **missing styles** check reads. Its id, a random text, is then in the
+options of each loader. A lost memo gets a new id, and Turbopack then runs each
+loader again.
 _Avoid_: compile cache, store, registry
 
 **Sheet record**:
@@ -100,18 +103,27 @@ The paths of the modules and the keys of the rules that the carrier loader put
 into the sheet of a build. It is one file beside the compile memo.
 _Avoid_: manifest, sheet cache
 
+**State directory**:
+The directory below which the loaders keep their files, which the loader option
+`stateDir` names: the output directory of Next.js in a build, and its `dev`
+directory in dev. It can differ from the `distDir` of the user, because an
+export builds in `.next`.
+_Avoid_: build directory, output directory, cache directory
+
 **Missing styles**:
-The styles that a page uses and that no stylesheet of a build has. The check runs
-after the compile. It takes the modules of the compile memo that are not in the
-sheet record, and searches the scripts of each page for the keys of their rules.
-It finds these scripts through the names in the manifests of Next.js, because a
-directory of the output can have files of an older build. The memo alone is not
-enough: it can have a module that is not in the application now, and Turbopack
-can remove a style that nobody uses. If the stylesheets do not have the content
-of the sheet record, no module imports the carrier stylesheet. If only some
-pages have it, the other pages that use its rules are named. If the output
-has the stylesheet and no page seems to have it, the check gives only a warning,
-because the manifests can have a new format.
+The styles that a page uses and that no stylesheet of a build has. The check
+runs after the compile. It takes the modules of the compile memo that are not in
+the sheet record, and searches the scripts of each page for the keys of their
+rules. It finds these scripts through the names in the manifests of Next.js,
+because a directory of the output can have files of an older build. The memo
+alone is not enough: it can have a module that is not in the application now,
+and Turbopack can remove a style that nobody uses. If the stylesheets do not
+have the content of the sheet record, no module imports the carrier stylesheet.
+If only some pages have it, the other pages that use its rules are named. If the
+output has the stylesheet and no page seems to have it, the check gives only a
+warning, because the manifests can have a new format. The same applies if it
+cannot read a manifest: a new version of Next.js must not stop a correct build.
+A module whose file is deleted is not missing, but its entry in the memo stays.
 _Avoid_: coverage, lost rules, unreachable modules
 
 **Import lists**:
@@ -127,16 +139,18 @@ the Next.js output directory. It has one entry for each module. The loader
 writes the entry after a compile, and the carrier loader reads all entries. An
 entry also names the **token files** that the module imports. The entry of a
 module that is deleted, or that has no StyleX now, stays on the disk, but the
-carrier loader does not use it. If the same text comes back, Turbopack can use its
-cache and run no loader, and then the entry is correct again.
+carrier loader does not use it. If the same text comes back, Turbopack can use
+its cache and run no loader, and then the entry is correct again.
 _Avoid_: rule store, rule cache, manifest
 
 **Ledger id**:
-A random text that is in the rule ledger and also in `.stylexswc/id`. The
-JavaScript loader of each module watches the second file. A loader that finds a
-ledger with no id gives both files a new id, and Turbopack then runs each loader
-again. Without the id, Turbopack would use its cache, no loader would write its
-entry, and the stylesheet would lose rules.
+A random text and the path of the project. It is in the rule ledger and also in
+`.stylexswc/id`. A ledger with the path of a different project came with a copy
+of that project, and the start of the dev server removes it. The JavaScript
+loader of each module watches the second file. A loader that finds a ledger with
+no id gives both files a new id, and Turbopack then runs each loader again.
+Without the id, Turbopack would use its cache, no loader would write its entry,
+and the stylesheet would lose rules.
 _Avoid_: version, session id, hash
 
 **Change stamp**:
@@ -158,9 +172,10 @@ loader and not each module that imports the file.
 _Avoid_: theme file, vars file
 
 **Stylesheet refresh**:
-The code that the plugin adds to `pages/_app` in dev. It requests each stylesheet of
-the page again after the start, and replaces one that has new rules. Without it, the
-first load of a page in the Pages Router has no styles: Turbopack writes the
-stylesheet before all modules are in the rule ledger, and Next.js sends only the
-changes that come after the browser connects. The App Router does not need it.
+The code that the plugin adds to `pages/_app` in dev. It requests each
+stylesheet of the page again after the start, and replaces one that has new
+rules. Without it, the first load of a page in the Pages Router has no styles:
+Turbopack writes the stylesheet before all modules are in the rule ledger, and
+Next.js sends only the changes that come after the browser connects. The App
+Router does not need it.
 _Avoid_: live reload, polling, runtime injection

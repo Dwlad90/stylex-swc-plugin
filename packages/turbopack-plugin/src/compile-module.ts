@@ -2,15 +2,21 @@
 
 import path from 'node:path';
 
+import { generateStyleXOutput } from '@stylexswc/plugin-shared/compile';
 import type { StyleXOptions, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { memoizeCompile, recordRules } from './compile-memo';
-import { nearestPackageOf, packageOf } from './package-of';
+import { nearestPackageOf, packageFingerprintOf } from './package-of';
 import { COMPILER_RESOLVE_OPTIONS, canRead, resolveImports } from './resolve-imports';
 import type { ResolvedImport } from './resolve-imports';
-import type { SourceMap, StyleXTurbopackLoaderOptions } from './types';
-import { compilerOptionsOf, generateStyleXOutput } from './utils';
+import type {
+  CarrierSetupLoaderOptions,
+  CompileOptions,
+  SourceMap,
+  StyleXTurbopackLoaderOptions,
+} from './types';
+import { compilerOptionsOf } from './utils';
 
 type Context = Pick<
   LoaderContext<unknown>,
@@ -64,21 +70,21 @@ async function resolveTokenFiles(
   return found;
 }
 
+/** Tells whether a new version of a SWC plugin changes the options. */
+export const hasKnownPlugins = ({ rsOptions, swcPluginHashes }: CompileOptions): boolean =>
+  !rsOptions?.swcPlugins?.length || swcPluginHashes !== undefined;
+
 /**
- * Tells whether the result depends only on what the compile memo knows.
- *
- * A new version of a SWC plugin changes the result, and the options have only its
- * name. The compiler writes a warning to the terminal, and an entry has none.
+ * Tells whether the result depends only on what the compile memo knows. With the validation
+ * mode `warn`, the compiler also writes warnings to the terminal, and an entry has none.
  */
-export const canBeSaved = ({
-  swcPlugins,
-  propertyValidationMode,
-}: Partial<StyleXOptions>): boolean => !swcPlugins?.length && propertyValidationMode !== 'warn';
+const canBeSaved = (options: CompileOptions): boolean =>
+  hasKnownPlugins(options) && options.rsOptions?.propertyValidationMode !== 'warn';
 
 /** The result of the compiler, and what the ledger transport needs to know. */
 export interface CompiledModule extends StyleXTransformResult {
   /** The absolute path of each token file that the module imports. Empty in the PostCSS setup. */
-  tokenFiles: string[];
+  readonly tokenFiles: readonly string[];
 }
 
 /**
@@ -89,67 +95,70 @@ export interface CompiledModule extends StyleXTransformResult {
  */
 export async function compileModule(
   loader: Context,
-  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
+  loaderOptions: StyleXTurbopackLoaderOptions,
   source: string,
   inputSourceMap?: SourceMap
 ): Promise<CompiledModule> {
   const { resourcePath, sourceMap } = loader;
-  const { transport, distDir } = loaderOptions;
   const options = compilerOptionsOf(loaderOptions);
   const compile = (withSourceMap?: boolean): StyleXTransformResult =>
     generateStyleXOutput(resourcePath, source, options, inputSourceMap, withSourceMap);
 
-  if (transport !== undefined) {
-    // Before the compile, which fails if the `package.json` is not correct. The loader must
-    // run again after the correction.
-    await watchPackages(loader, [resourcePath]);
+  if (loaderOptions.transport === undefined) {
+    return { ...compile(sourceMap), tokenFiles: [] };
   }
 
-  if (transport === undefined || distDir === undefined || !canBeSaved(options)) {
+  // Before the compile, which fails if the `package.json` is not correct. The loader must
+  // run again after the correction.
+  await watchPackages(loader, [resourcePath]);
+
+  if (!canBeSaved(loaderOptions)) {
     const result = compile(sourceMap);
 
-    if (transport === 'graph' && distDir !== undefined) {
-      recordRules(distDir, { file: resourcePath, rules: result.metadata.stylex ?? [] });
+    if (loaderOptions.transport === 'graph') {
+      recordRules(loaderOptions.stateDir, { file: resourcePath, rules: result.metadata.stylex });
     }
 
-    const tokenImports =
-      transport === undefined ? [] : await resolveTokenFiles(loader, options, result.imports);
+    const tokenImports = await resolveTokenFiles(loader, options, result.imports);
 
     return { ...result, tokenFiles: filesOf(tokenImports) };
   }
 
-  let tokenImports: ResolvedImport[] = [];
-
   // In one run of Next.js, the server can ask for a source map and the client not. The map
   // changes no other field, so all contexts share one result that has it.
-  const { map, ...result } = await memoizeCompile({
-    distDir,
+  const {
+    result: { map, ...result },
+    files: tokenFiles,
+  } = await memoizeCompile({
+    stateDir: loaderOptions.stateDir,
     file: resourcePath,
     // The compiler reads `include` and `exclude` from the working directory, and
     // the default of a source map option from NODE_ENV.
     inputs: [source, inputSourceMap, loaderOptions, process.cwd(), process.env.NODE_ENV],
     dependenciesOf: async ({ imports }) => {
-      // The last call is for the result that `memoizeCompile` returns.
-      tokenImports = await resolveTokenFiles(loader, options, imports);
+      const tokenImports = await resolveTokenFiles(loader, options, imports);
 
-      return JSON.stringify([
-        packageOf(resourcePath),
-        ...tokenImports.map(({ file }) => file !== undefined && [file, packageOf(file)]),
-      ]);
+      return {
+        key: JSON.stringify([
+          packageFingerprintOf(resourcePath),
+          ...tokenImports.map(
+            ({ file }) => file !== undefined && [file, packageFingerprintOf(file)]
+          ),
+        ]),
+        files: filesOf(tokenImports),
+      };
     },
     compile,
   });
   const isMapWanted = sourceMap !== false || options.sourceMap !== undefined;
 
-  const compiled = { ...result, tokenFiles: filesOf(tokenImports) };
-
-  return isMapWanted ? { ...compiled, map } : compiled;
+  return isMapWanted ? { ...result, tokenFiles, map } : { ...result, tokenFiles };
 }
 
 /** Compiles a file that is not the file of the loader. */
 export const compileOtherFile = (
   loader: Omit<Context, 'context' | 'resourcePath'>,
-  loaderOptions: Partial<StyleXTurbopackLoaderOptions>,
+  loaderOptions: CarrierSetupLoaderOptions,
   file: string,
   source: string
 ): Promise<CompiledModule> =>

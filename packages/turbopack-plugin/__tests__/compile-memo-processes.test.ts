@@ -16,7 +16,7 @@ interface Report {
   wrong: number[];
 }
 
-let distDir: string;
+let stateDir: string;
 let processes: ChildProcess[] = [];
 
 /** Waits for the next message of a process. A process that stops gives an error. */
@@ -29,7 +29,7 @@ const messageFrom = (child: ChildProcess): Promise<unknown> =>
   });
 
 beforeEach(() => {
-  distDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-processes-'));
+  stateDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-processes-'));
 });
 
 afterEach(async () => {
@@ -45,14 +45,14 @@ afterEach(async () => {
         return exit;
       })
   );
-  rmSync(distDir, { recursive: true, force: true });
+  rmSync(stateDir, { recursive: true, force: true });
 });
 
 // This test uses `dist`, because a new process cannot load the TypeScript source.
 // Build the package first if you run Vitest directly. Turbo does this for you.
 test('processes that ask for the same modules at one time share the results', async () => {
   processes = Array.from({ length: PROCESS_COUNT }, () =>
-    fork(PROCESS, [distDir, String(MODULE_COUNT)])
+    fork(PROCESS, [stateDir, String(MODULE_COUNT)])
   );
 
   await Promise.all(processes.map(messageFrom));
@@ -72,7 +72,7 @@ test('processes that ask for the same modules at one time share the results', as
   expect(reports.reduce((sum, report) => sum + report.compiles, 0)).toBe(MODULE_COUNT);
 
   // No lock and no temporary file stays.
-  const files = readdirSync(path.join(distDir, 'cache', 'stylexswc', 'compile'));
+  const files = readdirSync(path.join(stateDir, 'cache', 'stylexswc', 'compile'));
 
   expect(files).toHaveLength(MODULE_COUNT);
   expect(files.filter(name => !name.endsWith('.json'))).toEqual([]);

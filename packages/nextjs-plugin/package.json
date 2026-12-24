@@ -55,6 +55,7 @@
   },
   "devDependencies": {
     "@babel/core": "catalog:bundlers",
+    "@stylexjs/stylex": "catalog:runtime",
     "@stylexswc/typescript-config": "catalog:internal",
     "@types/node": "catalog:types",
     "autoprefixer": "catalog:runtime",

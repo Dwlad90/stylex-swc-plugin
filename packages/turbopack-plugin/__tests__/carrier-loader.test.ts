@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import carrierLoader from '../src/carrier-loader';
+import { loaderContext } from './loader-context';
 import { styled } from './run-rules-graph';
 
 const OWN_CONTENT = '.own { color: red; }';
@@ -13,6 +14,8 @@ let projectDir: string;
 let carrierPath: string;
 
 beforeEach(() => {
+  // A build with this loader stops on Windows.
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-carrier-loader-')));
   mkdirSync(path.join(projectDir, 'app'));
   carrierPath = path.join(projectDir, 'app', 'carrier.css');
@@ -20,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(projectDir, { recursive: true, force: true });
 });
 
@@ -29,10 +33,8 @@ function runLoader(resourcePath = carrierPath): Promise<string> {
 
   writeFileSync(page, styled(1));
 
-  const context = {
+  const context = loaderContext<ThisParameterType<typeof carrierLoader>>({
     resourcePath,
-    // Only the ledger transport uses it.
-    fs: undefined as never,
     mode: 'production' as const,
     sourceMap: false,
     addDependency: () => undefined,
@@ -44,10 +46,15 @@ function runLoader(resourcePath = carrierPath): Promise<string> {
     getOptions: () => ({
       carrierPath,
       sheetOptions: {},
-      moduleLoader: { transport: 'graph' as const, rsOptions: { dev: false } },
+      moduleLoader: {
+        transport: 'graph' as const,
+        stateDir: path.join(projectDir, '.next'),
+        memoId: 'id',
+        rsOptions: { dev: false },
+      },
       graph: { roots: [page], followedPackages: [], unusedGlobs: [], extraConditions: [] },
     }),
-  };
+  });
 
   return carrierLoader.call(context, OWN_CONTENT);
 }
@@ -58,6 +65,12 @@ describe('the loader of the carrier stylesheet', () => {
 
     expect(css.startsWith(OWN_CONTENT)).toBe(true);
     expect(css).toContain('z-index:1');
+  });
+
+  test('stops a build on Windows with an error', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+
+    await expect(runLoader()).rejects.toThrow(/does not support next build on Windows/);
   });
 
   test('leaves a different file with the same name unchanged', async () => {

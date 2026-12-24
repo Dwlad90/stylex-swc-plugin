@@ -7,36 +7,36 @@ import type { StylesheetOptions } from '@stylexswc/plugin-shared/stylesheet';
 import type { LoaderContext } from 'webpack';
 
 import { rulesOfLedger } from './ledger-rules';
-import type { LedgerLoaderOptions } from './ledger-rules';
+import type { LedgerContext } from './ledger-rules';
 import { rulesOfGraph } from './rules-graph';
-import type { GraphLoaderOptions, RulesGraphOptions } from './rules-graph';
-import type { LoaderVersions } from './types';
+import type { RulesGraphOptions } from './rules-graph';
+import type { GraphLoaderOptions, LedgerLoaderOptions, LoaderVersions } from './types';
 
 export type CarrierLoaderOptions = LoaderVersions & {
   /** The real path of the carrier stylesheet. */
-  carrierPath: string;
-  sheetOptions: StylesheetOptions;
+  readonly carrierPath: string;
+  readonly sheetOptions: StylesheetOptions;
 } & (
     | {
         /** Where the rules graph starts, and where it stops. Present in a build. */
-        graph: RulesGraphOptions;
+        readonly graph: RulesGraphOptions;
         /** The options of the JavaScript loader. */
-        moduleLoader: GraphLoaderOptions;
+        readonly moduleLoader: GraphLoaderOptions;
       }
-    | { graph?: undefined; moduleLoader: LedgerLoaderOptions }
+    | { readonly graph?: undefined; readonly moduleLoader: LedgerLoaderOptions }
   );
 
 type Context = Pick<
   LoaderContext<CarrierLoaderOptions>,
   | 'addDependency'
   | 'emitWarning'
-  | 'fs'
   | 'getOptions'
   | 'getResolve'
   | 'mode'
   | 'resourcePath'
   | 'sourceMap'
->;
+> &
+  LedgerContext;
 
 export default async function carrierLoader(this: Context, source: string): Promise<string> {
   const options = this.getOptions();
@@ -45,6 +45,13 @@ export default async function carrierLoader(this: Context, source: string): Prom
   // The path of the project can have a link in it, so the real paths are compared.
   if (realpathSync(this.resourcePath) !== options.carrierPath) {
     return source;
+  }
+
+  // The config does not stop here, because `next typegen` reads it in the phase of a build.
+  if (options.graph !== undefined && process.platform === 'win32') {
+    throw new Error(
+      "StyleX does not support next build on Windows with cssExtraction: 'carrier' yet. Build on a different system, or remove the option and extract the CSS with @stylexswc/postcss-plugin."
+    );
   }
 
   const rulesPerModule =

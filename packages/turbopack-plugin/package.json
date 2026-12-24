@@ -60,12 +60,10 @@
   "dependencies": {
     "@stylexswc/plugin-shared": "catalog:internal",
     "@stylexswc/rs-compiler": "catalog:internal",
-    "fast-glob": "catalog:runtime",
-    "loader-utils": "catalog:bundlers"
+    "fast-glob": "catalog:runtime"
   },
   "devDependencies": {
     "@stylexswc/typescript-config": "catalog:internal",
-    "@types/loader-utils": "catalog:types",
     "@types/node": "catalog:types",
     "vitest": "catalog:testing",
     "webpack": "catalog:bundlers"

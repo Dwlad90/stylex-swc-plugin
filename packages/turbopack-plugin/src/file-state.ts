@@ -33,3 +33,12 @@ export function fileStateOf(file: string): FileState | undefined {
     }
   );
 }
+
+/** A file of a build that is absent, or that has a form that this plugin does not know. */
+export class UnreadableFileError extends Error {
+  constructor(file: string, cause: unknown) {
+    super(`StyleX cannot read ${file}. ${cause instanceof Error ? cause.message : String(cause)}`, {
+      cause,
+    });
+  }
+}

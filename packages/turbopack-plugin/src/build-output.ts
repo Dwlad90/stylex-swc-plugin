@@ -8,31 +8,26 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { compileFunction } from 'node:vm';
+import { runInNewContext } from 'node:vm';
 
-import { readIfPresent } from './file-state';
+import { UnreadableFileError, readIfPresent } from './file-state';
 
 export interface OutputPage {
   /** The path of the page in the project, without the extension, such as `app/(shop)/page`. */
-  name: string;
+  readonly name: string;
   /** The files that name the first scripts and stylesheets of the page. */
-  entries: string[];
+  readonly entries: readonly string[];
 }
 
 export interface OutputFile {
-  isStylesheet: boolean;
-  text: string;
+  readonly isStylesheet: boolean;
+  readonly text: string;
   /** The files of the output that this file names. */
-  names: string[];
+  readonly names: readonly string[];
 }
 
 /** Gives a file of the output, or `undefined` if it does not exist. */
 export type ReadOutput = (file: string) => OutputFile | undefined;
-
-/** The part of `middleware-manifest.json` that names the scripts of the edge runtime. */
-interface EdgeManifest {
-  functions?: Record<string, { files: string[] } | undefined>;
-}
 
 /**
  * The name of a script or of a stylesheet in the text of a different file. Without the limit
@@ -49,11 +44,47 @@ const ALL_PAGES_MANIFEST = 'server/middleware-build-manifest.js';
 /** The files of the Pages Router that are not a page. `_app` is a part of each page. */
 const NOT_A_PAGE = /^\/(?:_app|_document|api(?:\/.*)?)$/;
 
-/** Reads a JSON file of Next.js. A project with one router does not have the files of the other. */
-function readManifest(outputDir: string, name: string): object {
-  const text = readIfPresent(path.join(outputDir, 'server', name));
+type JsonObject = Readonly<Record<string, unknown>>;
 
-  return text === undefined ? {} : (JSON.parse(text) as object);
+const isJsonObject = (value: unknown): value is JsonObject =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Reads a JSON file of Next.js. A project with one router does not have the files of the other.
+ *
+ * @throws `UnreadableFileError` if the file has no object.
+ */
+function readManifest(outputDir: string, name: string): JsonObject {
+  const file = path.join(outputDir, 'server', name);
+  const text = readIfPresent(file);
+
+  if (text === undefined) {
+    return {};
+  }
+
+  try {
+    const manifest: unknown = JSON.parse(text);
+
+    if (isJsonObject(manifest)) {
+      return manifest;
+    }
+  } catch (error) {
+    throw new UnreadableFileError(file, error);
+  }
+
+  throw new UnreadableFileError(file, 'It has no JSON object.');
+}
+
+/** The scripts of the edge runtime for a page, which only one manifest names. */
+function edgeFilesOf(functions: unknown, route: string): string[] {
+  const page = isJsonObject(functions) ? functions[route] : undefined;
+  const files: unknown = isJsonObject(page) ? page.files : undefined;
+
+  return Array.isArray(files)
+    ? files.filter(
+        (file): file is string => typeof file === 'string' && file !== ALL_PAGES_MANIFEST
+      )
+    : [];
 }
 
 /** The files that Next.js reads for an entry of the Pages Router. */
@@ -73,9 +104,7 @@ export const SHARED_ENTRIES: readonly string[] = [
 
 /** Gives each page of the last build. */
 export function pagesOf(outputDir: string): OutputPage[] {
-  const { functions = {} } = readManifest(outputDir, 'middleware-manifest.json') as EdgeManifest;
-  const edgeFilesOf = (route: string): string[] =>
-    (functions[route]?.files ?? []).filter(file => file !== ALL_PAGES_MANIFEST);
+  const { functions } = readManifest(outputDir, 'middleware-manifest.json');
 
   const appPages = Object.keys(readManifest(outputDir, 'app-paths-manifest.json'))
     // The other entries are route handlers, which have no stylesheet.
@@ -86,14 +115,18 @@ export function pagesOf(outputDir: string): OutputPage[] {
         `server/app${route}.js`,
         `server/app${route}${CLIENT_MANIFEST}`,
         `server/app${route}/react-loadable-manifest.json`,
-        ...edgeFilesOf(route),
+        ...edgeFilesOf(functions, route),
       ],
     }));
   const pagesPages = Object.keys(readManifest(outputDir, 'pages-manifest.json'))
     .filter(route => !NOT_A_PAGE.test(route))
     .map(route => ({
       name: `pages${route === '/' ? '/index' : route}`,
-      entries: [...pagesEntriesOf(route), ...pagesEntriesOf('/_app'), ...edgeFilesOf(route)],
+      entries: [
+        ...pagesEntriesOf(route),
+        ...pagesEntriesOf('/_app'),
+        ...edgeFilesOf(functions, route),
+      ],
     }));
 
   return [...appPages, ...pagesPages];
@@ -104,35 +137,43 @@ export function pagesOf(outputDir: string): OutputPage[] {
  *
  * The manifest is a script. From Next.js 16.5, it puts the names of files together from
  * parts, so a search in its text does not find them. This runs the script as Next.js does,
- * with its own `globalThis`.
+ * in a different realm, so its global values do not stay in this process. This is not a
+ * protection against a hostile script. Each manifest has its own realm, because it adds its
+ * page to the pages that it finds there.
  */
 function clientManifestOf(script: string, file: string): string {
-  const scope: Record<string, unknown> = {};
-  const run = compileFunction(script, ['globalThis', 'process'], { filename: file }) as (
-    scope: object,
-    process: object
-  ) => void;
-
   // The script can read the deployment id.
-  run(scope, { env: process.env });
+  const scope: Record<string, unknown> = { process: { env: { ...process.env } } };
 
-  return JSON.stringify(scope);
+  try {
+    runInNewContext(script, scope, { filename: file });
+
+    const { process: _process, ...content } = scope;
+
+    return JSON.stringify(content);
+  } catch (error) {
+    throw new UnreadableFileError(file, error);
+  }
 }
 
 const isStylesheet = (file: string): boolean => file.endsWith('.css');
 
-/** Makes a function that reads each file of the output only one time. */
+/**
+ * Makes a function that reads each file of the output only one time. The function throws an
+ * `UnreadableFileError` for a client manifest that it cannot run.
+ */
 export function outputReader(outputDir: string): ReadOutput {
   const files = new Map<string, OutputFile | undefined>();
 
   const read = (file: string): OutputFile | undefined => {
-    const content = readIfPresent(path.join(outputDir, file));
+    const absolute = path.join(outputDir, file);
+    const content = readIfPresent(absolute);
 
     if (content === undefined) {
       return undefined;
     }
 
-    const text = file.endsWith(CLIENT_MANIFEST) ? clientManifestOf(content, file) : content;
+    const text = file.endsWith(CLIENT_MANIFEST) ? clientManifestOf(content, absolute) : content;
 
     return isStylesheet(file)
       ? { isStylesheet: true, text, names: [] }

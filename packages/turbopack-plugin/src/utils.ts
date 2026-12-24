@@ -1,12 +1,10 @@
+import { DEFAULT_STYLEX_IMPORTS } from '@stylexswc/plugin-shared/constants';
+import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { withStylexImports } from '@stylexswc/plugin-shared/module-selection';
 import { restoreRegExp } from '@stylexswc/plugin-shared/regexp';
-import { resolveSourceMapOptions } from '@stylexswc/plugin-shared/source-map-options';
-import { normalizeRsOptions, transform } from '@stylexswc/rs-compiler';
-import type { StyleXOptions, StyleXTransformResult } from '@stylexswc/rs-compiler';
+import type { StyleXOptions } from '@stylexswc/rs-compiler';
 
-import type { PathPattern, SourceMap, StyleXTurbopackLoaderOptions } from './types';
-
-const DEFAULT_STYLEX_IMPORTS = ['stylex', '@stylexjs/stylex'];
+import type { CompileOptions, PathPattern } from './types';
 
 /** Reads `include` or `exclude`, whose regular expressions can be in the JSON form. */
 function pathPatternsOf(
@@ -25,11 +23,10 @@ function pathPatternsOf(
   return patterns.map(restoreRegExp);
 }
 
-/** The compiler options of a module. Each loader must give the same options to the compiler. */
-export const compilerOptionsOf = ({
+const readCompilerOptions = ({
   stylexImports = DEFAULT_STYLEX_IMPORTS,
   rsOptions = {},
-}: Partial<StyleXTurbopackLoaderOptions>): Partial<StyleXOptions> =>
+}: CompileOptions): Partial<StyleXOptions> =>
   withStylexImports(
     {
       ...rsOptions,
@@ -39,31 +36,12 @@ export const compilerOptionsOf = ({
     stylexImports
   );
 
-export function generateStyleXOutput(
-  resourcePath: string,
-  inputSource: string,
-  rsOptions: Partial<StyleXOptions>,
-  inputSourceMap?: SourceMap,
-  sourceMapsEnabled?: boolean
-): StyleXTransformResult {
-  // Shared with the webpack/rspack loader: Turbopack's loader context is a
-  // partial webpack shim, so the "host never told us" case this resolves is
-  // reached far more often here than there.
-  const options: StyleXOptions = {
-    ...normalizeRsOptions(rsOptions ?? {}),
-    ...resolveSourceMapOptions(rsOptions ?? {}, sourceMapsEnabled),
-  };
+/** One run of the carrier loader uses the same options for thousands of modules. */
+const compilerOptions = new WeakMap<CompileOptions, Partial<StyleXOptions>>();
 
-  // Forward the previous loader's source map so debug source-map annotations
-  // and the emitted map resolve to the original authored file instead of the
-  // (possibly already transformed) loader input.
-  if (inputSourceMap != null && options.inputSourceMap === undefined) {
-    options.inputSourceMap =
-      typeof inputSourceMap === 'string' ? inputSourceMap : JSON.stringify(inputSourceMap);
-  }
-
-  return transform(resourcePath, inputSource, options);
-}
+/** The compiler options of a module. Each loader must give the same options to the compiler. */
+export const compilerOptionsOf = (loaderOptions: CompileOptions): Partial<StyleXOptions> =>
+  memoized(compilerOptions, loaderOptions, readCompilerOptions);
 
 /** The message of a value that was thrown. */
 export const errorMessage = (error: unknown): string =>

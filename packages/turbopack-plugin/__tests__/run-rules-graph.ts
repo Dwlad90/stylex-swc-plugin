@@ -4,7 +4,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { rulesOfGraph } from '../src/rules-graph';
-import type { GraphLoaderOptions, RulesGraphOptions } from '../src/rules-graph';
+import type { RulesGraphOptions } from '../src/rules-graph';
+import type { GraphLoaderOptions } from '../src/types';
+import { loaderContext } from './loader-context';
 
 /** The text of a module whose one style is `z-index: <mark>`. */
 export const styled = (mark: number, imports: readonly string[] = []): string =>
@@ -32,15 +34,10 @@ export type Resolve = (
   directory: string,
   specifier: string,
   conditionNames?: string[]
-) => string | undefined;
-
-interface ResolveOptions {
-  conditionNames?: string[];
-  aliasFields?: string[];
-}
+) => string | undefined | Promise<string | undefined>;
 
 interface Run extends Partial<RulesGraphOptions> {
-  roots: string[];
+  readonly roots: readonly string[];
   options?: Partial<GraphLoaderOptions>;
   /** The default adds `.js` to a relative path. */
   resolve?: Resolve;
@@ -49,6 +46,8 @@ interface Run extends Partial<RulesGraphOptions> {
 }
 
 export interface CollectedGraph {
+  /** The rules, as the loader of the carrier gives them to the sheet builder. */
+  rules: Awaited<ReturnType<typeof rulesOfGraph>>;
   /** The marks of all rules, sorted. A module that is visited two times gives two marks. */
   marks: number[];
   /** The number of modules that were visited. */
@@ -75,33 +74,48 @@ export async function runRulesGraph({
   const warnings: string[] = [];
   const dependencies: string[] = [];
   let searches = 0;
-  const context = {
+  const context = loaderContext<Parameters<typeof rulesOfGraph>[0]>({
     sourceMap: false,
     mode: 'production',
-    addDependency: (file: string) => dependencies.push(file),
-    emitWarning: (warning: Error) => warnings.push(warning.message),
+    addDependency: (file: string) => {
+      dependencies.push(file);
+    },
+    emitWarning: warning => {
+      warnings.push(warning instanceof Error ? warning.message : warning);
+    },
     getResolve:
-      ({ conditionNames, aliasFields }: ResolveOptions = {}) =>
-      (directory: string, specifier: string) => {
+      ({ conditionNames, aliasFields } = {}) =>
+      async (directory: string, specifier: string) => {
         // Only the check that Turbopack can read a file has these options.
         const isCheck = aliasFields?.length === 0 && conditionNames === undefined;
         const target = path.join(directory, specifier);
         const file = isCheck
           ? [target].find(isInRoot)
-          : resolve(directory, specifier, conditionNames);
+          : await resolve(directory, specifier, conditionNames?.flat());
 
         searches += isCheck ? 0 : 1;
 
-        return file === undefined ? Promise.reject(new Error('not found')) : Promise.resolve(file);
+        if (file === undefined) {
+          throw new Error('not found');
+        }
+
+        return file;
       },
-  };
+  });
   const rules = await rulesOfGraph(
-    context as unknown as Parameters<typeof rulesOfGraph>[0],
-    { transport: 'graph', rsOptions: { dev: false }, ...options },
+    context,
+    {
+      transport: 'graph',
+      stateDir: path.join(path.dirname(roots[0] ?? ''), '.next'),
+      memoId: 'id',
+      rsOptions: { dev: false },
+      ...options,
+    },
     { roots, followedPackages, unusedGlobs, extraConditions }
   );
 
   return {
+    rules,
     marks: Array.from(JSON.stringify(rules).matchAll(/z-index:(\d+)/g), match =>
       Number(match[1])
     ).sort((a, b) => a - b),

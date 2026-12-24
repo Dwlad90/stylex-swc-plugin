@@ -73,3 +73,18 @@ describe.each(PUBLISHED_PLUGINS)('$name', ({ name, named }) => {
     expect(published.named).toContain(publishedName);
   });
 });
+
+// `next start` reads the config too, and the PostCSS setup needs only the path of the loader.
+it('loads no module of the Turbopack plugin in the PostCSS setup', () => {
+  const script = [
+    "const withStyleX = require('../dist/turbopack');",
+    'withStyleX({ rsOptions: { dev: true } })({});',
+    'process.stdout.write(JSON.stringify(Object.keys(require.cache)));',
+  ].join('\n');
+  const files = JSON.parse(
+    execFileSync(process.execPath, ['-e', script], { cwd: __dirname, encoding: 'utf8' })
+  ) as string[];
+
+  expect(files.some(file => /nextjs-plugin.dist.turbopack\.js$/.test(file))).toBe(true);
+  expect(files.filter(file => /[\\/]turbopack-plugin[\\/]/.test(file))).toEqual([]);
+});

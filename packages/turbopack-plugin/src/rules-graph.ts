@@ -15,30 +15,27 @@ import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
-import { unlistedPackageWarning } from './absent-styles';
 import { compileModule } from './compile-module';
 import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-imports';
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
 import type { ImportLists } from './import-lists';
-import { saveSheetRecord } from './missing-styles';
 import { cacheResolves, canRead, importResolveOptions, resolveImports } from './resolve-imports';
 import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
-import type { StyleXTurbopackLoaderOptions } from './types';
+import { saveSheetRecord } from './sheet-record';
+import type { GraphLoaderOptions } from './types';
+import { unlistedPackageWarning } from './unlisted-packages';
 import { compilerOptionsOf, errorMessage, limitConcurrency } from './utils';
-
-/** The options of the JavaScript loader with the graph transport. */
-export type GraphLoaderOptions = Partial<StyleXTurbopackLoaderOptions> & { transport: 'graph' };
 
 export interface RulesGraphOptions {
   /** The absolute path of each file where the graph starts. */
-  roots: string[];
+  readonly roots: readonly string[];
   /** The names of the packages whose styles go into the stylesheet. */
-  followedPackages: string[];
+  readonly followedPackages: readonly string[];
   /** The globs of the user that match no file. Each one gives a warning. */
-  unusedGlobs: string[];
+  readonly unusedGlobs: readonly string[];
   /** The export conditions that the Next.js config adds to the usual ones. */
-  extraConditions: string[];
+  readonly extraConditions: readonly string[];
 }
 
 type LoaderOfGraph = Pick<
@@ -50,15 +47,18 @@ type LoaderOfGraph = Pick<
 type Context = LoaderOfGraph & Pick<LoaderContext<unknown>, 'context' | 'resourcePath'>;
 
 /** What the graph needs from a compile. */
-type Compiled = Partial<Pick<StyleXTransformResult, 'imports' | 'metadata'>>;
+interface Compiled {
+  readonly imports?: readonly string[];
+  readonly metadata?: StyleXTransformResult['metadata'];
+}
 
 /** The rules of a module, and what its imports give. */
 interface VisitedModule {
-  rules: readonly StyleXRule[];
+  readonly rules: readonly StyleXRule[];
   /** The absolute path of each module that it imports. */
-  files: string[];
+  readonly files: readonly string[];
   /** The messages about packages. Many modules can cause the same one. */
-  warnings: string[];
+  readonly warnings: readonly string[];
 }
 
 /** What all visits of one loader run share. */
@@ -236,7 +236,11 @@ async function assertReadable(loader: LoaderOfGraph, root: string): Promise<void
 
 /**
  * Gets the rules of each module that the roots reach, one time each, and gives each
- * warning one time. The order has no effect on the sheet, which sorts the rules.
+ * warning one time.
+ *
+ * The modules are sorted by path, because the visits end in a different order in each build.
+ * The sheet sorts the rules, but two token files can have the same canonical path, for
+ * example in two versions of one package. A constant then gets its value from the last one.
  */
 export async function rulesOfGraph(
   loader: LoaderOfGraph,
@@ -276,7 +280,7 @@ export async function rulesOfGraph(
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
     whenFree: limitConcurrency(MAX_COMPILES),
   };
-  const rulesPerModule: Array<readonly StyleXRule[]> = [];
+  const rulesByFile = new Map<string, readonly StyleXRule[]>();
   const warnings = new Set(
     unusedGlobs.map(glob => `The extractionRoots glob "${glob}" matches no file.`)
   );
@@ -303,7 +307,7 @@ export async function rulesOfGraph(
       throw error;
     });
 
-    rulesPerModule.push(rules);
+    rulesByFile.set(file, rules);
 
     for (const warning of found) {
       warnings.add(warning);
@@ -316,9 +320,11 @@ export async function rulesOfGraph(
   await Promise.all(roots.map(visit));
   run.importLists.save();
 
-  if (loaderOptions.distDir !== undefined) {
-    saveSheetRecord(loaderOptions.distDir, reached, rulesPerModule.flat());
-  }
+  const rulesPerModule = Array.from(reached)
+    .sort()
+    .map(file => rulesByFile.get(file) ?? []);
+
+  saveSheetRecord(loaderOptions.stateDir, reached, rulesPerModule.flat());
 
   for (const warning of warnings) {
     loader.emitWarning(new Error(warning));

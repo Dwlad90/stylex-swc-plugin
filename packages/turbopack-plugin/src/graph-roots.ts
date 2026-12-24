@@ -36,18 +36,18 @@ const DEFAULT_PAGE_EXTENSIONS = ['tsx', 'ts', 'jsx', 'js'];
 
 export interface GraphRootsOptions {
   /** The absolute path of the Next.js project. */
-  projectDir: string;
+  readonly projectDir: string;
   /** The `pageExtensions` of the Next.js config. */
-  pageExtensions?: string[];
+  readonly pageExtensions?: readonly string[];
   /** The globs of more modules to start from. A relative glob starts at `projectDir`. */
-  extractionRoots?: string[];
+  readonly extractionRoots?: readonly string[];
 }
 
 export interface GraphRoots {
   /** The absolute path of each root, sorted, so that the same files give the same options. */
-  files: string[];
+  readonly files: readonly string[];
   /** The globs of `extractionRoots` that match no file. */
-  unusedGlobs: string[];
+  readonly unusedGlobs: readonly string[];
 }
 
 /** Lists the files of a route directory whose name matches the pattern. */
@@ -85,8 +85,8 @@ function fixedDirectory(glob: string): string {
 
 interface GlobFiles {
   /** The text that the user wrote. */
-  glob: string;
-  files: string[];
+  readonly glob: string;
+  readonly files: readonly string[];
 }
 
 /** Lists the files of each glob in `extractionRoots`. */

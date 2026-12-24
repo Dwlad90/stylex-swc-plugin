@@ -5,9 +5,13 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
+import { SWC_PLUGIN_RECORD } from '@stylexswc/plugin-shared/constants';
 import type { StyleXOptions } from '@stylexswc/rs-compiler';
 
+import { ignoreDiskError } from './compile-memo';
+import { createGeneratedDirectory, writeGeneratedFile } from './generated-files';
 import type { LoaderVersions } from './types';
 
 const versionIn = (manifest: string): string =>
@@ -45,4 +49,13 @@ export function hashSwcPlugins(
   } catch {
     return undefined;
   }
+}
+
+/** Writes the hashes into the file that the PostCSS plugin watches. */
+export function recordSwcPlugins(hashes: readonly string[], projectDir: string): void {
+  // `next start` also loads the config, and its disk can be read-only.
+  ignoreDiskError(() => {
+    createGeneratedDirectory(projectDir);
+    writeGeneratedFile(path.join(projectDir, SWC_PLUGIN_RECORD), hashes.join('\n'));
+  });
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalize, resolve } from 'path';
 
+import { SWC_PLUGIN_RECORD } from '@stylexswc/plugin-shared/constants';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import { normalizeRsOptions, shouldTransformFile, StyleXOptions } from '@stylexswc/rs-compiler';
@@ -339,7 +340,7 @@ function createBuilder() {
 
   // Retrieves the dependencies that PostCSS should watch.
   function getDependencies() {
-    const { include, cwd } = getConfig();
+    const { include, cwd, rsOptions } = getConfig();
     const dependencies: Awaited<ReturnType<typeof parseDependency>>[] = [];
 
     for (const fileOrGlob of include || []) {
@@ -349,6 +350,13 @@ function createBuilder() {
       if (dependency != null) {
         dependencies.push(dependency);
       }
+    }
+
+    // A new version of a SWC plugin can change the rules of files that did not change.
+    const pluginRecord = resolve(cwd || process.cwd(), SWC_PLUGIN_RECORD);
+
+    if (rsOptions.swcPlugins?.length && fs.existsSync(pluginRecord)) {
+      dependencies.push({ type: 'dependency', file: pluginRecord });
     }
 
     return dependencies;

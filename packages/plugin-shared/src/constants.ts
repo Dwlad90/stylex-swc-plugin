@@ -41,6 +41,12 @@ export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN = /stylex-virtual\.css/;
  */
 export const DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM = true;
 
+/**
+ * A file in the project with the hashes of the SWC plugins. The Next.js plugin writes it, and
+ * the PostCSS plugin watches it. Turbopack refuses to watch a plugin that is outside its root.
+ */
+export const SWC_PLUGIN_RECORD = '.stylexswc/swc-plugins';
+
 /** The import sources of the compiler if the user gives none. */
 export const DEFAULT_STYLEX_IMPORTS = ['stylex', '@stylexjs/stylex'];
 

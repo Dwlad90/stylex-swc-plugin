@@ -2641,6 +2641,9 @@ importers:
       '@stylexjs/stylex':
         specifier: catalog:runtime
         version: 0.19.2
+      '@stylexswc/postcss-plugin':
+        specifier: catalog:internal
+        version: link:../postcss-plugin
       '@stylexswc/typescript-config':
         specifier: catalog:internal
         version: link:../typescript-config

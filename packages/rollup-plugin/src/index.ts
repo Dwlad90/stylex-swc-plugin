@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
+import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import {
   normalizeRsOptions,
   shouldTransformFile,
-  processStylexRules,
   transform as stylexTransform,
 } from '@stylexswc/rs-compiler';
 import type { StyleXOptions, StyleXRule as Rule, UseLayersType } from '@stylexswc/rs-compiler';
@@ -73,7 +73,7 @@ export default function stylexPlugin({
     generateBundle() {
       const rules: Array<Rule> = Object.values(stylexRules).flat();
       if (rules.length > 0) {
-        const collectedCSS = processStylexRules(rules, transformedOptions);
+        const collectedCSS = buildStylesheet([rules], transformedOptions);
         // Process the CSS using lightningcss
         const { code } = transform({
           targets: browserslistToTargets(browserslist()),

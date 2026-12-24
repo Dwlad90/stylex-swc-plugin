@@ -229,7 +229,9 @@ In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
 
 > [!NOTE]
 > The `/turbopack` export does not have the options `nextjsMode`,
-> `transformCss` and `extractCSS`, in the two setups.
+> `nextjsAppRouterMode`, `transformCss`, `extractCSS`, `cacheGroup` and
+> `stylexPackages`. The carrier setup stops with an error if you set one of
+> them. The PostCSS setup ignores them.
 
 #### Move from the PostCSS setup to the carrier setup
 
@@ -239,6 +241,8 @@ In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
    return `withStylexTurbopack(options)(config)(phase)`.
 3. Copy `useCSSLayers` and the `rsOptions` of `@stylexswc/postcss-plugin` to the
    options of this plugin. Do not copy `dev`: it now comes from Next.js.
+   Remove the options that the `/turbopack` export does not have, such as
+   `extractCSS`.
 4. Remove `@stylexswc/postcss-plugin` from the PostCSS config. Its `include`
    globs are not necessary. Add each package that has StyleX to
    `transpilePackages` or to [`extractionPackages`](#extractionpackages). Do

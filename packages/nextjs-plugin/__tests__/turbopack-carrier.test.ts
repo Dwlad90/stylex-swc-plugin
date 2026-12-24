@@ -202,6 +202,20 @@ describe('the checks of the carrier setup', () => {
     expect(() => carrierConfig({ stylexPackages: ['@acme/ui'] })).toThrow(/Use extractionPackages/);
   });
 
+  test.each([
+    ['transformCss', () => ''],
+    ['extractCSS', false],
+    ['cacheGroup', { name: 'styles' }],
+    ['nextjsMode', true],
+    ['nextjsAppRouterMode', false],
+  ])('refuses %s, which has no effect with Turbopack', (name, value) => {
+    expect(() => carrierConfig({ [name]: value })).toThrow(
+      `cssExtraction: 'carrier' does not use ${name}. Remove it.`
+    );
+    // A shared config can turn the option off in this way.
+    expect(() => carrierConfig({ [name]: undefined })).not.toThrow();
+  });
+
   test("refuses a loader order other than 'first'", () => {
     expect(() => carrierConfig({ loaderOrder: 'last' })).toThrow(/loaderOrder.*'first'/);
     expect(() => carrierConfig({ loaderOrder: 'first' })).not.toThrow();

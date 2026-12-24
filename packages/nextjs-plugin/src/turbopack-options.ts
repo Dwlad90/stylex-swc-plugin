@@ -18,14 +18,22 @@ import nextPackage from 'next/package.json';
 
 export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
 
+/**
+ * The options of the webpack and Rspack plugins that have no effect with Turbopack. The types do not
+ * have them, but a JavaScript config has no type check.
+ */
+const WEBPACK_ONLY_OPTIONS = [
+  'nextjsMode',
+  'nextjsAppRouterMode',
+  'transformCss',
+  'extractCSS',
+  'cacheGroup',
+  'stylexPackages',
+] as const satisfies ReadonlyArray<keyof StyleXPluginOption>;
+
 export type StyleXTurbopackOptions = Omit<
   StyleXPluginOption,
-  | 'nextjsMode'
-  | 'nextjsAppRouterMode'
-  | 'transformCss'
-  | 'extractCSS'
-  | 'cacheGroup'
-  | 'stylexPackages'
+  (typeof WEBPACK_ONLY_OPTIONS)[number]
 > & {
   /**
    * What makes the stylesheet under Turbopack.
@@ -134,10 +142,18 @@ function assertCarrierSetup(options: StyleXTurbopackOptions): void {
   assertList('extractionPackages', extractionPackages);
   assertList('extractionRoots', extractionRoots);
 
-  // A config that comes from the webpack plugin has this option.
-  if ('stylexPackages' in options && options.stylexPackages !== undefined) {
+  // A config that comes from a different bundler can have one of these options.
+  const given: StyleXPluginOption = options;
+  const webpackOption = WEBPACK_ONLY_OPTIONS.find(name => given[name] !== undefined);
+
+  if (webpackOption !== undefined) {
+    const remedy =
+      webpackOption === 'stylexPackages'
+        ? 'Use extractionPackages for the names of the packages.'
+        : 'Remove it.';
+
     throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not use stylexPackages. Use extractionPackages for the names of the packages.`
+      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not use ${webpackOption}. ${remedy}`
     );
   }
 

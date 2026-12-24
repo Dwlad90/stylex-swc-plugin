@@ -134,7 +134,7 @@ there are two other ways to make the stylesheet. The
 | Setup             | Who makes the stylesheet                            | Compiles each module | Source globs                           | Next.js |
 | ----------------- | --------------------------------------------------- | -------------------- | -------------------------------------- | ------- |
 | PostCSS (default) | `@stylexswc/postcss-plugin`, in your PostCSS config | two times            | found automatically, or your `include` | 15.3+   |
-| Carrier           | the loaders of this plugin                          | one time             | none                                   | 16.4+   |
+| Carrier           | the loaders of this plugin                          | one time             | none                                   | 16.4.6+ |
 
 #### Carrier setup
 
@@ -233,7 +233,7 @@ In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
 
 #### Move from the PostCSS setup to the carrier setup
 
-1. Update Next.js to 16.4 or later.
+1. Update Next.js to 16.4.6 or later.
 2. Set `cssExtraction: 'carrier'` in `next.config.ts`. Make this plugin the
    outermost one. If your config is a function, call this plugin in it, and
    return `withStylexTurbopack(options)(config)(phase)`.
@@ -268,6 +268,10 @@ In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
 | With the Pages Router, import the carrier only in `pages/_app` of the app. Turbopack ignores CSS in `_document`, and Next.js refuses global CSS from a shared package.    | Move the import to `pages/_app`.                                                                   |
 | In `next dev`, a new class can show for a moment before its rule.                                                                                                         | There is no remedy. A build does not have this effect.                                             |
 | In `next dev` with the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                   | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`. |
+| In `next dev` with the Pages Router, this request stops about 2 seconds after the load, and `_app.mdx` does not have it. A slow first load can then have no styles.       | Load the page again, or use `_app.js` or `_app.tsx`.                                               |
+| `next dev` on Windows is not tested.                                                                                                                                      | Report a problem if you find one.                                                                  |
+| In `next dev`, a style can be absent if you delete single files in `.next/dev/cache/stylexswc`.                                                                           | Delete the full `.next/dev` directory and start again.                                             |
+| `next dev <dir>` keeps its state in the current directory, and not in `<dir>`.                                                                                            | Start Next.js in the directory of the project.                                                     |
 | The saved state of a module that is deleted or has a new path stays, and each build reads it. A CI that restores `.next/cache` to a different path has this.              | Set [`cleanBeforeBuild`](#cleanbeforebuild).                                                       |
 
 A package can have different files for the browser, for Node.js, for the edge
@@ -292,8 +296,8 @@ The check for missing styles does not find these cases:
 
 Some projects use a SWC plugin that changes the values in `stylex.create`, for
 example to expand macros. Such a plugin must run before StyleX. In the carrier
-setup, Next.js runs the plugins of `experimental.swcPlugins` after StyleX, so also
-add the plugin to `rsOptions.swcPlugins`:
+setup, Next.js runs the plugins of `experimental.swcPlugins` after StyleX, so
+also add the plugin to `rsOptions.swcPlugins`:
 
 ```ts
 const macros = '@my-org/swc-plugin-macros';
@@ -308,8 +312,8 @@ export default withStylexTurbopack({
 });
 ```
 
-A module that uses StyleX goes through the plugin two times. The second time, the
-plugin gets code that it already changed, and it must accept this code. The
+A module that uses StyleX goes through the plugin two times. The second time,
+the plugin gets code that it already changed, and it must accept this code. The
 plugin runs with the `@swc/core` of your project, so add that package to your
 `devDependencies`.
 
@@ -336,8 +340,8 @@ The cold builds of the PostCSS setup and of the carrier setup are equal here,
 because their ranges overlap. On Next.js 16.4.6, a cold build of the carrier
 setup is 6% slower than one of the PostCSS setup: 12.33 s and 11.67 s.
 
-Measured on 2026-12-23 and 2026-12-24 with an Apple M1 Max (10 cores, 64 GiB),
-Node.js 24.22.1 and React 19.3.1. The [speed
+Measured on 2026-12-23 and 2026-12-24, at commit `982025dd5`, with an Apple M1
+Max (10 cores, 64 GiB), Node.js 24.22.1 and React 19.3.1. The [speed
 fixture](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/scripts/speed-fixture)
 has the application and the command.
 
@@ -351,8 +355,8 @@ The plugin adds one rule for each module extension it compiles: `js`, `jsx`,
 You can also write rules of your own in `turbopack.rules`. Turbopack applies
 every rule that matches a module, in the order of your config, and gives each
 rule the output of the one before it. A `type` stops the rules after it. The
-plugin places StyleX so that it runs one time on a module, also when none of your
-conditions agree.
+plugin places StyleX so that it runs one time on a module, also when none of
+your conditions agree.
 
 `loaderOrder` selects the place. With `'first'`, the default, StyleX runs before
 your loaders. With `'last'`, it runs after them.
@@ -363,8 +367,8 @@ In other cases StyleX gets a rule of its own, before or after all of your rules,
 and Turbopack does not join the source maps of the two rules.
 
 If your rule makes a new module with `as: '*.js'`, Turbopack matches the new name
-again. With `'first'`, StyleX then runs a second time, on code that it already
-compiled. This does not change the result.
+again. StyleX then runs a second time, on code that it already compiled. This
+does not change the result.
 
 ## Plugin Options
 
@@ -376,7 +380,8 @@ compiled. This does not change the result.
 - Optional
 - Description: StyleX compiler options passed to `@stylexswc/rs-compiler`. For
   the standard options, see the
-  [official StyleX documentation](https://stylexjs.com/docs/api/configuration/babel-plugin/).
+  [official StyleX
+  documentation](https://stylexjs.com/docs/api/configuration/babel-plugin/).
 
 > [!NOTE]
 > The `include` and `exclude` options are exclusive to the Rust compiler
@@ -489,7 +494,8 @@ compiled. This does not change the result.
 - Applies to: `cssExtraction: 'carrier'`
 - Description: Deletes the saved state of this plugin before a build. The build
   then compiles each module again. The state of `next dev` stays, because a dev
-  server can run at the same time.
+  server can run at the same time. `next typegen` reads the config as a build
+  does, so it also deletes this state. Do not run it while a build runs.
 
 #### `rspackServerPersistentCache`
 
@@ -692,7 +698,7 @@ stylexPlugin({
 Webpack (the default export) is the most battle-tested path and supports every
 option, but Next.js 17 removes it. Turbopack with the [carrier
 setup](#carrier-setup) is much faster than webpack in our
-[measurements](#speed-under-turbopack), and needs Next.js 16.4 or later. On an
+[measurements](#speed-under-turbopack), and needs Next.js 16.4.6 or later. On an
 older version, use Turbopack with the PostCSS plugin. Rspack is experimental in
 Next.js itself but works end to end through the `/rspack` export.
 
@@ -739,12 +745,14 @@ affiliated with or supported by Meta.
 ## Examples
 
 - [Example repo](https://github.com/Dwlad90/nextjs-app-dir-stylex)
-- [CodeSandbox with example repo](https://codesandbox.io/p/github/Dwlad90/nextjs-app-dir-stylex/main)
+- [CodeSandbox with example
+  repo](https://codesandbox.io/p/github/Dwlad90/nextjs-app-dir-stylex/main)
 
 ## Documentation
 
 - [StyleX documentation](https://stylexjs.com)
-- [`@stylexswc/rs-compiler` compiler options](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/crates/stylex-rs-compiler)
+- [`@stylexswc/rs-compiler` compiler
+  options](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/crates/stylex-rs-compiler)
 
 ## Acknowledgments
 

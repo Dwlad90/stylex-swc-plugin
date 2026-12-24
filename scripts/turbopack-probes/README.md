@@ -3,10 +3,11 @@
 These probes test Next.js, not StyleX. They prove the two behaviours that CSS
 extraction under Turbopack depends on:
 
-- **Graph transport** (`next build`): a loader on a CSS file gets the route files
-  in its options, and follows the imports itself. It finds each file with
-  `this.getResolve`, for the browser and for the server, and reads it. In a build
-  with a disk cache, a changed file or a changed option runs the loader again.
+- **Graph transport** (`next build`): a loader on a CSS file gets the route
+  files in its options, and follows the imports itself. It finds each file with
+  `this.getResolve`, for the browser and for the server, and reads it. In a
+  build with a disk cache, a changed file or a changed option runs the loader
+  again.
 - **Ledger transport** (`next dev`): a loader on JavaScript files writes one
   file for each module, and then a change stamp. A loader on a CSS file reads
   the stamp through the tracked read of Turbopack, and then reads all the files.
@@ -35,8 +36,8 @@ at the end. To examine a red run, use `--keep`: the directory has each project,
 its output and the log of the loaders.
 
 The install refuses a version that is less than three days old, as this
-repository does. A dist-tag such as `canary` then gives the newest version that is
-old enough.
+repository does. A dist-tag such as `canary` then gives the newest version that
+is old enough.
 
 ## Read the result
 
@@ -51,17 +52,19 @@ you need these numbers.
 
 - Next.js changes `turbopackPluginRuntimeStrategy: 'workerThreads'` back to
   `childProcesses` on Node.js 24.13.1 and later. It prints only a warning. The
-  probes use `forceWorkerThreads`, and the carrier loader reports the runtime that it
-  sees.
+  probes use `forceWorkerThreads`, and the carrier loader reports the runtime
+  that it sees.
 - `next dev` writes its disk cache some seconds after the last change. A server
   that stops earlier leaves a cold cache, and the next start then runs each
   loader. The ledger probe waits for the write.
-- The feature does not support builds on Windows yet, because no test builds a StyleX
-  project there. The nightly job runs the graph probe on Windows. A green result
-  shows that Next.js does there what this probe tests, and not that the feature works.
+- The feature does not support builds on Windows yet, because no test builds a
+  StyleX project there. The nightly job runs the graph probe on Windows. A green
+  result shows that Next.js does there what this probe tests, and not that the
+  feature works.
 - While other programs write many files, `next dev` can lose an update, or show
-  it much later. A failed edit check in the ledger probe can have this cause. Run
-  the probe again on a quiet machine before you look for a change in Next.js.
+  it much later. A failed edit check in the ledger probe can have this cause.
+  Run the probe again on a quiet machine before you look for a change in
+  Next.js.
 
 ## Files
 

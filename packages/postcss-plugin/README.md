@@ -95,7 +95,7 @@ module.exports = stylexPlugin({
 > bundle and once inside the PostCSS plugin. On Next.js with Webpack you can
 > avoid that by skipping this plugin entirely and passing a `transformCss`
 > function to `@stylexswc/nextjs-plugin` instead. With Turbopack and Next.js
-> 16.4 or later, you can avoid it with the [carrier
+> 16.4.6 or later, you can avoid it with the [carrier
 > setup](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#carrier-setup)
 > of `@stylexswc/nextjs-plugin`.
 

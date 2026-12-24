@@ -8,11 +8,12 @@ rule registry, and the CSS-extraction machinery.
 **Carrier stylesheet**:
 The physical `stylex.css` a consumer imports once at its entrypoint. The plugin
 **appends** the extracted CSS to it and never replaces the content: during
-`processAssets` in webpack and Rspack, and in a loader in Turbopack. The file is real and nearly empty, which is what makes the
-import resolvable before anything is extracted. It is resolved to an absolute
-path and matched by that path, with the filename patterns as a fallback. Each
-wrapper ships its own copy, because npm `exports` cannot point across packages,
-and `carrierCss` replaces the default match rather than adding to it.
+`processAssets` in webpack and Rspack, and in a loader in Turbopack. The file is
+real and nearly empty, which is what makes the import resolvable before anything
+is extracted. It is resolved to an absolute path and matched by that path, with
+the filename patterns as a fallback. Each wrapper ships its own copy, because
+npm `exports` cannot point across packages, and `carrierCss` replaces the
+default match rather than adding to it.
 _Avoid_: virtual css, output css, bundle, entrypoint
 
 **Rule transport**:
@@ -74,11 +75,12 @@ form a build step writes, bare and quoted alike -- the shapes named in
 [stylex-transform](../../crates/stylex-transform/CONTEXT.md), **Compiled `sx`
 prop**. Two forms the compiler accepts stay out of reach, because a pattern
 reads text and cannot count: a key spelled with escape sequences, and a numeric
-key, which only a prop name spelled as digits could name. An import source given as a `from`/`as` pair is searched for under both
-halves. That is wider than the Rollup plugin and the unplugin used to search,
-which read `from` alone: a project that imports `react-strict-dom` as `css` now
-selects every module that holds the text `css`. The wider answer is deliberate,
-because a false negative is the expensive error.
+key, which only a prop name spelled as digits could name. An import source given
+as a `from`/`as` pair is searched for under both halves. That is wider than the
+Rollup plugin and the unplugin used to search, which read `from` alone: a
+project that imports `react-strict-dom` as `css` now selects every module that
+holds the text `css`. The wider answer is deliberate, because a false negative
+is the expensive error.
 _Avoid_: filter, matcher, include, import check
 
 **Selection pattern**:

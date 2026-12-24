@@ -410,12 +410,15 @@ describe('the rules that make the stylesheet in a build', () => {
     });
   });
 
+  /** Next.js marks this place of the option as deprecated, so the type does not name it. */
+  const oldPlace = (cacheComponents: boolean): object => ({ cacheComponents });
+
   test.each<[NextConfig, string[]]>([
     [{ cacheComponents: true }, ['next-js']],
     [{ cacheComponents: false }, []],
     // The old place of the option. Next.js still reads it, and it wins.
-    [{ experimental: { cacheComponents: true } }, ['next-js']],
-    [{ cacheComponents: true, experimental: { cacheComponents: false } }, []],
+    [{ experimental: oldPlace(true) }, ['next-js']],
+    [{ cacheComponents: true, experimental: oldPlace(false) }, []],
   ])('give the condition of %j to the loader of the carrier', (nextConfig, extraConditions) => {
     expect(graphOf({}, nextConfig)).toMatchObject({ extraConditions });
   });

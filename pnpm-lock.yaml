@@ -1076,6 +1076,55 @@ importers:
         specifier: catalog:types
         version: 7.0.2
 
+  apps/nextjs-turbopack-carrier-example:
+    dependencies:
+      '@stylexjs/open-props':
+        specifier: catalog:runtime
+        version: 0.11.1
+      '@stylexjs/stylex':
+        specifier: catalog:runtime
+        version: 0.19.2
+      '@stylexswc/design-system':
+        specifier: catalog:internal
+        version: link:../../packages/design-system
+      '@stylexswc/nextjs-plugin':
+        specifier: catalog:internal
+        version: link:../../packages/nextjs-plugin
+      next:
+        specifier: catalog:frameworks
+        version: 16.4.6(@babel/core@8.1.0)(@playwright/test@1.66.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: catalog:frameworks
+        version: 19.3.1
+      react-dom:
+        specifier: catalog:frameworks
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@playwright/test':
+        specifier: catalog:testing
+        version: 1.66.1
+      '@stylexswc/playwright':
+        specifier: catalog:internal
+        version: link:../../packages/playwright
+      '@stylexswc/turbopack-plugin':
+        specifier: catalog:internal
+        version: link:../../packages/turbopack-plugin
+      '@types/node':
+        specifier: catalog:types
+        version: 26.6.6
+      '@types/react':
+        specifier: catalog:types
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: catalog:types
+        version: 19.3.0(@types/react@19.3.0)
+      rimraf:
+        specifier: catalog:tooling
+        version: 6.1.4
+      typescript:
+        specifier: catalog:types
+        version: 7.0.2
+
   apps/nextjs-turbopack-example:
     dependencies:
       '@stylexjs/open-props':

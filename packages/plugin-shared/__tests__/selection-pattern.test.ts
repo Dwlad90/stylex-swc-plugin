@@ -12,7 +12,10 @@ const OPTIONS: [name: string, options: ModuleSelectionOptions][] = [
   ['a pair with no name', { importSources: [{ from: 'design-system' }] }],
   ['blank entries', { importSources: ['', '  ', { from: '', as: ' ' }] }],
   ['pattern characters', { importSources: ['@a/b.c+d', '#css$', 'x|y', 'a\\b', '(', '[a-z]'] }],
-  ['no list, from a config with no type check', { importSources: null as unknown as undefined }],
+  [
+    'no list, from a config with no type check',
+    JSON.parse('{ "importSources": null }') as ModuleSelectionOptions,
+  ],
   ['no sx prop', { sxPropName: false }],
   ['a blank sx prop', { sxPropName: ' ' }],
   ['another sx prop', { sxPropName: 'css' }],

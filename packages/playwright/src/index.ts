@@ -86,8 +86,8 @@ export default defineConfig({
       },
     },
     {
-      // This device uses WebKit, not Chrome. The name is part of the snapshot file names.
-      name: 'Chrome Mobile',
+      // Playwright runs an iPhone in WebKit. The name is part of the snapshot file names.
+      name: 'WebKit Mobile',
       use: {
         ...devices['iPhone 15 Pro Max'],
       },

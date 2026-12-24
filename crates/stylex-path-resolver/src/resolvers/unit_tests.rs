@@ -70,6 +70,15 @@ fn possible_aliased_paths_wildcard_match() {
   assert_eq!(paths[1], PathBuf::from("./src/components/Button"));
 }
 
+/// The text before the `*` and the text after it must not use the same character.
+#[test]
+fn possible_aliased_paths_overlapping_wildcard() {
+  let mut aliases = FxHashMap::default();
+  aliases.insert("@/*/t.ts".to_string(), vec!["/x/*".to_string()]);
+  let paths = possible_aliased_paths("@/t.ts", &aliases);
+  assert_eq!(paths, vec![PathBuf::from("@/t.ts")]);
+}
+
 /// Non-matching wildcard alias should return only the original path.
 #[test]
 fn possible_aliased_paths_no_match() {

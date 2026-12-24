@@ -4,6 +4,8 @@ import { BUILD_TEST_TIMEOUT, buildAndCountRuns, loadersOf } from './build-projec
 import type { LoaderRun } from './build-project';
 
 const ESM = "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex;";
+const TOKENS =
+  "import * as stylex from '@stylexjs/stylex';\nexport const v = stylex.defineVars({ ink: 'red' });";
 const COMMON_JS = "exports.v = 'stylex';";
 
 /** Each module has a user rule of a different form. See `postcss.config.ts`. */
@@ -46,7 +48,7 @@ describe.concurrent.each([
   beforeAll(async () => {
     runs = await buildAndCountRuns(
       `import config from './postcss.config';\nexport default config('${loaderOrder}');`,
-      { ...MODULES, 'renamed.tsx': ESM }
+      { ...MODULES, 'renamed.tsx': ESM, 'tokens.stylex.tsx': TOKENS }
     );
   }, BUILD_TEST_TIMEOUT);
 
@@ -60,5 +62,11 @@ describe.concurrent.each([
       loaderOrder === 'first' ? ['stylex', 'user-a'] : ['user-a']
     );
     expect(loadersOf(runs, 'renamed.tsx.js')).toEqual(withStyleX(['user']));
+  });
+
+  // The names of the variables come from the path. StyleX refuses `tokens.stylex.tsx.js`.
+  test('runs StyleX on a token file before the file gets a new name', () => {
+    expect(loadersOf(runs, 'tokens.stylex.tsx')).toEqual(withStyleX(['user-a']));
+    expect(loadersOf(runs, 'tokens.stylex.tsx.js')).toEqual(withStyleX(['user']));
   });
 });

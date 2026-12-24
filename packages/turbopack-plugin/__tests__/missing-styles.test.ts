@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { StyleXRule } from '@stylexswc/rs-compiler';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { openCompileMemo, recordRules } from '../src/compile-memo';
 import { findMissingStyles, saveSheetRecord } from '../src/missing-styles';
@@ -41,21 +41,54 @@ const inSheet = (names: string[], ...rules: StyleXRule[]): void => {
   saveSheetRecord(stateDir, names.map(inProject), rules);
 };
 
-/** Writes files of the output, and looks for missing styles. */
-const check = (output: Record<string, string> = {}): MissingStyles | undefined => {
-  writeFiles(stateDir, output);
+/** Writes a page of the App Router that names each of these files. */
+const page = (name: string, files: string[]): Record<string, string> => ({
+  [`server/app/${name}.js`]: `load(${JSON.stringify(files.filter(file => !file.endsWith('.css')))})`,
+  [`server/app/${name}_client-reference-manifest.js`]: `globalThis.__RSC_MANIFEST = ${JSON.stringify(files.filter(file => file.endsWith('.css')))}`,
+});
 
-  return findMissingStyles({ stateDir, outputDir: stateDir });
+/** Writes an output with these pages, and looks for missing styles. */
+const checkPages = (
+  pages: Record<string, string[]>,
+  output: Record<string, string>,
+  outputDir = stateDir
+): MissingStyles => {
+  const names = Object.keys(pages);
+
+  writeFiles(outputDir, {
+    'server/app-paths-manifest.json': JSON.stringify(
+      Object.fromEntries(names.map(name => [`/${name}`, `app/${name}.js`]))
+    ),
+    ...Object.assign({}, ...names.map(name => page(name, pages[name] ?? []))),
+    ...output,
+  });
+
+  const result = findMissingStyles({ stateDir, outputDir });
+
+  if (result === undefined) {
+    throw new Error('The format of the output is not known.');
+  }
+
+  return result;
 };
+
+/** Looks for missing styles in an output with one page, which uses each of the files. */
+const check = (output: Record<string, string> = {}): MissingStyles =>
+  checkPages({ page: Object.keys(output) }, output);
 
 const missing = (...names: string[]): MissingStyles => ({
   hasCarrier: true,
   files: names.map(inProject),
+  pages: [],
 });
 
 const withoutCarrier = (...names: string[]): MissingStyles => ({
   ...missing(...names),
   hasCarrier: false,
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('a style is missing', () => {
@@ -67,8 +100,7 @@ describe('a style is missing', () => {
 
   test.each([
     'server/chunks/ssr/a.js',
-    'server/edge/chunks/a.js',
-    'server/pages/a.js',
+    'server/chunks/(group)_[id]_a~1._.js',
     'static/chunks/a.js',
   ])('when %s uses it and no stylesheet has it', script => {
     expect(check({ 'static/a.css': '.x1{color:red}', [script]: 'a="x1 x2"' })).toEqual(
@@ -83,11 +115,11 @@ describe('a style is missing', () => {
     ['only a cache has it', { 'cache/a.js': '"x2"' }],
     ['a stylesheet of a package has it', { 'server/a.js': '"x2"', 'static/b.css': '.x2{}' }],
   ])('but not when %s', (_name, output) => {
-    expect(check({ 'static/a.css': '.x1{color:red}', ...output })).toBeUndefined();
+    expect(check({ 'static/a.css': '.x1{color:red}', ...output }).files).toEqual([]);
   });
 
   test('but not when the output has no scripts', () => {
-    expect(check({ 'static/a.css': '.x1{color:red}' })).toBeUndefined();
+    expect(check({ 'static/a.css': '.x1{color:red}' }).files).toEqual([]);
   });
 
   test('and each module that has it is named, sorted', () => {
@@ -112,7 +144,7 @@ describe('a style is missing', () => {
   test('but not when the module has no styles now', () => {
     compiled('widget.js');
 
-    expect(check({ 'static/a.css': '.x1{}', 'server/a.js': '"x2"' })).toBeUndefined();
+    expect(check({ 'static/a.css': '.x1{}', 'server/a.js': '"x2"' }).files).toEqual([]);
   });
 });
 
@@ -121,7 +153,7 @@ describe('a style is in the stylesheet', () => {
     compiled('widget.js', rule('x1'));
     inSheet(['page.js'], rule('x1'));
 
-    expect(check({ 'static/a.css': '.x1{}', 'server/a.js': '"x1"' })).toBeUndefined();
+    expect(check({ 'static/a.css': '.x1{}', 'server/a.js': '"x1"' }).files).toEqual([]);
   });
 
   // If this were an error, the user could not correct it with an option.
@@ -129,7 +161,7 @@ describe('a style is in the stylesheet', () => {
     compiled('widget.js', rule('x3'));
     inSheet(['page.js'], rule('x1'), rule('x2'), rule('x3'));
 
-    expect(check({ 'static/a.css': '.x1{}.x2{}', 'server/a.js': '"x3"' })).toBeUndefined();
+    expect(check({ 'static/a.css': '.x1{}.x2{}', 'server/a.js': '"x3"' }).files).toEqual([]);
   });
 
   test('when most of its rules are constants, which have no text', () => {
@@ -148,11 +180,11 @@ describe('a style is in the stylesheet', () => {
 // The key of the constant `--primary` is `primary`, which a script can have as a usual word.
 test('a constant is not a missing style, with and without a stylesheet', () => {
   compiled('constants.stylex.js', rule('primary', ''));
-  expect(check({ 'server/a.js': 'a="primary"' })).toBeUndefined();
+  expect(check({ 'server/a.js': 'a="primary"' }).files).toEqual([]);
 
   compiled('page.js', rule('x1'));
   inSheet(['page.js'], rule('x1'));
-  expect(check({ 'static/a.css': '.x1{}' })).toBeUndefined();
+  expect(check({ 'static/a.css': '.x1{}' }).files).toEqual([]);
 });
 
 describe('the carrier stylesheet is absent', () => {
@@ -177,18 +209,18 @@ describe('the carrier stylesheet is absent', () => {
     writeFiles(stateDir, { 'cache/stylexswc/compile/sheet.json': '{"files":' });
 
     expect(check({ 'server/a.js': '"x1"' })).toEqual(withoutCarrier('page.js'));
-    expect(check({ 'static/a.css': '.x1{}' })).toBeUndefined();
+    expect(check({ 'static/a.css': '.x1{}' }).files).toEqual([]);
   });
 
   test('and that is correct when the application has no styles now', () => {
     compiled('page.js', rule('x1'));
     inSheet(['page.js'], rule('x1'));
 
-    expect(check({ 'server/a.js': 'a="text"' })).toBeUndefined();
+    expect(check({ 'server/a.js': 'a="text"' }).files).toEqual([]);
   });
 
   test('and that is correct when the application never had styles', () => {
-    expect(check()).toBeUndefined();
+    expect(check().files).toEqual([]);
   });
 });
 
@@ -196,9 +228,11 @@ test('a key with the characters of a pattern is found', () => {
   compiled('widget.js', rule('a.b$c(d'), rule('--x1'));
   inSheet([]);
 
-  expect(check({ 'server/a.js': '"a.b$c(d"' })).toEqual(missing('widget.js'));
-  expect(check({ 'server/a.js': '"axb$c(d"' })).toBeUndefined();
-  expect(check({ 'server/a.js': '"--x1"' })).toEqual(missing('widget.js'));
+  const css = { 'static/a.css': '' };
+
+  expect(check({ ...css, 'server/a.js': '"a.b$c(d"' })).toEqual(missing('widget.js'));
+  expect(check({ ...css, 'server/a.js': '"axb$c(d"' }).files).toEqual([]);
+  expect(check({ ...css, 'server/a.js': '"--x1"' })).toEqual(missing('widget.js'));
 });
 
 test('a key can have letters that are not in ASCII', () => {
@@ -208,7 +242,7 @@ test('a key can have letters that are not in ASCII', () => {
 
   const css = { 'static/a.css': '.\u00FCx1{color:red}' };
 
-  expect(check({ ...css, 'server/a.js': '"\u00FCx1 \u00FCx23 x2"' })).toBeUndefined();
+  expect(check({ ...css, 'server/a.js': '"\u00FCx1 \u00FCx23 x2"' }).files).toEqual([]);
   expect(check({ ...css, 'server/a.js': '"\u00FCx2"' })).toEqual(missing('widget.js'));
 });
 
@@ -220,7 +254,7 @@ test('a damaged entry and a file of a different kind are not modules', () => {
     'imports.json': '{}',
   });
 
-  expect(check({ 'server/a.js': '"x1"' })).toBeUndefined();
+  expect(check({ 'server/a.js': '"x1"' }).files).toEqual([]);
 });
 
 test('many modules and a large output give an answer in a short time', () => {
@@ -236,30 +270,268 @@ test('many modules and a large output give an answer in a short time', () => {
   // About 20 MB, with each key.
   const script = `${'const padding="text of the application";'.repeat(12_000)}${rules.map(([key]) => key).join(' ')}`;
 
-  expect(
-    check({
-      'static/a.css': rules
-        .slice(1)
-        .map(([, { ltr }]) => ltr)
-        .join(''),
-      ...Object.fromEntries(
-        Array.from({ length: 40 }, (_value, index) => [`server/${index}.js`, script])
-      ),
-    })
-  ).toEqual(missing('m0.js'));
+  const scripts = Object.fromEntries(
+    Array.from({ length: 40 }, (_value, index) => [`server/${index}.js`, script])
+  );
+  const css = rules
+    .slice(1)
+    .map(([, { ltr }]) => ltr)
+    .join('');
+
+  expect(check({ 'static/a.css': css, ...scripts })).toEqual(missing('m0.js'));
 
   // With no stylesheet, each key is in the search.
-  rmSync(path.join(stateDir, 'static'), { recursive: true });
-  expect(check()).toMatchObject({ hasCarrier: false });
-  expect(check()?.files).toHaveLength(COUNT);
+  const { hasCarrier, files } = check({ ...scripts, 'static/a.css': '' });
+
+  expect(hasCarrier).toBe(false);
+  expect(files).toHaveLength(COUNT);
 }, 30_000);
 
 test('the output can be in a different directory than the saved files', () => {
-  const outputDir = path.join(projectDir, 'other');
-
   compiled('widget.js', rule('x1'));
   inSheet([]);
-  writeFiles(outputDir, { 'server/a.js': '"x1"' });
 
-  expect(findMissingStyles({ stateDir, outputDir })).toEqual(missing('widget.js'));
+  const output = { 'server/a.js': '"x1"', 'static/a.css': '' };
+
+  expect(checkPages({ page: Object.keys(output) }, output, path.join(projectDir, 'other'))).toEqual(
+    missing('widget.js')
+  );
+});
+
+describe('the pages of the output', () => {
+  const SHEET = { 'static/sheet.css': '.x1{}.x2{}' };
+
+  beforeEach(() => {
+    compiled('page.js', rule('x1'), rule('x2'));
+    inSheet(['page.js'], rule('x1'), rule('x2'));
+  });
+
+  test('are named if they use a style and do not have the stylesheet', () => {
+    const output = { ...SHEET, 'server/a.js': '"x1"', 'server/b.js': '"text"' };
+
+    expect(
+      checkPages(
+        {
+          'good/page': ['static/sheet.css', 'server/a.js'],
+          'z/page': ['server/a.js'],
+          'a/page': ['server/a.js'],
+          'plain/page': ['server/b.js'],
+          // A handler has no stylesheet.
+          'api/route': ['server/a.js'],
+        },
+        output
+      )
+    ).toEqual({ hasCarrier: true, files: [], pages: ['app/a/page', 'app/z/page'] });
+  });
+
+  test('are not named if a different stylesheet has the style', () => {
+    const output = { ...SHEET, 'server/a.js': '"x1"', 'static/package.css': '.x1{}' };
+
+    expect(
+      checkPages(
+        {
+          'good/page': ['static/sheet.css'],
+          // This stylesheet has half of the sheet, or less.
+          'other/page': ['static/package.css', 'server/a.js'],
+        },
+        output
+      ).pages
+    ).toEqual([]);
+  });
+
+  test('have the scripts that a script loads later, also in a cycle', () => {
+    const output = {
+      ...SHEET,
+      'server/a.js': 'load("server/b.js")',
+      'server/b.js': 'load("server/a.js"); load("static/c.js")',
+      'static/c.js': '"x2"',
+    };
+
+    expect(
+      checkPages({ 'good/page': ['static/sheet.css'], 'lazy/page': ['server/a.js'] }, output).pages
+    ).toEqual(['app/lazy/page']);
+  });
+
+  test('do not have a file that only an older build made', () => {
+    compiled('removed.js', rule('x3'));
+
+    expect(
+      checkPages(
+        { page: ['static/sheet.css'] },
+        { ...SHEET, 'server/old.js': '"x3"', 'server/app/old/page.js': '"x3"' }
+      ).files
+    ).toEqual([]);
+    // A stylesheet of an older build does not hide a missing style.
+    expect(
+      checkPages(
+        { page: ['static/sheet.css', 'server/old.js'] },
+        { ...SHEET, 'static/old.css': '.x3{}' }
+      )
+    ).toEqual(missing('removed.js'));
+  });
+
+  test('of the Pages Router have the files of _app', () => {
+    const output = {
+      ...SHEET,
+      'server/pages-manifest.json': JSON.stringify({
+        '/_app': '',
+        '/_document': '',
+        '/': '',
+        '/legacy/[id]': '',
+        '/api/hello': '',
+      }),
+      'server/pages/index.js': '"x1"',
+      'server/pages/legacy/[id].js': '"x2"',
+      'server/pages/api/hello.js': '"x1"',
+    };
+
+    expect(checkPages({ page: ['static/sheet.css'] }, output).pages).toEqual([
+      'pages/index',
+      'pages/legacy/[id]',
+    ]);
+    expect(
+      checkPages(
+        { page: ['static/sheet.css'] },
+        { ...output, 'server/pages/_app/build-manifest.json': '["static/sheet.css"]' }
+      ).pages
+    ).toEqual([]);
+  });
+
+  test('of the Pages Router can have a route that starts with index', () => {
+    const output = {
+      ...SHEET,
+      'server/pages-manifest.json': JSON.stringify({
+        '/index': '',
+        '/index/a': '',
+        '/indexes': '',
+      }),
+      'server/pages/index/index.js': '"x1"',
+      'server/pages/index/index/a.js': '"x1"',
+      'server/pages/indexes.js': '"x1"',
+    };
+
+    expect(checkPages({ page: ['static/sheet.css'] }, output).pages).toEqual([
+      'pages/index',
+      'pages/index/a',
+      'pages/indexes',
+    ]);
+  });
+
+  test.each([
+    ['_document', { 'server/pages/_document.js': '"x3"' }],
+    [
+      'a script that is on each page',
+      { 'build-manifest.json': '["static/main.js"]', 'static/main.js': '"x3"' },
+    ],
+    [
+      'a script with an apostrophe in its name',
+      { 'server/app/page.js': 'load("server/it\'s.js")', "server/it's.js": '"x3"' },
+    ],
+  ])('a style is missing if only %s uses it', (_name, output) => {
+    compiled('other.js', rule('x3'));
+
+    expect(checkPages({ page: ['static/sheet.css'] }, { ...SHEET, ...output })).toEqual(
+      missing('other.js')
+    );
+  });
+
+  test('can be many, and a long text with no quotes is not slow', () => {
+    const names = Array.from({ length: 500 }, (_value, index) => `p${index}/page`);
+    const output = {
+      ...SHEET,
+      'server/a.js': `"x1"${'static/ '.repeat(100_000)}${'a="text";'.repeat(500_000)}`,
+    };
+    const start = performance.now();
+    const { pages } = checkPages(
+      {
+        'good/page': ['static/sheet.css'],
+        ...Object.fromEntries(names.map(name => [name, ['server/a.js']])),
+      },
+      output
+    );
+
+    expect(pages).toHaveLength(500);
+    // One search of the shared script takes less than one second. 500 take minutes.
+    expect(performance.now() - start).toBeLessThan(15_000);
+  }, 60_000);
+
+  test('can have a client manifest that puts the names together', () => {
+    vi.stubEnv('NEXT_DEPLOYMENT_ID', 'x7');
+
+    const output = {
+      ...SHEET,
+      'server/app/page_client-reference-manifest.js': `(() => {
+        const p0 = "static/";
+        const s = [p0 + "sheet.css?dpl=" + process.env.NEXT_DEPLOYMENT_ID, p0 + "sheet.css"];
+        globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};
+        globalThis.__RSC_MANIFEST["/page"] = { entryCSSFiles: { layout: [{ path: s[1] }] } };
+      })()`,
+      'server/a.js': '"x1"',
+    };
+
+    expect(checkPages({ page: ['server/a.js'] }, output)).toEqual(missing());
+    // The manifest does not change the global object of the build.
+    expect(globalThis).not.toHaveProperty('__RSC_MANIFEST');
+  });
+
+  test('of the edge runtime have the files in the middleware manifest', () => {
+    const output = {
+      ...SHEET,
+      'server/middleware-manifest.json': JSON.stringify({
+        functions: {
+          '/edge/page': {
+            files: ['server/middleware-build-manifest.js', 'server/edge/chunks/a.js'],
+          },
+        },
+      }),
+      // This file has the files of all pages, so it says nothing about the edge page.
+      'server/middleware-build-manifest.js': 'pages = ["static/sheet.css"]',
+      'server/edge/chunks/a.js': '"x1"',
+    };
+
+    expect(checkPages({ page: ['static/sheet.css'], 'edge/page': [] }, output).pages).toEqual([
+      'app/edge/page',
+    ]);
+  });
+});
+
+describe('the sheet is in the output and no page has it', () => {
+  const OUTPUT = { 'static/chunks/a.css': '.x1{}', 'server/app/page.js': '"x1"' };
+  const APP_PAGE = { 'server/app-paths-manifest.json': '{"/page":""}' };
+
+  beforeEach(() => {
+    compiled('page.js', rule('x1'));
+    inSheet(['page.js'], rule('x1'));
+  });
+
+  test.each<[string, Record<string, string>]>([
+    ['no page names a stylesheet', APP_PAGE],
+    [
+      'only the other router names one',
+      {
+        ...APP_PAGE,
+        'server/pages-manifest.json': '{"/":""}',
+        'server/pages/_app/build-manifest.json': '["static/reset.css"]',
+        'static/reset.css': 'p{}',
+      },
+    ],
+  ])('so there is no answer if %s', (_name, output) => {
+    writeFiles(stateDir, { ...OUTPUT, ...output });
+
+    expect(findMissingStyles({ stateDir, outputDir: stateDir })).toBeUndefined();
+  });
+
+  test('but a different stylesheet that no page names does not prevent the answer', () => {
+    writeFiles(stateDir, { ...OUTPUT, ...APP_PAGE, 'static/chunks/a.css': '.lazy{}' });
+
+    expect(findMissingStyles({ stateDir, outputDir: stateDir })).toEqual(withoutCarrier('page.js'));
+  });
+});
+
+test('an empty sheet is in the output only if there is a stylesheet', () => {
+  compiled('widget.js', rule('x1'));
+  inSheet([]);
+
+  expect(check({ 'server/a.js': '"x1"' }).hasCarrier).toBe(false);
+  expect(check({ 'server/a.js': '"x1"', 'static/a.css': '' }).hasCarrier).toBe(true);
 });

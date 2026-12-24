@@ -62,5 +62,6 @@ the user wrote. The carrier setup gives the same sheet as the webpack plugin, so
 phase, not from the user. In the PostCSS setup, `enableFontSizePxToRem` is off
 by default, and `dev` comes from the user. After the compile, a build with the
 carrier setup looks for [missing styles](../turbopack-plugin/CONTEXT.md), and
-`missingStyles` selects an error or a warning. _Avoid_: carrier mode, extraction
+`missingStyles` selects an error or a warning. A page without the stylesheet, when
+a different page has it, always gives a warning. _Avoid_: carrier mode, extraction
 mode

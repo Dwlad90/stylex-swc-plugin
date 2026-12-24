@@ -70,12 +70,19 @@ export type StyleXTurbopackOptions = Omit<
    * - `'error'`: the build fails with a message that gives the cause.
    * - `'warn'`: the build only writes the message.
    *
+   * If some pages have the stylesheet and a different page uses styles without it, the build
+   * always gives only a warning.
+   *
    * @default 'error'
    */
   missingStyles?: 'error' | 'warn';
   /**
    * Deletes the saved state of this plugin before a build. It keeps the state of
    * `next dev`, because a dev server can run at the same time and would lose its styles.
+   *
+   * The state of a module that is deleted or that has a new path stays, and each build
+   * reads it. Use this option if a CI keeps `.next/cache` and the path of the project
+   * changes. The next build then runs each loader again.
    *
    * @default false
    */

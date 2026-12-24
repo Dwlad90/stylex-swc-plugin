@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type * as CarrierSetup from '@stylexswc/turbopack-plugin/carrier-setup';
+import type { MissingStyles } from '@stylexswc/turbopack-plugin/carrier-setup';
 import {
   PHASE_DEVELOPMENT_SERVER,
   PHASE_INFO,
@@ -620,18 +621,17 @@ describe('the check for missing styles', () => {
 
   const outputDir = (): string => path.join(projectDir, '.next');
 
-  /** Runs the hook of a build in which the styles of these modules are missing. */
+  /** Runs the hook of a build with this result. By default, the styles of one module are missing. */
   const check = async (
     options: CarrierOptions = {},
     nextConfig: NextConfig = {},
-    files: string[] = ['card.js'],
-    hasCarrier = true
+    { files = ['card.js'], hasCarrier = true, pages = [] }: Partial<MissingStyles> = {}
   ): Promise<void> => {
-    findMissingStyles.mockReturnValue(
-      files.length === 0
-        ? undefined
-        : { hasCarrier, files: files.map(file => path.join(projectDir, file)) }
-    );
+    findMissingStyles.mockReturnValue({
+      hasCarrier,
+      files: files.map(file => path.join(projectDir, file)),
+      pages,
+    });
 
     await carrierConfig(options, nextConfig).compiler?.runAfterProductionCompile?.({
       projectDir,
@@ -650,7 +650,7 @@ describe('the check for missing styles', () => {
   });
 
   test('passes when no style is missing, and reads the directories of the build', async () => {
-    await check({}, {}, []);
+    await check({}, {}, { files: [] });
 
     expect(findMissingStyles).toHaveBeenCalledWith({
       stateDir: outputDir(),
@@ -662,13 +662,39 @@ describe('the check for missing styles', () => {
     [{}, "Import '@stylexswc/turbopack-plugin/stylex.css'"],
     [{ carrierCss: './carrier.css' }, 'Import the carrierCss file ./carrier.css'],
   ])('names the stylesheet that no module imports', async (options, text) => {
-    await expect(check(options, {}, ['card.js'], false)).rejects.toThrow(text);
+    await expect(check(options, {}, { hasCarrier: false })).rejects.toThrow(text);
+  });
+
+  test('gives only a warning for a page that does not have the stylesheet', async () => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+    await check({}, {}, { files: [], pages: ['app/(shop)/page'] });
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/ {2}- app\/\(shop\)\/page\n.*stylex\.css.*Each root layout/s)
+    );
+  });
+
+  test('gives only a warning if the stylesheet is in the output and no page has it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+    const userHook = vi.fn<() => Promise<void>>().mockResolvedValue();
+
+    findMissingStyles.mockReturnValue(undefined);
+    await carrierConfig(
+      {},
+      { compiler: { runAfterProductionCompile: userHook } }
+    ).compiler?.runAfterProductionCompile?.({ projectDir, distDir: outputDir() });
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('no page seems to have it')
+    );
+    expect(userHook).toHaveBeenCalledOnce();
   });
 
   test('names a part of a long list', async () => {
     const files = Array.from({ length: 25 }, (_value, index) => `m${index}.js`);
 
-    await expect(check({}, {}, files)).rejects.toThrow(
+    await expect(check({}, {}, { files })).rejects.toThrow(
       /(?: {2}- m\d+\.js\n){20} {2}- and 5 more\n/
     );
   });

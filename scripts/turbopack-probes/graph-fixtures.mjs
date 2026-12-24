@@ -138,7 +138,7 @@ export const RESOLVE_FIXTURE = {
       expected: ['browser', 'node', 'edge', 'rsc-node', 'rsc-edge'].map(name => `exports-${name}`),
     },
     {
-      title: 'getResolve uses the conditions "import" and "production"',
+      title: 'getResolve uses the conditions "import" and "production", and not "require"',
       expected: ['kind-import', 'mode-production'],
     },
     {
@@ -165,7 +165,10 @@ export const RESOLVE_FIXTURE = {
       'modules/by-alias.js': marks('by-alias'),
       'packages/linked/package.json': '{ "name": "linked", "version": "1.0.0" }\n',
       'packages/linked/index.js': marks('linked'),
-      ...packageFiles('kind', { exports: { import: './import.js' } }, ['import']),
+      ...packageFiles('kind', { exports: { require: './require.js', import: './import.js' } }, [
+        'import',
+        'require',
+      ]),
       ...packageFiles(
         'mode',
         { exports: { development: './development.js', production: './production.js' } },

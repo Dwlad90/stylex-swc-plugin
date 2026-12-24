@@ -14,7 +14,7 @@ beforeEach(() => {
   // The name has characters that a glob library reads as a pattern.
   projectDir = path.join(
     realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-roots-'))),
-    'a (b) [c]'
+    '(a) [b]'
   );
 });
 
@@ -128,13 +128,15 @@ describe('the files of extractionRoots', () => {
     expect(list({ extractionRoots: [glob] })).toEqual(expected);
   });
 
-  test('come from an absolute path', () => {
+  // The user writes the characters of the path as they are. The two rows are different only
+  // on Windows, where the path of the project can have the two separators.
+  test.each([
+    ['the separators of the system', () => projectDir],
+    ['the separator /', () => projectDir.split(path.sep).join('/')],
+  ])('come from an absolute path with %s', (_name, directory) => {
     write('modules/a.js');
 
-    // The user writes the characters of the path as they are.
-    expect(list({ extractionRoots: [path.join(projectDir, 'modules/a.js')] })).toEqual([
-      'modules/a.js',
-    ]);
+    expect(list({ extractionRoots: [`${directory()}/modules/*.js`] })).toEqual(['modules/a.js']);
   });
 
   test('do not have the files of a negative glob, which removes no route file', () => {

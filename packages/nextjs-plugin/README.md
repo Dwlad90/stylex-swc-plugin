@@ -433,8 +433,9 @@ compiled. This does not change the result.
 - Applies to: `cssExtraction: 'carrier'`
 - Description: Globs of modules whose StyleX goes into the stylesheet, but that
   no route imports with a constant path. A relative glob starts at the directory
-  where you run Next.js. A `!` before a glob removes files. The build gives a
-  warning for a glob that matches no file.
+  where you run Next.js. A `!` before a glob removes files. Use `/` as the
+  separator on all systems, because `\` escapes a character of the pattern. The
+  build gives a warning for a glob that matches no file.
 
 #### `missingStyles`
 

@@ -48,7 +48,12 @@ describe.concurrent.each([
   beforeAll(async () => {
     runs = await buildAndCountRuns(
       `import config from './postcss.config';\nexport default config('${loaderOrder}');`,
-      { ...MODULES, 'renamed.tsx': ESM, 'tokens.stylex.tsx': TOKENS }
+      {
+        ...MODULES,
+        'renamed.tsx': ESM,
+        'renamed.txt': ESM,
+        'tokens.stylex.tsx': TOKENS,
+      }
     );
   }, BUILD_TEST_TIMEOUT);
 
@@ -56,12 +61,13 @@ describe.concurrent.each([
     expect(loadersOf(runs, name)).toEqual(withStyleX(userLoaders));
   });
 
-  // `as` makes a new module, `renamed.tsx.js`, which the rules for `.js` match.
-  test('runs StyleX on the new module that a rule makes', () => {
-    expect(loadersOf(runs, 'renamed.tsx')).toEqual(
-      loaderOrder === 'first' ? ['stylex', 'user-a'] : ['user-a']
-    );
-    expect(loadersOf(runs, 'renamed.tsx.js')).toEqual(withStyleX(['user']));
+  // `as` makes a new module, `renamed.tsx.js`, which the rules for `.js` match. The loader of
+  // the user must not run again on it.
+  test.each(['renamed.tsx', 'renamed.txt'])('runs StyleX on the new module of %s', name => {
+    const readsSource = loaderOrder === 'first' && name === 'renamed.tsx';
+
+    expect(loadersOf(runs, name)).toEqual(readsSource ? ['stylex', 'user-a'] : ['user-a']);
+    expect(loadersOf(runs, `${name}.js`)).toEqual(withStyleX(['user']));
   });
 
   // The names of the variables come from the path. StyleX refuses `tokens.stylex.tsx.js`.

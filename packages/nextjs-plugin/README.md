@@ -375,6 +375,12 @@ If your rule makes a new module with `as: '*.js'`, Turbopack matches the new nam
 again. StyleX then runs a second time, on code that it already compiled. This
 does not change the result.
 
+With `loaderOrder: 'last'`, such a rule can match a file that defines variables.
+Its glob must then have only extensions from the list above, for example
+`*.stylex.{ts,tsx}` and not `*.stylex.*`. StyleX makes the names of the
+variables from the path, and must thus read the file before it has its new name.
+With a different glob, the build stops with an error.
+
 ## Plugin Options
 
 ### Basic Options

@@ -170,7 +170,8 @@ export function addStyleXLoader(
         return [withLoader(item)];
       }
 
-      // The two items below would both apply to a module with a new name.
+      // Turbopack starts all rules again for a module with a new name, and skips only the rule
+      // that made it. With two items, the loaders of the user would run again on their output.
       if (givesNewName(item)) {
         return [item];
       }

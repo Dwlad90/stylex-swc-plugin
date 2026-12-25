@@ -62,10 +62,14 @@ unsafe impl GlobalAlloc for RecordingAllocator {
 /// Runs `work` and gives its answer with the largest block that it requested on
 /// this thread, in bytes.
 fn largest_block_of<T>(work: impl FnOnce() -> T) -> (T, usize) {
-  LARGEST_BLOCK.set(0);
+  let before = LARGEST_BLOCK.replace(0);
   let answer = work();
+  let largest = LARGEST_BLOCK.get();
 
-  (answer, LARGEST_BLOCK.get())
+  // An outer measurement also has the blocks from before this one.
+  record(before);
+
+  (answer, largest)
 }
 
 /// Runs `work` and gives its answer. Fails if `work` requests a block of a
@@ -116,6 +120,18 @@ fn the_largest_block_is_not_the_sum_and_not_an_earlier_one() {
   });
 
   assert_eq!(largest, 500);
+}
+
+#[test]
+fn a_nested_measurement_keeps_the_largest_block_of_the_outer_one() {
+  let (inner, outer) = largest_block_of(|| {
+    drop(black_box(vec![1_u8; 9_000]));
+    largest_block_of(|| drop(black_box(vec![1_u8; 500]))).1
+  });
+  let (_, outer_of_larger) =
+    largest_block_of(|| largest_block_of(|| drop(black_box(vec![1_u8; 9_000]))).1);
+
+  assert_eq!((inner, outer, outer_of_larger), (500, 9_000, 9_000));
 }
 
 #[test]

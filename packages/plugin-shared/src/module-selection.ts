@@ -115,6 +115,9 @@ function readImportSourceText(importSource: string): string {
   return readSerializedFrom(importSource) ?? importSource.trim();
 }
 
+/** The two options that can give the import sources. The scan does not know which one did. */
+const IMPORT_SOURCES_OPTION = 'importSources or stylexImports';
+
 /**
  * The import sources of the options. A JavaScript config has no type check, and a wrong
  * value would give an error that does not name the option.
@@ -126,7 +129,7 @@ function importSourcesOf({
 
   if (!Array.isArray(sources)) {
     throw new TypeError(
-      `importSources or stylexImports must be an array, but it is ${inspect(sources)}.`
+      `${IMPORT_SOURCES_OPTION} must be an array, but it is ${inspect(sources)}.`
     );
   }
 
@@ -146,7 +149,7 @@ function importSourcesOf({
 function searchTexts(importSource: ModuleImportSource): string[] {
   if (typeof importSource !== 'string' && (typeof importSource !== 'object' || !importSource)) {
     throw new TypeError(
-      `importSources or stylexImports can have only texts and objects, but it has ${inspect(importSource)}.`
+      `${IMPORT_SOURCES_OPTION} can have only texts and objects, but it has ${inspect(importSource)}.`
     );
   }
 

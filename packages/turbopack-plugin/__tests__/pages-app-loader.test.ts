@@ -42,8 +42,11 @@ interface Page {
   href?: string;
   /** Gives what the server has at each request, or throws if the server is not there. */
   answer: (request: number) => Answer;
-  /** Whether a replacement loads. With `never`, the page gives no event for it. */
-  loads?: boolean | 'never';
+  /**
+   * Whether a replacement loads. With `never`, the page gives no event for it. With `late`,
+   * it loads after the time limit.
+   */
+  loads?: boolean | 'never' | 'late';
 }
 
 /** Runs the added code in a page with one stylesheet, until the last check. */
@@ -82,7 +85,9 @@ async function open({ text, href = ORIGIN + PATH, answer, loads = true }: Page) 
       link.sheet = loads === true ? { cssRules: rulesIn(served) } : null;
 
       if (loads !== 'never') {
-        setTimeout(() => link.listeners[loads ? 'load' : 'error']?.(), 50);
+        const delay = loads === 'late' ? 6000 : 50;
+
+        setTimeout(() => link.listeners[loads ? 'load' : 'error']?.(), delay);
       }
     }
 
@@ -201,6 +206,14 @@ describe('the code that the loader adds to `_app`', () => {
     expect(page.isFirstLink).toBe(true);
     expect(page.links).toHaveLength(1);
     expect(page).toMatchObject({ requests: 3, parses: 3, mostLinks: 2 });
+  });
+
+  // The replacement is not in the page at that time, so the old link must stay.
+  test('keeps the old stylesheet if the new one loads after the limit', async () => {
+    const page = await open({ text: 'a', answer: () => ({ text: 'b' }), loads: 'late' });
+
+    expect(page.isFirstLink).toBe(true);
+    expect(page.links).toHaveLength(1);
   });
 
   test.each<[string, string, Page['answer']]>([

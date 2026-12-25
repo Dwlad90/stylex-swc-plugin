@@ -20,7 +20,7 @@ import type { LoaderContext } from 'webpack';
 
 import carrierLoader from '../src/carrier-loader';
 import { rulesOfLedger } from '../src/ledger-rules';
-import { openLedger, readEntries } from '../src/rule-ledger';
+import { openLedger, readEntries, recordEntry } from '../src/rule-ledger';
 import stylexTurbopackLoader from '../src/turbopack-loader';
 import { loaderContext } from './loader-context';
 
@@ -635,6 +635,27 @@ describe('the rules of the ledger', () => {
       )
     );
   });
+
+  test('are complete and in order for 5,000 modules', async () => {
+    const places = Array.from({ length: 5000 }, (_, index) => String(index).padStart(4, '0'));
+
+    // The last module is the first one that a loader records.
+    for (const place of Array.from(places).reverse()) {
+      recordEntry(
+        { stateDir, changeStamp },
+        {
+          file: path.join(projectDir, `m/${place}.js`),
+          rules: [[`x${place}`, { ltr: '' }, 0]],
+          tokenFiles: [],
+        }
+      );
+    }
+
+    const names = (await readRules()).map(([rule]) => rule?.[0]);
+
+    expect(names).toEqual(places.map(place => `x${place}`));
+    // Some seconds alone, and more on a busy system.
+  }, 60_000);
 
   // The type of Turbopack permits each array of bytes, and only a `Buffer` is a text by itself.
   test('have the variables of a token file that comes as plain bytes', async () => {

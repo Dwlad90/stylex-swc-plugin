@@ -206,6 +206,28 @@ describe('the files of extractionRoots', () => {
     expect(roots.unusedGlobs).toEqual([]);
   });
 
+  test.skipIf(process.platform === 'win32')(
+    'can be 2,000 links, also to one file',
+    () => {
+      const names = Array.from({ length: 1000 }, (_, index) => `${1000 + index}.js`);
+
+      write('shared/one.js', 'modules/a.js', ...names.map(name => `shared/${name}`));
+
+      for (const name of names) {
+        symlinkSync(`../shared/${name}`, path.join(projectDir, 'modules', name));
+        symlinkSync('../shared/one.js', path.join(projectDir, 'modules', `one-${name}`));
+      }
+
+      expect(list({ extractionRoots: ['modules/*.js'] })).toEqual([
+        'modules/a.js',
+        ...names.map(name => `shared/${name}`),
+        'shared/one.js',
+      ]);
+      // Less than a second alone, and more on a busy system.
+    },
+    60_000
+  );
+
   test.skipIf(process.platform === 'win32')('do not come from a directory that is a link', () => {
     write('shared/deep/a.js', 'modules/b.js');
     symlinkSync('../shared', path.join(projectDir, 'modules', 'linked'));

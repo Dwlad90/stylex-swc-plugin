@@ -8,9 +8,7 @@
  * The exit code is 1 if a check fails or if a probe cannot finish.
  */
 
-import { appendFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { appendFileSync } from 'node:fs';
 
 import { chromium } from 'playwright';
 
@@ -19,6 +17,7 @@ import { probeLedger } from './ledger-probe.mjs';
 import { check } from './lib/checks.mjs';
 import { parseOptions } from './lib/options.mjs';
 import { formatMarkdown, formatText } from './lib/report.mjs';
+import { createWorkDir } from './lib/work-dir.mjs';
 import { installNext } from './lib/workspace.mjs';
 
 const PROBES = {
@@ -52,23 +51,9 @@ async function runProbe(probe, context) {
 
 const options = parseOptions(process.argv.slice(2), Object.keys(PROBES));
 
-// Turbopack compares paths. The native call removes links, and on Windows it also
-// expands a short name such as `RUNNER~1`.
-const workDir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'turbopack-probes-')));
-
-// The `exit` event also occurs after an error and after Ctrl+C. An error in the
-// removal must not hide the result of the probes.
-process.once('exit', () => {
-  if (options.keep) {
-    console.log(`The projects and the logs are in ${workDir}`);
-    return;
-  }
-
-  try {
-    rmSync(workDir, { recursive: true, force: true, maxRetries: 5 });
-  } catch (error) {
-    console.warn(`Could not remove ${workDir}: ${error.message}`);
-  }
+const workDir = createWorkDir('turbopack-probes-', {
+  keep: options.keep,
+  kept: 'The projects and the logs are in',
 });
 
 // On GitHub, this prefix puts the line on the summary page of the run.

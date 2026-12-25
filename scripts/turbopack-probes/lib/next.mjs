@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { run, start, stop } from './process.mjs';
+import { hasEnded, run, start, stop } from './process.mjs';
 
 /**
  * The limit of one build. The builds of the fixtures take less than 10 seconds
@@ -78,7 +78,7 @@ async function waitUntilReady(server) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
 
   while (!/ready in/i.test(server.output())) {
-    if (server.child.exitCode !== null) throw new Error('next dev stopped before it was ready.');
+    if (hasEnded(server.child)) throw new Error('next dev stopped before it was ready.');
     if (Date.now() > deadline) throw new Error('next dev was not ready in time.');
     await sleep(50);
   }

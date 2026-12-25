@@ -3,7 +3,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { run } from './process.mjs';
+import { runPnpm } from './process.mjs';
 
 const LOADERS = path.join(import.meta.dirname, '..', 'loaders');
 
@@ -30,12 +30,10 @@ export async function installNext(root, version) {
   writeFileSync(path.join(root, 'package.json'), '{ "private": true }\n');
   writeFileSync(path.join(root, 'pnpm-workspace.yaml'), WORKSPACE_SETTINGS);
 
-  const { code, output } = await run(
-    'pnpm',
+  const { code, output } = await runPnpm(
+    // No argument needs a quote: `parseOptions` limits the version to safe text.
     ['add', `next@${version}`, 'react@19', 'react-dom@19'],
-    // On Windows, `pnpm` is a `.cmd` file and only a shell can start it. No
-    // argument needs a quote: `parseOptions` limits the version to safe text.
-    { cwd: root, shell: process.platform === 'win32', timeoutMs: INSTALL_TIMEOUT_MS }
+    { cwd: root, timeoutMs: INSTALL_TIMEOUT_MS }
   );
 
   if (code !== 0) throw new Error(`Could not install next@${version}.\n${output}`);

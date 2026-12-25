@@ -7,12 +7,13 @@
  *   pnpm speed:fixture measure --next 16.5.3
  */
 
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { cpus, tmpdir, totalmem } from 'node:os';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpus, totalmem } from 'node:os';
 import path from 'node:path';
 
 import { chromium } from 'playwright';
 
+import { createWorkDir } from '../turbopack-probes/lib/work-dir.mjs';
 import { writeProject } from '../turbopack-probes/lib/workspace.mjs';
 import { createApplication } from './application.mjs';
 import { installApplication } from './lib/install.mjs';
@@ -42,35 +43,16 @@ function generate(options) {
   console.log(`${options.modules} StyleX modules in ${routes.length} routes are in ${dir}`);
 }
 
-/** Makes a temporary directory, and removes it at the exit. */
-function createWorkDir(keep) {
-  // Turbopack compares paths, so the path must have no link.
-  const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'speed-fixture-')));
-
-  // The `exit` event also occurs after an error and after Ctrl+C.
-  process.once('exit', () => {
-    if (keep) {
-      console.log(`The application is in ${dir}`);
-      return;
-    }
-
-    // An error in the removal must not hide the result.
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-    } catch (error) {
-      console.warn(`Could not remove ${dir}: ${error.message}`);
-    }
-  });
-
-  return dir;
-}
-
 async function measure(options) {
   if (process.platform === 'win32') {
     throw new Error('The measurement does not run on Windows, because it needs the ps command.');
   }
 
-  const root = path.join(createWorkDir(options.keep), 'workspace');
+  const workDir = createWorkDir('speed-fixture-', {
+    keep: options.keep,
+    kept: 'The application is in',
+  });
+  const root = path.join(workDir, 'workspace');
   const application = writeApplication(root, options);
   const install = await installApplication(root, options.version);
   const machine = [

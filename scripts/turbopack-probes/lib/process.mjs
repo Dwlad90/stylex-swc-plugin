@@ -60,6 +60,11 @@ export function start(command, args, options = {}) {
  * process id, which is also the id of the process group on POSIX.
  */
 export async function run(command, args, { timeoutMs, ...options }) {
+  // A timer with no time ends after 1 ms, and would stop each command at its start.
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new TypeError(`timeoutMs must be a positive number of ms. Got ${timeoutMs}.`);
+  }
+
   const { child, exited, output } = start(command, args, options);
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -77,9 +82,18 @@ export async function run(command, args, { timeoutMs, ...options }) {
   }
 }
 
+/**
+ * Runs pnpm as `run` does. On Windows, `pnpm` is a `.cmd` file and only a shell can
+ * start it, so each argument must be a text that needs no quote.
+ */
+export const runPnpm = (args, options) => run('pnpm', args, { shell: IS_WINDOWS, ...options });
+
+/** Tells whether a process ended, also by a signal, which gives no exit code. */
+export const hasEnded = ({ exitCode, signalCode }) => exitCode !== null || signalCode !== null;
+
 /** Stops a server, and kills it if it does not stop in time. */
 export async function stop({ child, exited }) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (hasEnded(child)) return;
 
   // Windows has no SIGINT for another process, so there the stop is hard.
   if (IS_WINDOWS) killTree(child);

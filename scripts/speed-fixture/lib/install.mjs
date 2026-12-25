@@ -3,7 +3,7 @@
 import { copyFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { run } from '../../turbopack-probes/lib/process.mjs';
+import { runPnpm } from '../../turbopack-probes/lib/process.mjs';
 
 const REPOSITORY = path.join(import.meta.dirname, '..', '..', '..');
 const COMPILER = path.join(REPOSITORY, 'crates', 'stylex-rs-compiler');
@@ -29,7 +29,7 @@ const COMMAND_TIMEOUT_MS = 300_000;
 const versionOf = dir => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).version;
 
 async function pnpm(args, cwd) {
-  const { code, output } = await run('pnpm', args, { cwd, timeoutMs: COMMAND_TIMEOUT_MS });
+  const { code, output } = await runPnpm(args, { cwd, timeoutMs: COMMAND_TIMEOUT_MS });
 
   if (code !== 0) throw new Error(`pnpm ${args[0]} failed in ${cwd}.\n${output}`);
 }

@@ -10,11 +10,11 @@
  * a different install does not work. The exit code is 1 if a suite fails.
  */
 
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { run } from '../turbopack-probes/lib/process.mjs';
+import { runPnpm } from '../turbopack-probes/lib/process.mjs';
+import { createWorkDir } from '../turbopack-probes/lib/work-dir.mjs';
 import { parseOptions } from './options.mjs';
 import { copyWorkspace } from './workspace-copy.mjs';
 
@@ -26,7 +26,7 @@ const STEP_TIMEOUT_MS = 30 * 60_000;
 async function pnpm(args, cwd) {
   console.log(`\n$ pnpm ${args.join(' ')}`);
 
-  const { code, timedOut } = await run('pnpm', args, {
+  const { code, timedOut } = await runPnpm(args, {
     cwd,
     stdio: ['ignore', 'inherit', 'inherit'],
     timeoutMs: STEP_TIMEOUT_MS,
@@ -46,12 +46,9 @@ const options = parseOptions(process.argv.slice(2));
 // The suites load the built packages.
 await mustPass(['run', 'build', '--filter=@stylexswc/nextjs-plugin...'], REPOSITORY);
 
-const workspace = realpathSync(mkdtempSync(path.join(tmpdir(), 'next-suites-')));
-
-// The `exit` event also occurs after an error and after Ctrl+C.
-process.once('exit', () => {
-  if (options.keep) console.log(`The copy of the workspace is in ${workspace}`);
-  else rmSync(workspace, { recursive: true, force: true, maxRetries: 5 });
+const workspace = createWorkDir('next-suites-', {
+  keep: options.keep,
+  kept: 'The copy of the workspace is in',
 });
 
 copyWorkspace(REPOSITORY, workspace, options.version);

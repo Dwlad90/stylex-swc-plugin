@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { describeDifference } from './lib/checks.mjs';
 import { mapWithLimit } from './lib/concurrency.mjs';
 import { parseOptions } from './lib/options.mjs';
-import { run } from './lib/process.mjs';
+import { hasEnded, run, runPnpm, start } from './lib/process.mjs';
 import { buildFailure, firstLine, formatMarkdown, formatText } from './lib/report.mjs';
 import graphCarrier from './loaders/graph-carrier.mjs';
 import ledgerCarrier from './loaders/ledger-carrier.mjs';
@@ -203,8 +203,103 @@ void describe('run', () => {
     assert.equal(isAlive(pid), false);
   });
 
+  // A timer with no time ends after 1 ms.
+  for (const timeoutMs of [undefined, 0, -1, Number.NaN, Infinity, '100']) {
+    void it(`refuses the time limit ${String(timeoutMs)}, and starts no command`, async () => {
+      const file = path.join(mkdtempSync(path.join(tmpdir(), 'probe-run-')), 'started');
+      const script = `require('node:fs').writeFileSync(${JSON.stringify(file)}, '')`;
+
+      await assert.rejects(
+        run(process.execPath, ['-e', script], { timeoutMs }),
+        /timeoutMs must be a positive number/
+      );
+      await sleep(100);
+      assert.equal(fs.existsSync(file), false);
+      rmSync(path.dirname(file), { recursive: true });
+    });
+  }
+
+  void it('runs pnpm, which is a command file on Windows', async () => {
+    const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });
+
+    assert.equal(code, 0);
+    assert.match(output, /^\d+\.\d+\.\d+/);
+  });
+
   void it('rejects if the command does not exist', async () => {
     await assert.rejects(run('no-such-command-here', [], { timeoutMs: 5_000 }), /ENOENT/);
+  });
+});
+
+void describe('hasEnded', () => {
+  void it('is false while the process runs, and true after an exit code', async () => {
+    const { child, exited } = start(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+
+    assert.equal(hasEnded(child), false);
+    await exited;
+    assert.equal(hasEnded(child), true);
+  });
+
+  // Such a process has no exit code, and a server that waits for one would wait to its limit.
+  void it('is true after a signal', async () => {
+    const { child, exited } = start(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+
+    child.kill('SIGKILL');
+    await exited;
+
+    assert.equal(child.exitCode, null);
+    assert.equal(hasEnded(child), true);
+  });
+});
+
+void describe('createWorkDir', () => {
+  const module = JSON.stringify(path.join(import.meta.dirname, 'lib', 'work-dir.mjs'));
+
+  /** Makes a directory in a different process, which then ends in the way of `ending`. */
+  async function makeIn(options, ending = '') {
+    const script = [
+      "const { pathToFileURL } = require('node:url');",
+      `import(pathToFileURL(${module})).then(({ createWorkDir }) => {`,
+      `  const dir = createWorkDir('work-dir-test-', ${JSON.stringify(options)});`,
+      "  require('node:fs').writeFileSync(require('node:path').join(dir, 'file'), 'x');",
+      '  console.log(`DIR=${dir}`);',
+      `  ${ending}`,
+      '});',
+    ].join('\n');
+    const { code, output } = await run(process.execPath, ['-e', script], { timeoutMs: 30_000 });
+    const dir = /^DIR=(.+)$/m.exec(output)?.[1] ?? '';
+
+    assert.notEqual(dir, '', output);
+
+    return { code, output, dir };
+  }
+
+  for (const [name, ending, expected] of [
+    ['a usual end', '', 0],
+    ['an error', "throw new Error('failed');", 1],
+    ['process.exit', 'process.exit(7);', 7],
+  ]) {
+    void it(`removes the directory after ${name}, and keeps the exit code`, async () => {
+      const { code, dir } = await makeIn({ kept: 'Kept in' }, ending);
+
+      assert.equal(code, expected);
+      assert.equal(fs.existsSync(dir), false);
+    });
+  }
+
+  void it('keeps the directory and gives its path when asked', async () => {
+    const { code, output, dir } = await makeIn({ keep: true, kept: 'The files are in' });
+
+    assert.equal(code, 0);
+    assert.ok(output.includes(`The files are in ${dir}`));
+    assert.equal(readFileSync(path.join(dir, 'file'), 'utf8'), 'x');
+    rmSync(dir, { recursive: true });
+  });
+
+  void it('gives a path that has no link', async () => {
+    const { dir } = await makeIn({ kept: 'Kept in' });
+
+    assert.equal(path.dirname(dir), fs.realpathSync.native(tmpdir()));
   });
 });
 

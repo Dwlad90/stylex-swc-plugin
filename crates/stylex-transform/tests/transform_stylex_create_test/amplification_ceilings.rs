@@ -22,8 +22,8 @@
 //! compiler rather than with this compiler's own previous answer. The refusals
 //! are where the two part company, and each says which way.
 
+use crate::allocations::assert_does_not_build;
 use crate::utils::{
-  allocations::assert_does_not_build,
   prelude::*,
   transform::{
     assert_folds, assert_refuses, assert_refuses_under, base_style_module as module,

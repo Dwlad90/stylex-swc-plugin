@@ -1,3 +1,6 @@
+// Only this binary measures memory, so only this one gets the allocator that records.
+#[path = "utils/allocations.rs"]
+pub(crate) mod allocations;
 #[macro_use]
 pub(crate) mod utils;
 

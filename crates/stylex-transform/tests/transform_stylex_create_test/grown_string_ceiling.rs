@@ -28,8 +28,8 @@
 //! this and folds every chain below, so each refusal is a divergence a project
 //! can configure away by raising the ceiling.
 
+use crate::allocations::assert_does_not_build;
 use crate::utils::{
-  allocations::assert_does_not_build,
   prelude::*,
   transform::{
     assert_folds, assert_folds_under, assert_refuses, assert_refuses_under,

@@ -221,6 +221,12 @@ void describe('parseCommand', () => {
     ['measure --next 16 --runs 1', /--runs must be an integer from 2 to/],
     ['measure --next 16 --runs x', /--runs must be an integer from 2 to/],
     ['generate --out /tmp/app --modules 1e3', /--modules must be an integer/],
+    // The limits of the application, before a directory or an install exists.
+    ['generate --out /tmp/app --modules 0', /--modules must be an integer from 10 to 90000/],
+    ['generate --out /tmp/app --modules 9', /--modules must be an integer from 10 to 90000/],
+    ['measure --next 16 --modules 90001', /--modules must be an integer from 10 to 90000/],
+    ['measure --next 16 --modules 4294967295', /--modules must be an integer from 10 to 90000/],
+    ['measure --next 16 --modules=-10', /--modules must be an integer from 10 to 90000/],
     ['generate --out /tmp/app --seed 1.5', /--seed must be an integer/],
     // The generator has 32 bits of state, so a larger seed is the same as a smaller one.
     ['generate --out /tmp/app --seed 4294967296', /--seed must be an integer from 0 to 4294967295/],

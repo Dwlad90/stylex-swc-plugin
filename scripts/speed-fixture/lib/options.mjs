@@ -3,6 +3,7 @@
 import { parseArgs } from 'node:util';
 
 import { selectFrom, readVersion } from '../../turbopack-probes/lib/options.mjs';
+import { MAX_MODULES, MIN_MODULES } from '../application.mjs';
 import { LEGS } from '../setup.mjs';
 
 /** The size of the application in the speed gate of the feature. */
@@ -19,16 +20,17 @@ const APPLICATION_OPTIONS = {
 /** The state of the random generator has 32 bits. */
 const MAX_INTEGER = 2 ** 32 - 1;
 
-function readInteger(name, text, min = 0) {
+function readInteger(name, text, min = 0, max = MAX_INTEGER) {
   const value = /^\d+$/.test(text) ? Number(text) : Number.NaN;
 
-  if (value >= min && value <= MAX_INTEGER) return value;
+  if (value >= min && value <= max) return value;
 
-  throw new Error(`--${name} must be an integer from ${min} to ${MAX_INTEGER}. Got "${text}".`);
+  throw new Error(`--${name} must be an integer from ${min} to ${max}. Got "${text}".`);
 }
 
 const readApplication = ({ modules, seed }) => ({
-  modules: readInteger('modules', modules),
+  // The limits of the application, so that a wrong number stops before any work.
+  modules: readInteger('modules', modules, MIN_MODULES, MAX_MODULES),
   seed: readInteger('seed', seed),
 });
 

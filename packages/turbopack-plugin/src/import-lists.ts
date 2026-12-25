@@ -12,10 +12,10 @@ import path from 'node:path';
 import { generateStyleXOutput } from '@stylexswc/plugin-shared/compile';
 import { moduleImports } from '@stylexswc/rs-compiler';
 
-import { ignoreDiskError, memoDirectory } from './compile-memo';
+import { memoDirectory } from './compile-memo';
 import { hasKnownPlugins } from './compile-module';
 import { readIfPresent } from './file-state';
-import { hashOf, writeFileAtomic } from './generated-files';
+import { hashOf, ignoreDiskError, writeFileAtomic } from './generated-files';
 import type { GraphLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 

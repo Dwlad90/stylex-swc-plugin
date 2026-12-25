@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { writeFileAtomic } from '../src/generated-files';
+import { ignoreDiskError, writeFileAtomic } from '../src/generated-files';
 
 const locks = vi.hoisted(() => ({ code: '', left: 0 }));
 
@@ -35,6 +35,19 @@ afterEach(() => {
   locks.left = 0;
   vi.restoreAllMocks();
   rmSync(directory, { recursive: true, force: true });
+});
+
+test('a change that the disk refuses does not stop the build', () => {
+  const file = path.join(directory, 'file');
+
+  ignoreDiskError(() => {
+    writeFileAtomic(path.join(directory, 'absent', 'file'), 'text');
+  });
+  ignoreDiskError(() => {
+    writeFileAtomic(file, 'text');
+  });
+
+  expect(readFileSync(file, 'utf8')).toBe('text');
 });
 
 test('a write replaces the file and leaves no temporary file', () => {

@@ -10,8 +10,7 @@ import path from 'node:path';
 import { SWC_PLUGIN_RECORD } from '@stylexswc/plugin-shared/constants';
 import type { StyleXOptions } from '@stylexswc/rs-compiler';
 
-import { ignoreDiskError } from './compile-memo';
-import { createGeneratedDirectory, writeGeneratedFile } from './generated-files';
+import { createGeneratedDirectory, ignoreDiskError, writeGeneratedFile } from './generated-files';
 import type { LoaderVersions } from './types';
 
 const versionIn = (manifest: string): string =>

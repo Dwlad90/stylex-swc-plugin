@@ -62,6 +62,15 @@ function replaceFile(from: string, to: string): void {
   }
 }
 
+/** Makes a change that a build can do without, for example to a file that only saves time. */
+export function ignoreDiskError(change: () => void): void {
+  try {
+    change();
+  } catch {
+    // The build continues without the change.
+  }
+}
+
 /**
  * Writes a file with a rename, so that a reader never sees a part of it. The
  * temporary name is different for each write, because two processes can write one

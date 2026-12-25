@@ -2,7 +2,8 @@
  * The compile memo: compile results on disk, so that all loaders and all their
  * processes compile a module one time.
  *
- * If the disk refuses a read or a write, the loader compiles the module itself.
+ * If the disk refuses a read or a write, the loader compiles the module itself, and the check
+ * for missing styles does not know the module.
  *
  * The memo is also the record of the modules that a build compiled. The check for missing
  * styles reads it after the build.
@@ -30,6 +31,7 @@ import {
   ID_NAME,
   entryNameOf,
   hashOf,
+  ignoreDiskError,
   isEntryName,
   savedIdIn,
   stateDirectory,
@@ -117,18 +119,6 @@ function readEntry(file: string): MemoEntry | undefined {
     return isEntry(entry) ? entry : undefined;
   } catch {
     return undefined;
-  }
-}
-
-/**
- * The memo must not stop a build. Without the entry, the next loader compiles the module, and
- * the check for missing styles does not know the module.
- */
-export function ignoreDiskError(change: () => void): void {
-  try {
-    change();
-  } catch {
-    // See above.
   }
 }
 

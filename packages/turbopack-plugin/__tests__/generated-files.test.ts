@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { ignoreDiskError, writeFileAtomic } from '../src/generated-files';
+import { hashOf, ignoreDiskError, writeFileAtomic } from '../src/generated-files';
 
 const locks = vi.hoisted(() => ({ code: '', left: 0 }));
 
@@ -35,6 +35,14 @@ afterEach(() => {
   locks.left = 0;
   vi.restoreAllMocks();
   rmSync(directory, { recursive: true, force: true });
+});
+
+// JSON writes each regular expression as `{}`.
+test('the hash of a value changes with a regular expression in it', () => {
+  const hashes = [/a/, /b/, /a/i, {}].map(pattern => hashOf({ include: [pattern] }));
+
+  expect(new Set(hashes).size).toBe(hashes.length);
+  expect(hashOf({ include: [/a/] })).toBe(hashes[0]);
 });
 
 test('a change that the disk refuses does not stop the build', () => {

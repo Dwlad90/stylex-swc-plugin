@@ -4,6 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
+
 import { readIfPresent } from './file-state';
 
 /**
@@ -21,7 +23,7 @@ export const stateDirectory = (stateDir: string, name: string): string =>
   path.join(stateDir, 'cache', 'stylexswc', name);
 
 export const hashOf = (value: unknown): string =>
-  createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  createHash('sha256').update(JSON.stringify(value, writeRegExpAsJson)).digest('hex');
 
 /** The name of the entry of a module. A new entry replaces the old one and adds no file. */
 export const entryNameOf = (file: string): string => `${hashOf(file)}.json`;

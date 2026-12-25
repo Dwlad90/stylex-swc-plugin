@@ -4,7 +4,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after as afterAll, describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { parseAsync } from '@babel/core';
 
@@ -453,13 +454,31 @@ void describe('missingMarkers', () => {
 void describe('measure-all.sh', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'measure-all-'));
 
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  /** Each one stops the processes of a test. */
+  const afterStop = [];
+
+  afterAll(() => {
+    for (const stopProcesses of afterStop) stopProcesses();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   // Takes the place of Node.js, so that the test measures nothing. It prints its
   // arguments, and it fails for the version in FAIL.
   writeFileSync(
     path.join(dir, 'node'),
-    '#!/bin/sh\nshift\necho "$@"\ncase "$*" in *"--next $FAIL "*) exit 1 ;; esac\n'
+    [
+      '#!/bin/sh',
+      'shift',
+      'echo "$@"',
+      'case "$*" in *"--next $FAIL "*) exit 1 ;; esac',
+      // With SLOW, the stand-in writes its number there and does not end by itself.
+      'if [ -n "${SLOW:-}" ]; then',
+      "  trap 'exit 143' TERM",
+      '  echo $$ > "$SLOW"',
+      '  while :; do sleep 0.05; done',
+      'fi',
+      '',
+    ].join('\n')
   );
   chmodSync(path.join(dir, 'node'), 0o755);
 
@@ -501,6 +520,106 @@ void describe('measure-all.sh', () => {
     assert.match(stderr, /has results of an earlier run/);
     assert.equal(readFileSync(path.join(dir, 'next-16.5.3.json'), 'utf8'), 'old');
   });
+
+  /** Starts the script with a measurement that does not end, and waits for that measurement. */
+  async function startSlow(name) {
+    const results = path.join(dir, name);
+    const pidFile = path.join(dir, `${name}.pid`);
+    const script = spawn('bash', [path.join(import.meta.dirname, 'measure-all.sh'), results], {
+      // Its own group, so that a signal for the group does not reach this test.
+      detached: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
+      // Not a Turbo input: Turbo does not run this file.
+      // oxlint-disable-next-line turbo/no-undeclared-env-vars
+      env: { ...process.env, SLOW: pidFile, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+    });
+    let stdout = '';
+
+    script.stdout.on('data', chunk => (stdout += chunk));
+
+    // Not `close`: a measurement that the script left behind keeps the output open.
+    const closed = new Promise(resolve => {
+      script.once('exit', (code, signal) => resolve({ code, signal }));
+    });
+    const deadline = Date.now() + 10_000;
+
+    while (!existsSync(pidFile) || readFileSync(pidFile, 'utf8') === '') {
+      assert.ok(Date.now() < deadline, `The measurement did not start.\n${stdout}`);
+      await sleep(20);
+    }
+
+    return {
+      script,
+      closed,
+      measurement: Number(readFileSync(pidFile, 'utf8')),
+      output: () => stdout,
+    };
+  }
+
+  /** The process group of a script that started. It has the number of the script. */
+  const groupOf = script => script.pid ?? assert.fail('The script did not start.');
+
+  const isAlive = pid => {
+    try {
+      process.kill(pid, 0);
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** The system can need a moment to remove a process that was stopped. */
+  async function hasStopped(pid) {
+    const deadline = Date.now() + 5_000;
+
+    while (isAlive(pid) && Date.now() < deadline) await sleep(20);
+
+    return !isAlive(pid);
+  }
+
+  const signals = [
+    // A stop of the task, or `kill` with the number of the script.
+    { name: 'a SIGTERM for the script alone', send: script => script.kill('SIGTERM') },
+    { name: 'a SIGHUP for the script alone', send: script => script.kill('SIGHUP') },
+    // Ctrl+C in a terminal.
+    {
+      name: 'a SIGINT for its process group',
+      send: script => process.kill(-groupOf(script), 'SIGINT'),
+    },
+  ];
+
+  for (const { name, send } of signals) {
+    void it(`stops the measurement and starts no other version after ${name}`, async () => {
+      const started = await startSlow(name.replaceAll(' ', '-'));
+      const stopped = AbortSignal.timeout(10_000);
+
+      // A script that does not stop the measurement must not leave it behind after the test.
+      afterStop.push(() => {
+        for (const pid of [-groupOf(started.script), started.measurement]) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // The process has already ended.
+          }
+        }
+      });
+
+      send(started.script);
+
+      const result = await Promise.race([
+        started.closed,
+        new Promise(resolve => {
+          stopped.addEventListener('abort', () => resolve('The script did not stop.'));
+        }),
+      ]);
+
+      assert.deepEqual(result, { code: 130, signal: null });
+      assert.ok(await hasStopped(started.measurement), 'The measurement still runs.');
+      assert.match(started.output(), /[=]= next@16\.4\.6/);
+      assert.doesNotMatch(started.output(), /[=]= next@16\.5\.3|The results are in/);
+    });
+  }
 
   for (const args of [[], ['--runs', '3'], ['new', '--next', '16'], ['new', '--output=x']]) {
     void it(`refuses the arguments "${args.join(' ')}" and measures nothing`, () => {

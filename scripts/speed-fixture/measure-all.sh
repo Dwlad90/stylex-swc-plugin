@@ -7,7 +7,8 @@
 #   pnpm speed:fixture:all <directory> [options of "measure", but not --next or --output]
 #
 # The directory gets one JSON file and one log for each version. A version that
-# fails does not stop the next one, and then the exit code is 1.
+# fails does not stop the next one, and then the exit code is 1. A signal stops
+# the measurement and all later versions, and the exit code is 130.
 
 set -euo pipefail
 
@@ -41,19 +42,41 @@ done
 mkdir -p "$results"
 
 # macOS stops a process when the machine sleeps, and the times are then wrong.
-awake=()
-if command -v caffeinate >/dev/null; then awake=(caffeinate -i); fi
+# The command ends when this script ends.
+if command -v caffeinate >/dev/null; then
+  caffeinate -i -w "$$" >/dev/null 2>&1 &
+fi
 
 run="$(dirname "${BASH_SOURCE[0]}")/run.mjs"
 status=0
+measurement=
+
+# Stops the measurement, and then the script. Without this, a signal for the
+# script alone leaves the measurement in operation, and Ctrl+C only starts the
+# next version.
+# shellcheck disable=SC2329 # The trap below calls it.
+stop() {
+  if [ -n "$measurement" ]; then
+    pkill -TERM -P "$measurement" 2>/dev/null || true
+    wait "$measurement" 2>/dev/null || true
+  fi
+  exit 130
+}
+trap stop INT TERM HUP
 
 # One version at a time, because two measurements disturb each other.
 for version in "${versions[@]}"; do
   echo "== next@$version"
-  # bash 3.2 of macOS treats an empty list as an unset variable.
-  ${awake[@]+"${awake[@]}"} node "$run" measure \
-    --next "$version" --output "$results/next-$version.json" "$@" 2>&1 |
-    tee "$results/next-$version.log" || status=1
+  # In the background, because bash runs a trap only after a foreground command
+  # ends.
+  (
+    node "$run" measure \
+      --next "$version" --output "$results/next-$version.json" "$@" 2>&1 |
+      tee "$results/next-$version.log"
+  ) &
+  measurement=$!
+  wait "$measurement" || status=1
+  measurement=
 done
 
 echo "The results are in $results"

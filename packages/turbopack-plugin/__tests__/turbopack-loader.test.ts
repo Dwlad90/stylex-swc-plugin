@@ -94,8 +94,25 @@ describe('stylexTurbopackLoader', () => {
     ).rejects.toThrow(`rsOptions.${name} must be an array of globs or regular expressions.`);
   });
 
+  test('gives an error of the options to the callback, also for an empty module', async () => {
+    const failure = new Error('no options');
+    const callback = vi.fn();
+    const context = loaderContext<Context>({
+      resourcePath: '/project/src/styles.js',
+      getOptions: () => {
+        throw failure;
+      },
+      async: () => callback,
+    });
+
+    await stylexTurbopackLoader.call(context, '', undefined);
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith(failure);
+  });
+
   // A second call would hide the error of the next loader behind a different one.
   test.each([
+    ['an empty module', ''],
     ['a module without StyleX', 'export const answer = 42;'],
     ['a module with StyleX', CUSTOM_SOURCE_MODULE],
     ['a module that does not compile', "import 'stylex'; const ="],

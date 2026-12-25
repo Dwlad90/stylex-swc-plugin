@@ -15,10 +15,21 @@ type Output = [code: InputCode, map: SourceMap];
 
 async function transform(
   loader: LoaderContext<StyleXTurbopackLoaderOptions>,
-  source: string,
+  inputCode: InputCode,
   inputSourceMap: SourceMap
 ): Promise<Output> {
   const options = loader.getOptions();
+
+  if (!inputCode) {
+    // The PostCSS setup writes no message, so the output of its builds stays the same.
+    if (options.transport !== undefined && !EMPTY_ON_PURPOSE_REGEXP.test(loader.resourcePath)) {
+      loader.getLogger(PLUGIN_NAME).warn(`StyleX got no source text for ${loader.resourcePath}.`);
+    }
+
+    return [inputCode, inputSourceMap];
+  }
+
+  const source = inputCode.toString();
 
   // bail out early when the module mentions neither a StyleX import nor the
   // sx prop
@@ -48,25 +59,13 @@ export default async function stylexTurbopackLoader(
   this: LoaderContext<StyleXTurbopackLoaderOptions>,
   inputCode: InputCode,
   inputSourceMap: SourceMap
-) {
+): Promise<void> {
   const callback = this.async();
-
-  if (!inputCode) {
-    // The PostCSS setup writes no message, so the output of its builds stays the same.
-    if (
-      this.getOptions().transport !== undefined &&
-      !EMPTY_ON_PURPOSE_REGEXP.test(this.resourcePath)
-    ) {
-      this.getLogger(PLUGIN_NAME).warn(`StyleX got no source text for ${this.resourcePath}.`);
-    }
-
-    return callback(null, inputCode, inputSourceMap);
-  }
 
   let output: Output;
 
   try {
-    output = await transform(this, inputCode.toString(), inputSourceMap);
+    output = await transform(this, inputCode, inputSourceMap);
   } catch (error) {
     return callback(error as Error);
   }

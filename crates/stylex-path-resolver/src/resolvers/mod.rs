@@ -635,7 +635,7 @@ fn try_resolve_with_extensions(base_path: &Path) -> Option<PathBuf> {
         // different code extension.
         return paths_with_other_extension(&path_str)
           .map(PathBuf::from)
-          .find(|path| path.exists())
+          .find(|path| fs::metadata(path).is_ok())
           .map(|path| path.clean());
       } else {
         // Has a partial extension like .stylex, append the new extension

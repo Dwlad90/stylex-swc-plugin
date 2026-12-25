@@ -1,12 +1,12 @@
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import { transform as stylexTransform, normalizeRsOptions } from '@stylexswc/rs-compiler';
-import type { StyleXOptions, TransformedOptions } from '@stylexswc/rs-compiler';
+import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
 
 import type { TransformOptions } from './types';
 
 // Creates a stateful bundler for processing StyleX rules using Babel.
 export default function createBundler() {
-  const styleXRulesMap = new Map();
+  const styleXRulesMap = new Map<string, StyleXRule[]>();
 
   // Transforms the source code, extracting StyleX rules and storing them.
   //

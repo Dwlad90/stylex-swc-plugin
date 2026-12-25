@@ -94,6 +94,28 @@ describe('stylexTurbopackLoader', () => {
     ).rejects.toThrow(`rsOptions.${name} must be an array of globs or regular expressions.`);
   });
 
+  // A second call would hide the error of the next loader behind a different one.
+  test.each([
+    ['a module without StyleX', 'export const answer = 42;'],
+    ['a module with StyleX', CUSTOM_SOURCE_MODULE],
+    ['a module that does not compile', "import 'stylex'; const ="],
+  ])('calls back one time for %s when the callback throws', async (_name, source) => {
+    const callback = vi.fn(() => {
+      throw new Error('from the next loader');
+    });
+    const context = loaderContext<Context>({
+      sourceMap: undefined,
+      resourcePath: '/project/src/styles.js',
+      getOptions: () => ({ stylexImports: ['design-system'], rsOptions }),
+      async: () => callback,
+    });
+
+    await expect(stylexTurbopackLoader.call(context, source, undefined)).rejects.toThrow(
+      'from the next loader'
+    );
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
   test('transforms a module that imports from a source set in rsOptions', async () => {
     const code = await runLoader(
       { rsOptions: { ...rsOptions, importSources: ['design-system'] } },

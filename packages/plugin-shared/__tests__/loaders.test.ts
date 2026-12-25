@@ -19,6 +19,12 @@ type LoaderResult = {
   map: unknown;
 };
 
+/** The callback of a compilation in which the next loader fails at once. */
+const callbackThatThrows = () =>
+  vi.fn(() => {
+    throw new Error('from the next loader');
+  });
+
 function createStylexLoaderContext(
   options?: Partial<StyleXLoaderOptions>,
   readOptions?: () => Partial<StyleXLoaderOptions>
@@ -163,6 +169,38 @@ describe('stylex-loader', () => {
     expect(String(result.code)).toContain(LOADER_TRANSFORMED_FLAG);
   });
 
+  // Webpack ignores the promise of a loader that called `async`, so only the callback can
+  // give it the error.
+  test('gives the error of a wrong option to the callback', async () => {
+    const { context, result } = createStylexLoaderContext(undefined, () => ({
+      rsOptions: JSON.parse('{ "importSources": 5 }') as StyleXLoaderOptions['rsOptions'],
+    }));
+
+    await stylexLoader.call(context, 'export const answer = 42;', undefined);
+
+    expect(result.error?.message).toBe(
+      'importSources or stylexImports must be an array, but it is 5.'
+    );
+  });
+
+  // A second call would hide the error of the next loader behind a different one.
+  test.each([
+    ['an empty module', ''],
+    ['a module without StyleX', 'export const answer = 42;'],
+    ['a module with StyleX', fixtureSource],
+    ['a module that does not compile', "import 'stylex'; const ="],
+  ])('calls back one time for %s when the callback throws', async (_name, source) => {
+    const { context } = createStylexLoaderContext();
+    const callback = callbackThatThrows();
+
+    context.async = () => callback;
+
+    await expect(stylexLoader.call(context, source, undefined)).rejects.toThrow(
+      'from the next loader'
+    );
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
   test('skips the dummy import when extractCSS is disabled', async () => {
     const { context, result } = createStylexLoaderContext({ extractCSS: false });
 
@@ -218,6 +256,21 @@ describe('stylex-virtual-css-loader', () => {
     expect(result.code).toBe('/* dummy */');
     // the pass-through output is stable — it must not defeat the fs cache
     expect(cacheable).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['with', stylexQuery],
+    ['without', '?foo=bar'],
+  ])('calls back one time %s a stylex query when the callback throws', (_name, query) => {
+    const { context } = createVirtualCssLoaderContext('development', query);
+    const callback = callbackThatThrows();
+
+    context.async = () => callback;
+
+    expect(() => stylexVirtualCssLoader.call(context, '/* dummy */', undefined)).toThrow(
+      'from the next loader'
+    );
+    expect(callback).toHaveBeenCalledOnce();
   });
 
   test('passes through without a stylex query', () => {

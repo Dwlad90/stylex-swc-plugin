@@ -28,6 +28,9 @@ type AsyncFnParams = Parameters<ReturnType<LoaderContext<unknown>['async']>>;
 export type InputCode = AsyncFnParams['1'];
 export type SourceMap = AsyncFnParams['2'];
 
+/** What a loader gives to the next one: the code and its source map. */
+export type LoaderOutput = [code: InputCode, map?: SourceMap];
+
 export type CSSTransformer = (
   _css: string,
   _filePath: string | undefined

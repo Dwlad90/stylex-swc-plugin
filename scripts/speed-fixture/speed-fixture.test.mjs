@@ -473,7 +473,7 @@ void describe('measure-all.sh', () => {
       'case "$*" in *"--next $FAIL "*) exit 1 ;; esac',
       // With SLOW, the stand-in writes its number there and does not end by itself.
       'if [ -n "${SLOW:-}" ]; then',
-      "  trap 'exit 143' TERM",
+      "  trap 'echo the last message; exit 143' TERM",
       '  echo $$ > "$SLOW"',
       '  while :; do sleep 0.05; done',
       'fi',
@@ -552,6 +552,7 @@ void describe('measure-all.sh', () => {
       script,
       closed,
       measurement: Number(readFileSync(pidFile, 'utf8')),
+      log: path.join(results, 'next-16.4.6.log'),
       output: () => stdout,
     };
   }
@@ -618,6 +619,8 @@ void describe('measure-all.sh', () => {
       assert.ok(await hasStopped(started.measurement), 'The measurement still runs.');
       assert.match(started.output(), /[=]= next@16\.4\.6/);
       assert.doesNotMatch(started.output(), /[=]= next@16\.5\.3|The results are in/);
+      // The measurement writes the path of a directory that it keeps when it stops.
+      assert.match(readFileSync(started.log, 'utf8'), /the last message/);
     });
   }
 

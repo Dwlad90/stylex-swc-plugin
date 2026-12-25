@@ -50,6 +50,7 @@ fi
 run="$(dirname "${BASH_SOURCE[0]}")/run.mjs"
 status=0
 measurement=
+log_writer=
 
 # Stops the measurement, and then the script. Without this, a signal for the
 # script alone leaves the measurement in operation, and Ctrl+C only starts the
@@ -57,8 +58,10 @@ measurement=
 # shellcheck disable=SC2329 # The trap below calls it.
 stop() {
   if [ -n "$measurement" ]; then
-    pkill -TERM -P "$measurement" 2>/dev/null || true
-    wait "$measurement" 2>/dev/null || true
+    # Not `tee`, which must write the last messages of the measurement.
+    kill -TERM "$measurement" 2>/dev/null || true
+    # Not `%%`: if the pipe has ended, that is `caffeinate`, which waits for this script.
+    wait "$log_writer" 2>/dev/null || true
   fi
   exit 130
 }
@@ -69,13 +72,13 @@ for version in "${versions[@]}"; do
   echo "== next@$version"
   # In the background, because bash runs a trap only after a foreground command
   # ends.
-  (
-    node "$run" measure \
-      --next "$version" --output "$results/next-$version.json" "$@" 2>&1 |
-      tee "$results/next-$version.log"
-  ) &
-  measurement=$!
-  wait "$measurement" || status=1
+  node "$run" measure \
+    --next "$version" --output "$results/next-$version.json" "$@" 2>&1 |
+    tee "$results/next-$version.log" &
+  # The first process of the pipe, which is `node`. `$!` is the last one.
+  measurement=$(jobs -p %%)
+  log_writer=$!
+  wait %% || status=1
   measurement=
 done
 

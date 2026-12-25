@@ -46,6 +46,18 @@ fn has_each_form_of_a_static_import() {
   );
 }
 
+/// A bundler or a data file can make such a chain, and each operand is one level
+/// of the tree.
+#[test]
+fn has_an_import_at_the_deep_end_of_a_long_chain() {
+  let operands = " + 'a'".repeat(8_000);
+
+  assert_eq!(
+    imports_of(&format!("use(import('./deep'){operands});")),
+    ["./deep"]
+  );
+}
+
 #[test]
 fn has_each_form_of_a_re_export() {
   let imports = imports_of(

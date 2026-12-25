@@ -4051,6 +4051,7 @@ dependencies = [
  "once_cell",
  "par-core",
  "rustc-hash",
+ "stacker",
  "swc_atoms 10.0.0",
  "swc_common 26.0.0",
  "swc_ecma_ast",

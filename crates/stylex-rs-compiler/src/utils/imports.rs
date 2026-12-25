@@ -3,6 +3,7 @@ use swc_core::{
   atoms::Wtf8Atom,
   ecma::{
     ast::{CallExpr, Callee, ExportAll, Expr, ImportDecl, Lit, NamedExport, Program, Str},
+    utils::stack_size::maybe_grow_default,
     visit::{Visit, VisitWith},
   },
 };
@@ -56,6 +57,11 @@ impl Visit for ImportCollector {
     if let Some(src) = &export.src {
       self.add(src);
     }
+  }
+
+  fn visit_expr(&mut self, expression: &Expr) {
+    // Generated code can have a chain of thousands of operands, one inside the other.
+    maybe_grow_default(|| expression.visit_children_with(self));
   }
 
   fn visit_call_expr(&mut self, call: &CallExpr) {

@@ -201,6 +201,21 @@ describe('the checks of the carrier setup', () => {
     );
     // Only the name of the file counts.
     expect(() => carrierConfig({ carrierCss: 'styles.d/sheet' })).toThrow(/has no extension/);
+
+    writeFileSync(path.join(projectDir, 'carrier.'), '');
+    expect(() => carrierConfig({ carrierCss: 'carrier.' })).toThrow(/has no extension/);
+  });
+
+  // The rule has the real path, because a loader gets that path.
+  test.skipIf(process.platform === 'win32')('reads the extension at the end of a link', () => {
+    writeFileSync(path.join(projectDir, 'sheet'), '');
+    symlinkSync('sheet', path.join(projectDir, 'link.css'));
+    symlinkSync('carrier.css', path.join(projectDir, 'link'));
+
+    expect(() => carrierConfig({ carrierCss: 'link.css' })).toThrow(
+      `${path.join(projectDir, 'sheet')} has no extension`
+    );
+    expect(() => carrierConfig({ carrierCss: 'link' })).not.toThrow();
   });
 
   test.each([null, 5, ['carrier.css'], {}, ''])(

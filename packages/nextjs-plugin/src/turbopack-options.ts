@@ -210,14 +210,17 @@ function resolveCarrier(carrierCss: string | undefined): string {
     );
   }
 
-  // The rule of the carrier selects its files by their extension.
-  if (path.extname(carrierPath) === '') {
+  const realPath = realpathSync(carrierPath);
+
+  // The rule of the carrier selects its files by their extension. The extension of `carrier.`
+  // is only the dot.
+  if (path.extname(realPath).length < 2) {
     throw new Error(
-      `${PLUGIN_NAME}: the carrierCss file ${carrierPath} has no extension. Give it one, such as .css, because a Turbopack rule finds a file by its extension.`
+      `${PLUGIN_NAME}: the carrierCss file ${realPath} has no extension. Give it one, such as .css, because a Turbopack rule finds a file by its extension.`
     );
   }
 
-  return realpathSync(carrierPath);
+  return realPath;
 }
 
 /**

@@ -448,7 +448,8 @@ With a different glob, the build stops with an error.
   root layout / `_app`) that receives the extracted StyleX CSS. Absolute, or
   relative to the project directory. Replaces the default packaged carrier. When
   styles are extracted but no CSS asset exists to receive them at all, the build
-  raises a compilation warning instead of silently dropping the CSS.
+  raises a compilation warning instead of silently dropping the CSS. With
+  `cssExtraction: 'carrier'`, the file must have an extension, such as `.css`.
 - Note: carrier matching compares resolved absolute paths, which assumes the
   default symlink resolution. With `resolve.symlinks: false` or
   `node --preserve-symlinks`, Node and the bundler can disagree about the

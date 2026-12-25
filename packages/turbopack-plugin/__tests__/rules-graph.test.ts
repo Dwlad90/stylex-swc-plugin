@@ -523,7 +523,11 @@ describe('the messages of the rules graph', () => {
     ).rejects.toThrow(/cannot read .*outside\.js, because it is outside the root/);
   });
 
-  test('give an error when there is no route file', async () => {
-    await expect(collect({}, { roots: [] })).rejects.toThrow(process.cwd());
+  // The loader does not know that directory. Its own one is always the project.
+  test('give an error that names no directory when there is no route file', async () => {
+    const error = await collect({}, { roots: [] }).catch((reason: unknown) => reason);
+
+    expect(String(error)).toMatch(/found no route file.* Run Next\.js in the directory of your/);
+    expect(String(error)).not.toContain(process.cwd());
   });
 });

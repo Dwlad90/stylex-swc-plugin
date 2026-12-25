@@ -269,7 +269,7 @@ export async function rulesOfGraph(
 ): Promise<Array<readonly StyleXRule[]>> {
   if (roots.length === 0) {
     throw new Error(
-      `StyleX found no route file, such as app/page.tsx or pages/index.tsx, in ${process.cwd()}. Run Next.js in the directory of your project.`
+      'StyleX found no route file, such as app/page.tsx or pages/index.tsx, in the directory where you ran Next.js. Run Next.js in the directory of your project.'
     );
   }
 

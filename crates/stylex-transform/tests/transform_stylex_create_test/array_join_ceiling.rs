@@ -407,7 +407,7 @@ fn the_refusal_arrives_before_the_join_allocates() {
   for body in ["width: `${a}`.length,", "width: ('' + a).length,"] {
     let source = module(&decls, body);
 
-    let refusal = assert_does_not_build(REPORTED_JOIN_BYTES, || {
+    let refusal = assert_does_not_build(source.len(), REPORTED_JOIN_BYTES, || {
       std::panic::catch_unwind(|| {
         stringify_js(&source, ts_syntax(), |tr| {
           theme_import_transform(tr.comments.clone())
@@ -598,7 +598,7 @@ fn a_number_through_an_unreadable_element_keeps_its_own_refusal() {
 fn the_number_arrives_before_the_join_allocates() {
   let source = module(&reported_array(), "width: +a,");
 
-  let output = assert_does_not_build(REPORTED_JOIN_BYTES, || {
+  let output = assert_does_not_build(source.len(), REPORTED_JOIN_BYTES, || {
     stringify_js(&source, ts_syntax(), |tr| {
       theme_import_transform(tr.comments.clone())
     })

@@ -370,7 +370,7 @@ fn the_refusal_arrives_before_the_allocation() {
 
   let source = module(&doubling_chain(100_000, 10), "width: a10.length,");
 
-  let refusal = assert_does_not_build(LAST_LINK_BYTES, || {
+  let refusal = assert_does_not_build(source.len(), LAST_LINK_BYTES, || {
     std::panic::catch_unwind(|| {
       stringify_js(&source, ts_syntax(), |tr| {
         theme_import_transform(tr.comments.clone())

@@ -419,12 +419,10 @@ fn a_refusal_arrives_before_the_array_is_built() {
   // An element needs at least one byte.
   const ARRAY_BYTES: usize = 100_000_000;
 
-  assert_does_not_build(ARRAY_BYTES, || {
-    assert_refuses(
-      "",
-      "content: Array(100000000).fill(0).length,",
-      CANNOT_BOUND_ARRAY,
-    );
+  let body = "content: Array(100000000).fill(0).length,";
+
+  assert_does_not_build(body.len(), ARRAY_BYTES, || {
+    assert_refuses("", body, CANNOT_BOUND_ARRAY);
   });
 }
 

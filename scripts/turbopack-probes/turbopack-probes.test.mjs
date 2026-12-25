@@ -219,7 +219,7 @@ void describe('run', () => {
     });
   }
 
-  void it('runs pnpm, which is a command file on Windows', async () => {
+  void it('runs pnpm with its arguments', async () => {
     const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });
 
     assert.equal(code, 0);

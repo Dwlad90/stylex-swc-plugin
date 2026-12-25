@@ -149,6 +149,34 @@ export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'miss
   }
 }
 
+/**
+ * Refuses a function in the options of a loader. Turbopack gets these options as JSON, which
+ * drops a function with no message.
+ */
+export function assertNoFunctions(
+  options: Pick<StyleXTurbopackOptions, 'rsOptions' | 'stylexImports'>
+): void {
+  // The loop goes through the values that it adds. A value can contain itself.
+  const pending: Array<[name: string, value: unknown]> = Object.entries(options);
+  const seen = new Set<unknown>();
+
+  for (const [name, value] of pending) {
+    if (typeof value === 'function') {
+      throw new TypeError(
+        `${PLUGIN_NAME}: ${name} is a function, and Next.js cannot give a function to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
+      );
+    }
+
+    if (typeof value === 'object' && value !== null && !seen.has(value)) {
+      seen.add(value);
+
+      for (const [key, child] of Object.entries(value)) {
+        pending.push([`${name}.${key}`, child]);
+      }
+    }
+  }
+}
+
 /** Stops with an error if the carrier setup cannot work here. */
 function assertCarrierSetup(options: StyleXTurbopackOptions): void {
   const { loaderOrder = 'first', extractionPackages, extractionRoots } = options;

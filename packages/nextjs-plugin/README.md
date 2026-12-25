@@ -398,6 +398,12 @@ With a different glob, the build stops with an error.
 > The `include` and `exclude` options are exclusive to the Rust compiler
 > and are not available in the official StyleX Babel plugin.
 
+> [!IMPORTANT]
+> With the `/turbopack` export, the options must have no function, for example in
+> `rsOptions.debugFilePath` or `rsOptions.env`. Next.js gives the options to the
+> loader as JSON, which cannot hold a function. The plugin stops with an error
+> that names the option.
+
 ##### `rsOptions.include`
 
 - Type: `(string | RegExp)[]`

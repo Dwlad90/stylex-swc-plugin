@@ -21,6 +21,7 @@ import type {
 import { checkStylesAfterCompile } from './missing-styles';
 import {
   PLUGIN_NAME,
+  assertNoFunctions,
   assertOneOf,
   loadCarrierSetup,
   resolveCarrierSetup,
@@ -239,10 +240,11 @@ function withStyleX(
   pluginOptions?: StyleXTurbopackOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {
   const options = pluginOptions ?? {};
-  const { cssExtraction = 'postcss', loaderOrder } = options;
+  const { cssExtraction = 'postcss', loaderOrder, rsOptions, stylexImports } = options;
 
   assertOneOf('cssExtraction', cssExtraction, ['postcss', 'carrier']);
   assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
+  assertNoFunctions({ rsOptions, stylexImports });
 
   if (cssExtraction === 'postcss') {
     return withPostcssSetup(options);

@@ -591,10 +591,48 @@ describe('loader options that JSON cannot hold', () => {
     expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
   });
 
-  test('drops a key whose value is a function, as JSON does', () => {
-    const rules = buildWithUnsupportedValue({ rsOptions: { dev: true, test: () => '' } })();
+  // JSON drops a function with no message, and the option would have no effect.
+  describe.each(['postcss', 'carrier'] as const)('in the %s setup', cssExtraction => {
+    test.each<[string, Record<string, unknown>]>([
+      ['rsOptions.debugFilePath', { rsOptions: { dev: true, debugFilePath: () => '' } }],
+      ['rsOptions.env.tokens.color', { rsOptions: { env: { tokens: { color: () => 'red' } } } }],
+      ['rsOptions.swcPlugins.0.1.visit', { rsOptions: { swcPlugins: [['a', { visit() {} }]] } }],
+      ['stylexImports.1', { stylexImports: ['stylex', () => 'stylex'] }],
+    ])('refuses the function %s, and names it', (name, options) => {
+      expect(() => withStyleX({ ...options, cssExtraction })).toThrow(
+        `@stylexswc/nextjs-plugin/turbopack: ${name} is a function,`
+      );
+    });
 
-    expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
+    test('finds a function next to a circular value', () => {
+      const env: Record<string, unknown> = { last: () => '' };
+
+      env.self = env;
+
+      expect(() => withStyleX({ rsOptions: { env }, cssExtraction })).toThrow(/env\.last is a/);
+    });
+  });
+
+  // `transformCss` is not an option of this entry, so no loader gets it.
+  test('ignores a function in an option that this entry does not have', () => {
+    expect(buildWithUnsupportedValue({ transformCss: () => '' })).not.toThrow();
+  });
+
+  test('reports a value that is too deep for JSON against this plugin', () => {
+    let nested: Record<string, unknown> = {};
+
+    for (let level = 0; level < 200_000; level += 1) {
+      nested = { nested };
+    }
+
+    expect(buildWithUnsupportedValue({ rsOptions: nested })).toThrow(/cannot be written as JSON/);
+  });
+
+  test('carries a text of one megabyte', () => {
+    const text = 'a'.repeat(2 ** 20);
+    const rules = buildRules({}, { rsOptions: { classNamePrefix: text } });
+
+    expect(loaderOptionsAt(rules, '*.js').rsOptions).toEqual({ classNamePrefix: text });
   });
 
   test('accepts an empty option set', () => {

@@ -250,20 +250,6 @@ describe('the checks of the carrier setup', () => {
     );
   });
 
-  // In `next start`, Next.js would get the function in the place of the config.
-  test.each([
-    PHASE_PRODUCTION_BUILD,
-    PHASE_DEVELOPMENT_SERVER,
-    PHASE_PRODUCTION_SERVER,
-    PHASE_TEST,
-  ])('refuses a config that is a function, before the phase %s is known', () => {
-    const asFunction = (() => ({})) as unknown as NextConfig;
-
-    expect(() => withStyleX({ cssExtraction: 'carrier' })(asFunction)).toThrow(
-      /give the Next\.js config as an object, not as a function/
-    );
-  });
-
   // Next.js 15 accepts this value, which means no rule.
   test.each([GLOB, CARRIER_GLOB])('adds its rule to the glob %s that has the value false', glob => {
     const config = carrierConfig({}, { turbopack: { rules: { [glob]: JSON.parse('false') } } });
@@ -323,12 +309,14 @@ describe('the checks of the carrier setup', () => {
     );
   });
 
+  // The refusal comes before the phase is known. In `next start`, Next.js would get the
+  // function in the place of the config.
   test('refuses a config function, whose fields it cannot read', () => {
     const wrapped = withStyleX({ cssExtraction: 'carrier' });
 
     // @ts-expect-error -- the config must be an object.
-    expect(() => wrapped(wrapped({ reactStrictMode: true }))(PHASE_PRODUCTION_BUILD)).toThrow(
-      /give the Next\.js config as an object/
+    expect(() => wrapped(wrapped({ reactStrictMode: true }))).toThrow(
+      /give the Next\.js config as an object, not as a function/
     );
   });
 

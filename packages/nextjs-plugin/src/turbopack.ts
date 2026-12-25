@@ -239,36 +239,27 @@ function withStyleX(
   pluginOptions?: StyleXTurbopackOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {
   const options = pluginOptions ?? {};
-  const { cssExtraction = 'postcss' } = options;
+  const { cssExtraction = 'postcss', loaderOrder } = options;
 
-  assertOneOf('loaderOrder', options.loaderOrder, ['first', 'last']);
+  assertOneOf('cssExtraction', cssExtraction, ['postcss', 'carrier']);
+  assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
 
-  switch (cssExtraction) {
-    case 'postcss': {
-      return withPostcssSetup(options);
-    }
-    case 'carrier': {
-      return (nextConfig = {}) => {
-        // A spread of a function gives an empty object, with no error. In a phase that
-        // compiles nothing, Next.js would get the function in the place of the config.
-        if (typeof nextConfig === 'function') {
-          throw new TypeError(
-            `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
-          );
-        }
+  if (cssExtraction === 'postcss') {
+    return withPostcssSetup(options);
+  }
 
-        return phase =>
-          PHASES_WITHOUT_COMPILE.has(phase)
-            ? nextConfig
-            : withCarrierSetup(options, nextConfig, phase);
-      };
-    }
-    default: {
-      throw new Error(
-        `${PLUGIN_NAME}: cssExtraction must be 'postcss' or 'carrier', but it is '${String(cssExtraction)}'.`
+  return (nextConfig = {}) => {
+    // A spread of a function gives an empty object, with no error. In a phase that
+    // compiles nothing, Next.js would get the function in the place of the config.
+    if (typeof nextConfig === 'function') {
+      throw new TypeError(
+        `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
       );
     }
-  }
+
+    return phase =>
+      PHASES_WITHOUT_COMPILE.has(phase) ? nextConfig : withCarrierSetup(options, nextConfig, phase);
+  };
 }
 
 export default withStyleX;

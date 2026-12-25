@@ -137,10 +137,10 @@ function assertList(name: 'extractionPackages' | 'extractionRoots', value: unkno
 }
 
 /** A wrong word, such as `'frist'`, would select the default with no message. */
-export function assertOneOf(
-  name: 'loaderOrder' | 'missingStyles',
+export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'missingStyles'>(
+  name: Name,
   value: unknown,
-  allowed: readonly string[]
+  allowed: ReadonlyArray<NonNullable<StyleXTurbopackOptions[Name]>>
 ): void {
   if (value !== undefined && !allowed.some(word => word === value)) {
     const words = allowed.map(word => `'${word}'`).join(' or ');

@@ -1,7 +1,7 @@
 import type { Page, PageAssertionsToHaveScreenshotOptions } from '@playwright/test';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { expect as visualExpect } from '../src/index';
+import { expect as pageExpect } from '../src/index';
 
 type Matcher = (target: unknown, ...args: unknown[]) => Promise<unknown>;
 
@@ -17,6 +17,9 @@ vi.mock('@playwright/test', async importOriginal => ({
   }),
 }));
 
+/** The function under test. It also takes a value that is not a page, as in JavaScript. */
+const visualExpect = pageExpect as (target: unknown) => ReturnType<typeof pageExpect<Page>>;
+
 beforeEach(() => {
   compare.mockReset().mockResolvedValue();
 });
@@ -24,15 +27,13 @@ beforeEach(() => {
 const screenshot = vi.fn();
 
 /** A stand-in for a page in the browser with this name. */
-function pageIn(browser: string): Page {
+function pageIn(browser: string): unknown {
   screenshot.mockReset();
 
-  const page: unknown = {
+  return {
     context: () => ({ browser: () => ({ browserType: () => ({ name: () => browser }) }) }),
     screenshot,
   };
-
-  return page as Page;
 }
 
 const OPTIONS: PageAssertionsToHaveScreenshotOptions = {
@@ -82,7 +83,7 @@ describe('toHaveScreenshot', () => {
   test.each<unknown>([{ page: () => undefined }, {}, null, undefined, 'page'])(
     'refuses %o, which is not a page',
     async target => {
-      await expect(visualExpect(target as Page).toHaveScreenshot('page.png')).rejects.toThrow(
+      await expect(visualExpect(target).toHaveScreenshot('page.png')).rejects.toThrow(
         'toHaveScreenshot needs a page, not a locator or a different value.'
       );
       expect(compare).not.toHaveBeenCalled();

@@ -54,8 +54,8 @@ test('component renders correctly', async ({ page, screenshotOptions }) => {
 });
 ```
 
-`toHaveScreenshot` accepts the arguments of Playwright: a name and options, or the
-options alone. It compares a page, and refuses a locator with an error.
+`toHaveScreenshot` accepts the arguments of Playwright: a name and options, or
+the options alone. It compares a page, and refuses a locator with an error.
 
 ## Updating snapshots
 

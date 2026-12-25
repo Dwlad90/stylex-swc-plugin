@@ -9,6 +9,8 @@
  * it in without also loading the plugin core and its webpack dependencies.
  */
 
+import { inspect } from 'node:util';
+
 import { memoized } from './memoized';
 import { escapeRegExp } from './regexp';
 
@@ -114,6 +116,24 @@ function readImportSourceText(importSource: string): string {
 }
 
 /**
+ * The import sources of the options. A JavaScript config has no type check, and a wrong
+ * value would give an error that does not name the option.
+ */
+function importSourcesOf({
+  importSources,
+}: ModuleSelectionOptions): NonNullable<ModuleSelectionOptions['importSources']> {
+  const sources: unknown = importSources ?? [];
+
+  if (!Array.isArray(sources)) {
+    throw new TypeError(
+      `importSources or stylexImports must be an array, but it is ${inspect(sources)}.`
+    );
+  }
+
+  return sources;
+}
+
+/**
  * The texts to search a module for, given one import source.
  *
  * A missing or blank name gives no text. It would otherwise match every module
@@ -124,6 +144,12 @@ function readImportSourceText(importSource: string): string {
  * Each text is trimmed, because a padded specifier names the same module.
  */
 function searchTexts(importSource: ModuleImportSource): string[] {
+  if (typeof importSource !== 'string' && (typeof importSource !== 'object' || !importSource)) {
+    throw new TypeError(
+      `importSources or stylexImports can have only texts and objects, but it has ${inspect(importSource)}.`
+    );
+  }
+
   const names =
     typeof importSource === 'string'
       ? [importSourceText(importSource)]
@@ -228,7 +254,11 @@ function searchableSxPropName(sxPropName: SxPropNameOption | undefined): string 
     return undefined;
   }
 
-  const name = sxPropName ?? DEFAULT_SX_PROP_NAME;
+  const name: unknown = sxPropName ?? DEFAULT_SX_PROP_NAME;
+
+  if (typeof name !== 'string') {
+    throw new TypeError(`sxPropName must be a text or false, but it is ${inspect(name)}.`);
+  }
 
   return name.trim() === '' ? undefined : name;
 }
@@ -265,18 +295,15 @@ export function withStylexImports<T extends ModuleSelectionOptions>(
  * @param options the resolved plugin options
  */
 export function shouldProcessSource(sourceCode: string, options: ModuleSelectionOptions): boolean {
-  const { importSources, sxPropName } = options;
-
   // The import half answers first, because a substring sweep is the cheaper of
   // the two. The built-in sources are searched before the configured ones.
   const mentionsAnyImportSource =
     sourceCode.includes(BUILT_IN_IMPORT_SOURCE_TEXT) ||
-    (importSources?.some(importSource =>
+    importSourcesOf(options).some(importSource =>
       searchTexts(importSource).some(text => sourceCode.includes(text))
-    ) ??
-      false);
+    );
 
-  return mentionsAnyImportSource || mentionsSxProp(sourceCode, sxPropName);
+  return mentionsAnyImportSource || mentionsSxProp(sourceCode, options.sxPropName);
 }
 
 /**
@@ -291,11 +318,10 @@ export function shouldProcessSource(sourceCode: string, options: ModuleSelection
  * several times slower with the other form.
  */
 export function selectionPattern(options: ModuleSelectionOptions): RegExp {
-  const { importSources, sxPropName } = options;
-  const texts = [BUILT_IN_IMPORT_SOURCE_TEXT, ...(importSources ?? []).flatMap(searchTexts)].map(
+  const texts = [BUILT_IN_IMPORT_SOURCE_TEXT, ...importSourcesOf(options).flatMap(searchTexts)].map(
     escapeRegExp
   );
-  const sxName = searchableSxPropName(sxPropName);
+  const sxName = searchableSxPropName(options.sxPropName);
 
   if (sxName !== undefined) {
     texts.push(sxPropText(sxName, `(?:^|[^${WORD_CHARACTERS}])`));

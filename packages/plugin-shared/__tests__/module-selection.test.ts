@@ -3,7 +3,7 @@
 import { transform } from '@stylexswc/rs-compiler';
 import { describe, expect, test, vi } from 'vitest';
 
-import { shouldProcessSource, withStylexImports } from '../src/module-selection';
+import { selectionPattern, shouldProcessSource, withStylexImports } from '../src/module-selection';
 
 const IMPORTING_MODULE = "import * as stylex from '@stylexjs/stylex';";
 
@@ -416,6 +416,33 @@ export const styles = stylex.create({ red: { color: 'red' } });`;
         shouldProcessSource('{ "\u{1F600}": s }', { ...NO_IMPORT, sxPropName: '\u{1F600}' })
       ).toBe(true);
     });
+  });
+});
+
+// A JavaScript config has no type check.
+describe.each<[string, (options: object) => unknown]>([
+  ['shouldProcessSource', options => shouldProcessSource('const a = 1;', options)],
+  ['selectionPattern', options => selectionPattern(options)],
+])('%s names the option that has a wrong value', (_name, read) => {
+  test.each([5, true, {}, [['sx']], () => 'sx'])('sxPropName: %o', sxPropName => {
+    expect(() => read({ sxPropName })).toThrow(/^sxPropName must be a text or false, but it is /);
+  });
+
+  test.each(['stylex', 5, {}, new Set(['stylex'])])('importSources: %o', importSources => {
+    expect(() => read({ importSources })).toThrow(
+      /^importSources or stylexImports must be an array, but it is /
+    );
+  });
+
+  test.each([null, undefined, 5, () => 'a'])('importSources with the entry %o', entry => {
+    expect(() => read({ importSources: ['design-system', entry] })).toThrow(
+      /^importSources or stylexImports can have only texts and objects, but it has /
+    );
+  });
+
+  test('and accepts an absent value', () => {
+    expect(() => read({ sxPropName: undefined, importSources: undefined })).not.toThrow();
+    expect(() => read({ sxPropName: null, importSources: null })).not.toThrow();
   });
 });
 

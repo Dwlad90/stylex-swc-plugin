@@ -121,6 +121,51 @@ describe('a module that is compiled for a build', () => {
     );
   });
 
+  // Each search is a message to Turbopack, so one after the other costs time.
+  test('searches for all manifests of the token packages at the same time', async () => {
+    const packages = ['one', 'two', 'three'].map(name =>
+      path.join(projectDir, 'src', 'node_modules', name)
+    );
+    const source = packages.map((_, index) => `import './${index}.stylex';`).join('\n');
+    const waiting: Array<() => void> = [];
+
+    for (const directory of packages) {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(path.join(directory, 'package.json'), '{}');
+      writeFileSync(path.join(directory, 'tokens.stylex.js'), '');
+    }
+
+    const { options } = start();
+    const compiled = compileModule(
+      {
+        context: path.join(projectDir, 'src'),
+        resourcePath: path.join(projectDir, 'src', 'button.js'),
+        sourceMap: false,
+        addDependency: () => undefined,
+        getResolve: () => (directory: string, specifier: string) =>
+          specifier === './package.json' && packages.includes(directory)
+            ? new Promise<string>(resolve => {
+                waiting.push(() => {
+                  resolve(path.join(directory, specifier));
+                });
+              })
+            : Promise.resolve(
+                path.join(packages[Number(specifier.charAt(2))] ?? '', 'tokens.stylex.js')
+              ),
+      },
+      options,
+      `import * as stylex from '@stylexjs/stylex';\n${source}`
+    );
+
+    await vi.waitFor(() => {
+      expect(waiting).toHaveLength(packages.length);
+    });
+    waiting.forEach(answer => {
+      answer();
+    });
+    await expect(compiled).resolves.toHaveProperty('tokenFiles.length', packages.length);
+  });
+
   test('gives the source map only to a context that asks for it', async () => {
     const client = await run({ sourceMap: false });
     const server = await run({ sourceMap: true });

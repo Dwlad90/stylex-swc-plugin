@@ -34,12 +34,16 @@ const readableManifests = new Set<string>();
  * `package.json` in a nearer directory is seen when the module is compiled the next time.
  */
 async function watchPackages(loader: Context, files: readonly string[]): Promise<void> {
-  for (const manifest of new Set(files.flatMap(file => nearestPackageOf(file)?.manifest ?? []))) {
-    if (readableManifests.has(manifest) || (await canRead(loader, manifest))) {
-      readableManifests.add(manifest);
-      loader.addDependency(manifest);
-    }
-  }
+  const manifests = new Set(files.flatMap(file => nearestPackageOf(file)?.manifest ?? []));
+
+  await Promise.all(
+    Array.from(manifests, async manifest => {
+      if (readableManifests.has(manifest) || (await canRead(loader, manifest))) {
+        readableManifests.add(manifest);
+        loader.addDependency(manifest);
+      }
+    })
+  );
 }
 
 /**

@@ -68,7 +68,7 @@ const serializeLoaderOptions = (options: object): string => {
     // The loader makes each RegExp again from this form.
     return JSON.stringify(options, writeRegExpAsJson);
   } catch (error) {
-    // A circular reference and a BigInt are the two values that stop the write.
+    // For example, a circular reference, a BigInt or a value with too many levels.
     throw new Error(
       [
         `${PLUGIN_NAME}: the plugin options cannot be written as JSON,`,
@@ -240,11 +240,18 @@ function withStyleX(
   pluginOptions?: StyleXTurbopackOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {
   const options = pluginOptions ?? {};
-  const { cssExtraction = 'postcss', loaderOrder, rsOptions, stylexImports } = options;
+  const {
+    cssExtraction = 'postcss',
+    loaderOrder,
+    rsOptions,
+    stylexImports,
+    useCSSLayers,
+    extractionPackages,
+  } = options;
 
   assertOneOf('cssExtraction', cssExtraction, ['postcss', 'carrier']);
   assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
-  assertNoFunctions({ rsOptions, stylexImports });
+  assertNoFunctions({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
 
   if (cssExtraction === 'postcss') {
     return withPostcssSetup(options);

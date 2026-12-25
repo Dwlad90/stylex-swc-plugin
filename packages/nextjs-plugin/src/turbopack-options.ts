@@ -154,7 +154,10 @@ export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'miss
  * drops a function with no message.
  */
 export function assertNoFunctions(
-  options: Pick<StyleXTurbopackOptions, 'rsOptions' | 'stylexImports'>
+  options: Pick<
+    StyleXTurbopackOptions,
+    'extractionPackages' | 'rsOptions' | 'stylexImports' | 'useCSSLayers'
+  >
 ): void {
   // The loop goes through the values that it adds. A value can contain itself.
   const pending: Array<[name: string, value: unknown]> = Object.entries(options);

@@ -598,6 +598,9 @@ describe('loader options that JSON cannot hold', () => {
       ['rsOptions.env.tokens.color', { rsOptions: { env: { tokens: { color: () => 'red' } } } }],
       ['rsOptions.swcPlugins.0.1.visit', { rsOptions: { swcPlugins: [['a', { visit() {} }]] } }],
       ['stylexImports.1', { stylexImports: ['stylex', () => 'stylex'] }],
+      ['useCSSLayers', { useCSSLayers: () => true }],
+      ['useCSSLayers.prefix', { useCSSLayers: { prefix: () => 'app' } }],
+      ['extractionPackages.0', { extractionPackages: [() => 'design-system'] }],
     ])('refuses the function %s, and names it', (name, options) => {
       expect(() => withStyleX({ ...options, cssExtraction })).toThrow(
         `@stylexswc/nextjs-plugin/turbopack: ${name} is a function,`

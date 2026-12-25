@@ -50,6 +50,15 @@ export interface GraphRoots {
   readonly unusedGlobs: readonly string[];
 }
 
+/** Tells whether a path is a file, or a link to one. A link that goes in a circle is not. */
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Lists the files of a route directory whose name matches the pattern. */
 function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: RegExp): string[] {
   // Next.js uses `src/app` only if there is no `app`, and the same for `pages`.
@@ -67,7 +76,7 @@ function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: Reg
       .map(file => path.join(directory, file))
       // A directory can have such a name, for the route `/docs/next.js`. A link can go to a file
       // that is absent, and Next.js skips it too.
-      .filter(file => statSync(file, { throwIfNoEntry: false })?.isFile())
+      .filter(isFile)
   );
 }
 
@@ -128,11 +137,14 @@ function listExtractionRoots(projectDir: string, globs: readonly string[]): Glob
 
     return {
       glob,
+      // The library does not see a link to a file as a file, so it gives each entry, and
+      // the check is here. It still does not go into a directory that is a link.
       files: globSync(absolute, {
         absolute: true,
         followSymbolicLinks: false,
+        onlyFiles: false,
         ignore: [...ignore, toNegative(`${fixedDirectory(absolute)}/**/node_modules/**`)],
-      }),
+      }).filter(isFile),
     };
   });
 }

@@ -93,6 +93,16 @@ describe('the route files', () => {
     expect(list()).toEqual(['modules/real.js', 'pages/a.js']);
   });
 
+  // The system refuses such a link with an error that is not "no such file".
+  test.skipIf(process.platform === 'win32')('are not links that go in a circle', () => {
+    write('pages/a.js', 'app/layout.js');
+    symlinkSync('second.js', path.join(projectDir, 'pages', 'first.js'));
+    symlinkSync('first.js', path.join(projectDir, 'pages', 'second.js'));
+    symlinkSync('page.js', path.join(projectDir, 'app', 'page.js'));
+
+    expect(list({ extractionRoots: ['pages/*.js'] })).toEqual(['app/layout.js', 'pages/a.js']);
+  });
+
   test('are absent in an empty project', () => {
     write('package.json');
 
@@ -179,5 +189,27 @@ describe('the files of extractionRoots', () => {
     symlinkSync('../packages/ui', path.join(projectDir, 'node_modules', 'ui'));
 
     expect(list({ extractionRoots: ['node_modules/ui/*.js'] })).toEqual(['packages/ui/index.js']);
+  });
+
+  // A route file can be a link, and a root of a glob is not different.
+  test.skipIf(process.platform === 'win32')('can be links to a file', () => {
+    write('shared/real.js', 'modules/a.js', 'modules/dir.js/inner.js');
+    symlinkSync('../shared/real.js', path.join(projectDir, 'modules', 'link.js'));
+    symlinkSync('nothing.js', path.join(projectDir, 'modules', 'broken.js'));
+
+    const roots = listGraphRoots({
+      projectDir,
+      extractionRoots: ['modules/l*.js', 'modules/*.js'],
+    });
+
+    expect(list({ extractionRoots: ['modules/*.js'] })).toEqual(['modules/a.js', 'shared/real.js']);
+    expect(roots.unusedGlobs).toEqual([]);
+  });
+
+  test.skipIf(process.platform === 'win32')('do not come from a directory that is a link', () => {
+    write('shared/deep/a.js', 'modules/b.js');
+    symlinkSync('../shared', path.join(projectDir, 'modules', 'linked'));
+
+    expect(list({ extractionRoots: ['modules/**/*.js'] })).toEqual(['modules/b.js']);
   });
 });

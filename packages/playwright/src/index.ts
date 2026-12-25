@@ -151,16 +151,31 @@ export const test = base.extend<{
  */
 const EARLY_WEBKIT_CAPTURES = 2;
 
+/** A locator has no context. A JavaScript test has no type check. */
+const isPage = (value: unknown): value is Page =>
+  typeof value === 'object' &&
+  value !== null &&
+  'context' in value &&
+  typeof value.context === 'function';
+
 /**
  * The `expect` of Playwright, with a screenshot comparison that starts at the final picture.
- * The comparison is for a page, not for a locator, and has no `.not`.
+ * The comparison is for a page, not for a locator, and has no `.not`. As in Playwright, the
+ * name can be absent, and the options are then the first argument.
  */
 export const expect = baseExpect.extend({
   async toHaveScreenshot(
     page: Page,
-    name: string,
-    options?: PageAssertionsToHaveScreenshotOptions
+    nameOrOptions?: string | string[] | PageAssertionsToHaveScreenshotOptions,
+    optionsAfterName?: PageAssertionsToHaveScreenshotOptions
   ): Promise<MatcherReturnType> {
+    if (!isPage(page)) {
+      throw new TypeError('toHaveScreenshot needs a page, not a locator or a different value.');
+    }
+
+    const hasName = typeof nameOrOptions === 'string' || Array.isArray(nameOrOptions);
+    const options = hasName ? optionsAfterName : nameOrOptions;
+
     if (page.context().browser()?.browserType().name() === 'webkit') {
       for (let capture = 0; capture < EARLY_WEBKIT_CAPTURES; capture++) {
         await page.screenshot({
@@ -172,9 +187,13 @@ export const expect = baseExpect.extend({
       }
     }
 
-    // This throws if the picture is different, with the report of Playwright.
-    await baseExpect(page).toHaveScreenshot(name, options);
+    const comparison = baseExpect(page);
 
-    return { pass: true, message: () => `The page is equal to ${name}` };
+    // This throws if the picture is different, with the report of Playwright.
+    await (hasName
+      ? comparison.toHaveScreenshot(nameOrOptions, options)
+      : comparison.toHaveScreenshot(options));
+
+    return { pass: true, message: () => 'The page is equal to its visual snapshot' };
   },
 });

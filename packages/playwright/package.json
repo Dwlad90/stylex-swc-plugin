@@ -18,7 +18,7 @@
     "clean": "del-cli dist \"*.tsbuildinfo\"",
     "postbuild": "pnpm run check:artifacts",
     "prepublishOnly": "pnpm run build",
-    "test": "echo \"Error: no test specified\" && exit 0",
+    "test": "vitest run",
     "typecheck": "scripty --ts"
   },
   "config": {
@@ -29,7 +29,8 @@
   "devDependencies": {
     "@playwright/test": "catalog:testing",
     "@stylexswc/typescript-config": "catalog:internal",
-    "@types/node": "catalog:types"
+    "@types/node": "catalog:types",
+    "vitest": "catalog:testing"
   },
   "keywords": [
     "playwright"

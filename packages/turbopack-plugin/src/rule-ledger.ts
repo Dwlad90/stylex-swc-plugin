@@ -24,6 +24,7 @@ import {
   writeFileAtomic,
   writeGeneratedFile,
 } from './generated-files';
+import { isListOfNames } from './utils';
 
 const STAMP_NAME = 'stamp';
 
@@ -73,8 +74,9 @@ const isStoredEntry = (value: unknown): value is StoredEntry =>
   typeof value.wasOnDisk === 'boolean' &&
   'rules' in value &&
   Array.isArray(value.rules) &&
+  value.rules.every(Array.isArray) &&
   'tokenFiles' in value &&
-  Array.isArray(value.tokenFiles);
+  isListOfNames(value.tokenFiles);
 
 /** The directory of the project, which has the generated files. */
 export const projectDirOf = ({ changeStamp }: Pick<RuleLedger, 'changeStamp'>): string =>

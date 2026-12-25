@@ -11,6 +11,7 @@ import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { memoDirectory } from './compile-memo';
 import { readIfPresent } from './file-state';
 import { writeFileAtomic } from './generated-files';
+import { isListOfNames } from './utils';
 
 export interface SheetRecord {
   /** The absolute path of each module in the rules graph. */
@@ -24,9 +25,6 @@ export interface SheetRecord {
 
 const sheetRecordOf = (stateDir: string): string =>
   path.join(memoDirectory(stateDir), 'sheet.json');
-
-const isListOfNames = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every(name => typeof name === 'string');
 
 const isSheetRecord = (value: unknown): value is SheetRecord =>
   typeof value === 'object' &&

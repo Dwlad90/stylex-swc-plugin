@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test } from 'v
 import type { LoaderContext } from 'webpack';
 
 import carrierLoader from '../src/carrier-loader';
+import { rulesOfLedger } from '../src/ledger-rules';
 import { openLedger, readEntries } from '../src/rule-ledger';
 import stylexTurbopackLoader from '../src/turbopack-loader';
 import { loaderContext } from './loader-context';
@@ -578,17 +579,83 @@ describe('the stylesheet in dev', () => {
     expect(savedEntries().every(name => name.endsWith('.json'))).toBe(true);
   }, 30_000);
 
-  test.each(['{"file":', '{}', 'null'])(
-    'gives an error that names a damaged entry: %s',
-    async text => {
-      await load('a.js', styled(1));
+  test.each([
+    '{"file":',
+    '{}',
+    'null',
+    '[]',
+    '{"file":"/a.js","wasOnDisk":true,"rules":[42],"tokenFiles":[]}',
+    '{"file":"/a.js","wasOnDisk":true,"rules":[],"tokenFiles":[7]}',
+    '{"file":"/a.js","wasOnDisk":"yes","rules":[],"tokenFiles":[]}',
+  ])('gives an error that names a damaged entry: %s', async text => {
+    await load('a.js', styled(1));
 
-      const [name = ''] = savedEntries();
+    const [name = ''] = savedEntries();
 
-      writeFileSync(path.join(ledgerDirectory(), name), text);
-      await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
+    writeFileSync(path.join(ledgerDirectory(), name), text);
+    await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
+  });
+});
+
+describe('the rules of the ledger', () => {
+  /** Reads the rules as the loader of the carrier does, with the bytes that `bytesOf` gives. */
+  const readRules = (bytesOf: (text: Buffer) => Uint8Array = text => text) =>
+    rulesOfLedger(
+      loaderContext<Parameters<typeof rulesOfLedger>[0]>({
+        addDependency: () => undefined,
+        addMissingDependency: () => undefined,
+        sourceMap: false,
+        getResolve: () => resolve,
+        fs: {
+          readFile: (file: string, done: (error: Error | null, text?: Uint8Array) => void) => {
+            readFile(file, (error, text) => {
+              done(error, error ? undefined : bytesOf(text));
+            });
+          },
+        },
+      }),
+      loaderOptions()
+    );
+
+  // A build sorts the modules by path. Two token files can give one constant, and the
+  // two commands must then agree on the value.
+  test('are in the order of the paths of their modules, not of the names of the entries', async () => {
+    const names = Array.from({ length: 40 }, (_, index) => `m/${(index * 7) % 40}/a.js`);
+
+    for (const [index, name] of names.entries()) {
+      await load(name, styled(index + 1));
     }
-  );
+
+    const marks = (await readRules()).map(rules => marksIn(JSON.stringify(rules))[0]);
+    const sorted = names.map(name => path.join(projectDir, name)).sort();
+
+    expect(marks).toEqual(
+      sorted.map(
+        file => names.indexOf(path.relative(projectDir, file).replaceAll(path.sep, '/')) + 1
+      )
+    );
+  });
+
+  // The type of Turbopack permits each array of bytes, and only a `Buffer` is a text by itself.
+  test('have the variables of a token file that comes as plain bytes', async () => {
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+
+    const asBuffer = JSON.stringify(await readRules());
+    // A view into larger memory, as a pool gives.
+    const asView = JSON.stringify(
+      await readRules(text => {
+        const memory = new Uint8Array(text.length + 4).fill(120);
+
+        memory.set(text, 2);
+
+        return memory.subarray(2, 2 + text.length);
+      })
+    );
+
+    expect(asBuffer).toContain(':red');
+    expect(asView).toBe(asBuffer);
+  });
 });
 
 describe('a ledger that came with a copy of the project', () => {

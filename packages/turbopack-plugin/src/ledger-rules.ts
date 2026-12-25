@@ -27,6 +27,10 @@ export type LedgerContext = Pick<
   };
 };
 
+/** The text of the bytes, with no copy of them. */
+const textOf = (bytes: Uint8Array): string =>
+  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8');
+
 /**
  * Reads a file, or gives `undefined` if Turbopack finds no such file in its root. The
  * ledger can have a file from before `turbopack.root` changed.
@@ -45,7 +49,8 @@ async function readWatched(context: LedgerContext, file: string): Promise<string
       if (error && existsSync(file)) {
         reject(error);
       } else {
-        resolve(error ? undefined : String(text));
+        // Only a `Buffer` gives its text as a string, and the type permits each `Uint8Array`.
+        resolve(error || text === undefined ? undefined : textOf(text));
       }
     });
   });
@@ -287,5 +292,8 @@ export async function rulesOfLedger(
     return rulesOfLedger(context, loaderOptions);
   }
 
-  return Array.from(rulesByFile.values());
+  // In the order of the paths, as in a build. See `rulesOfGraph`.
+  return Array.from(rulesByFile.keys())
+    .sort()
+    .map(file => rulesByFile.get(file) ?? []);
 }

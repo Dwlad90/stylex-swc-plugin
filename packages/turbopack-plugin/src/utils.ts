@@ -44,6 +44,10 @@ export const compilerOptionsOf = (loaderOptions: CompileOptions): Partial<StyleX
   memoized(compilerOptions, loaderOptions, readCompilerOptions);
 
 /** The message of a value that was thrown. */
+/** Tells whether a value that was read from a file is a list of texts. */
+export const isListOfNames = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(name => typeof name === 'string');
+
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 

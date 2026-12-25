@@ -39,9 +39,9 @@ const request = (inputs: string, code: string): MemoRequest<string[]> => ({
   compile: vi.fn(() => resultOf(code)),
 });
 
-/** Saves the entry of the old source, and gives its path. */
+/** Saves the entry of the old source, which has eight megabytes of code, and gives its path. */
 async function saveOldEntry(): Promise<string> {
-  await memoizeCompile(request('old', 'old code'));
+  await memoizeCompile(request('old', 'a'.repeat(8 * 2 ** 20)));
 
   const [name = ''] = readdirSync(memoDirectory());
 
@@ -68,6 +68,27 @@ describe('a loader that waits for the lock of the compile memo', () => {
     await wait(200);
     expect(waiting.compile).not.toHaveBeenCalled();
     expect(readsOf(entry)).toBe(1);
+
+    rmSync(lock);
+    await expect(result).resolves.toHaveProperty('result.code', 'new code');
+    expect(waiting.compile).toHaveBeenCalledOnce();
+  });
+
+  // The search for the files is a message to Turbopack.
+  test('compares an entry of the same inputs one time, if a token file has a new name', async () => {
+    const entry = await saveOldEntry();
+    const lock = `${entry}.lock`;
+
+    writeFileSync(lock, String(process.pid));
+    vi.mocked(readFileSync).mockClear();
+
+    const dependenciesOf = vi.fn(() => Promise.resolve({ key: 'renamed', files: [] }));
+    const waiting = { ...request('old', 'new code'), dependenciesOf };
+    const result = memoizeCompile(waiting);
+
+    await wait(200);
+    expect(readsOf(entry)).toBe(1);
+    expect(dependenciesOf).toHaveBeenCalledOnce();
 
     rmSync(lock);
     await expect(result).resolves.toHaveProperty('result.code', 'new code');

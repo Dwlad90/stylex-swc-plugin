@@ -213,8 +213,8 @@ export async function memoizeCompile<Files>(
   const lock = `${file}.lock`;
   const inputs = hashOf(request.inputs);
 
-  // The version of an entry that other inputs made. A loader that waits for the lock reads
-  // such an entry one time, and not again at each poll.
+  // The version of an entry that is not for this request. A loader that waits for the lock
+  // compares such an entry one time, and not again at each poll.
   let staleVersion: string | undefined;
 
   const readResult = async (): Promise<MemoizedResult<Files> | undefined> => {
@@ -226,15 +226,17 @@ export async function memoizeCompile<Files>(
 
     const entry = readEntry(file);
 
-    if (entry?.inputs !== inputs) {
-      staleVersion = version;
+    if (entry?.inputs === inputs) {
+      const { key, files } = await dependenciesOf(entry.result);
 
-      return undefined;
+      if (entry.dependencies === key) {
+        return { result: entry.result, files };
+      }
     }
 
-    const { key, files } = await dependenciesOf(entry.result);
+    staleVersion = version;
 
-    return entry.dependencies === key ? { result: entry.result, files } : undefined;
+    return undefined;
   };
 
   for (;;) {

@@ -190,6 +190,81 @@ describe('the checks of the carrier setup', () => {
     expect(() => carrierConfig({ carrierCss: path.join(projectDir, 'carrier.css') })).not.toThrow();
   });
 
+  // The rule of the carrier would have the glob `*.{}`, which matches no file.
+  test('refuses a carrier stylesheet that has no extension, and names the path', () => {
+    writeFileSync(path.join(projectDir, 'carrier'), '');
+    mkdirSync(path.join(projectDir, 'styles.d'));
+    writeFileSync(path.join(projectDir, 'styles.d', 'sheet'), '');
+
+    expect(() => carrierConfig({ carrierCss: './carrier' })).toThrow(
+      `${path.join(projectDir, 'carrier')} has no extension`
+    );
+    // Only the name of the file counts.
+    expect(() => carrierConfig({ carrierCss: 'styles.d/sheet' })).toThrow(/has no extension/);
+  });
+
+  test.each([null, 5, ['carrier.css'], {}, ''])(
+    'refuses the value %o for the carrier stylesheet, with the name of the plugin',
+    carrierCss => {
+      // @ts-expect-error -- a JavaScript config has no type check.
+      expect(() => carrierConfig({ carrierCss })).toThrow(/@stylexswc\/nextjs-plugin.*carrierCss/);
+    }
+  );
+
+  test.each(['warning', 'Error', '', null, true, 0])(
+    'refuses the value %o for missingStyles, and names the two words',
+    missingStyles => {
+      // @ts-expect-error -- a JavaScript config has no type check.
+      expect(() => carrierConfig({ missingStyles })).toThrow(
+        /missingStyles must be 'error' or 'warn', but it is /
+      );
+    }
+  );
+
+  test.each(['error', 'warn', undefined] as const)(
+    'accepts %o for missingStyles',
+    missingStyles => {
+      expect(() => carrierConfig({ missingStyles })).not.toThrow();
+    }
+  );
+
+  test.each(['frist', 'First', null, 1])('refuses the unknown loader order %o', loaderOrder => {
+    // @ts-expect-error -- a JavaScript config has no type check.
+    expect(() => carrierConfig({ loaderOrder })).toThrow(
+      /loaderOrder must be 'first' or 'last', but it is /
+    );
+  });
+
+  // In `next start`, Next.js would get the function in the place of the config.
+  test.each([
+    PHASE_PRODUCTION_BUILD,
+    PHASE_DEVELOPMENT_SERVER,
+    PHASE_PRODUCTION_SERVER,
+    PHASE_TEST,
+  ])('refuses a config that is a function, before the phase %s is known', () => {
+    const asFunction = (() => ({})) as unknown as NextConfig;
+
+    expect(() => withStyleX({ cssExtraction: 'carrier' })(asFunction)).toThrow(
+      /give the Next\.js config as an object, not as a function/
+    );
+  });
+
+  // Next.js 15 accepts this value, which means no rule.
+  test.each([GLOB, CARRIER_GLOB])('adds its rule to the glob %s that has the value false', glob => {
+    const config = carrierConfig({}, { turbopack: { rules: { [glob]: JSON.parse('false') } } });
+
+    expect(itemsAt(config, glob)).toHaveLength(1);
+    expect(itemsAt(config, glob)[0]?.loaders).toHaveLength(1);
+  });
+
+  test('keeps the rules of the user that are next to a false value', () => {
+    const rules = { [GLOB]: [JSON.parse('false'), 'a', { loaders: ['b'] }] };
+    const [stylex, ...others] = itemsAt(carrierConfig({}, { turbopack: { rules } }), GLOB);
+
+    expect(stylex?.condition).toBeDefined();
+    expect(others).toEqual(['a', { loaders: ['b'] }]);
+  });
+
   // A JavaScript config has no type check. `@acme/ui` would become a list of letters.
   test.each(['extractionPackages', 'extractionRoots'])('refuses a text for %s', name => {
     expect(() => carrierConfig({ [name]: '@acme/ui' })).toThrow(

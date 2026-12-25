@@ -19,7 +19,12 @@ import type {
 } from 'next/dist/server/config-shared';
 
 import { checkStylesAfterCompile } from './missing-styles';
-import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
+import {
+  PLUGIN_NAME,
+  assertOneOf,
+  loadCarrierSetup,
+  resolveCarrierSetup,
+} from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
   CARRIER_SETUP_LOADERS,
@@ -141,13 +146,6 @@ function withCarrierSetup(
   nextConfig: NextConfig,
   phase: string
 ): NextConfig {
-  // A spread of a function gives an empty object, with no error.
-  if (typeof nextConfig === 'function') {
-    throw new TypeError(
-      `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
-    );
-  }
-
   const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
   const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
@@ -243,16 +241,27 @@ function withStyleX(
   const options = pluginOptions ?? {};
   const { cssExtraction = 'postcss' } = options;
 
+  assertOneOf('loaderOrder', options.loaderOrder, ['first', 'last']);
+
   switch (cssExtraction) {
     case 'postcss': {
       return withPostcssSetup(options);
     }
     case 'carrier': {
-      return (nextConfig = {}) =>
-        phase =>
+      return (nextConfig = {}) => {
+        // A spread of a function gives an empty object, with no error. In a phase that
+        // compiles nothing, Next.js would get the function in the place of the config.
+        if (typeof nextConfig === 'function') {
+          throw new TypeError(
+            `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
+          );
+        }
+
+        return phase =>
           PHASES_WITHOUT_COMPILE.has(phase)
             ? nextConfig
             : withCarrierSetup(options, nextConfig, phase);
+      };
     }
     default: {
       throw new Error(

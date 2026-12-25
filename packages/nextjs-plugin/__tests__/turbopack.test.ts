@@ -170,6 +170,21 @@ describe('loader options', () => {
 // Turbopack runs the loaders of one rule from right to left, the same as
 // webpack. The last place therefore runs first.
 describe('loaderOrder', () => {
+  // A wrong word would select the default with no message.
+  test.each(['frist', 'LAST', '', null, 0, ['last']])(
+    'refuses the unknown value %o',
+    loaderOrder => {
+      // @ts-expect-error -- a JavaScript config has no type check.
+      expect(() => buildRules({}, { loaderOrder })).toThrow(
+        /@stylexswc\/nextjs-plugin.*loaderOrder must be 'first' or 'last', but it is /
+      );
+    }
+  );
+
+  test('accepts an undefined value, which a shared config can have', () => {
+    expect(buildRules({}, { loaderOrder: undefined })).toEqual(buildRules());
+  });
+
   const userRule: TurbopackRuleConfigItem = { loaders: ['my-loader'] };
 
   test('puts the StyleX loader last by default, so that it runs first', () => {

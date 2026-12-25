@@ -2,6 +2,7 @@
 
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { inspect } from 'node:util';
 
 import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
@@ -135,9 +136,24 @@ function assertList(name: 'extractionPackages' | 'extractionRoots', value: unkno
   }
 }
 
+/** A wrong word, such as `'frist'`, would select the default with no message. */
+export function assertOneOf(
+  name: 'loaderOrder' | 'missingStyles',
+  value: unknown,
+  allowed: readonly string[]
+): void {
+  if (value !== undefined && !allowed.some(word => word === value)) {
+    const words = allowed.map(word => `'${word}'`).join(' or ');
+
+    throw new TypeError(`${PLUGIN_NAME}: ${name} must be ${words}, but it is ${inspect(value)}.`);
+  }
+}
+
 /** Stops with an error if the carrier setup cannot work here. */
 function assertCarrierSetup(options: StyleXTurbopackOptions): void {
   const { loaderOrder = 'first', extractionPackages, extractionRoots } = options;
+
+  assertOneOf('missingStyles', options.missingStyles, ['error', 'warn']);
 
   assertList('extractionPackages', extractionPackages);
   assertList('extractionRoots', extractionRoots);
@@ -174,6 +190,13 @@ function assertCarrierSetup(options: StyleXTurbopackOptions): void {
 
 /** The real path of the carrier stylesheet, which is the path that a loader gets. */
 function resolveCarrier(carrierCss: string | undefined): string {
+  // A JavaScript config can have `null` here.
+  if (carrierCss !== undefined && typeof carrierCss !== 'string') {
+    throw new TypeError(
+      `${PLUGIN_NAME}: carrierCss must be the path of a stylesheet, but it is ${inspect(carrierCss)}.`
+    );
+  }
+
   // The application can have its own copy of the package. Its import then gives
   // that copy, so the search starts in the project.
   const carrierPath =
@@ -184,6 +207,13 @@ function resolveCarrier(carrierCss: string | undefined): string {
   if (!statSync(carrierPath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(
       `${PLUGIN_NAME}: the carrierCss file ${carrierPath} does not exist. A relative path starts at the directory where you run Next.js.`
+    );
+  }
+
+  // The rule of the carrier selects its files by their extension.
+  if (path.extname(carrierPath) === '') {
+    throw new Error(
+      `${PLUGIN_NAME}: the carrierCss file ${carrierPath} has no extension. Give it one, such as .css, because a Turbopack rule finds a file by its extension.`
     );
   }
 

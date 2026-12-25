@@ -101,7 +101,8 @@ export function placeStyleXRule(
 ): Rules {
   const { [glob]: sameGlob, ...otherRules } = rules;
 
-  const userItems = sameGlob === undefined ? [] : [sameGlob].flat();
+  // The items keep their form. The value `false` is no rule, as in `toRuleItems`.
+  const userItems = sameGlob === undefined ? [] : [sameGlob].flat().filter(Boolean);
 
   // The plugin can run two times over the same config.
   if (userItems.map(toRuleItem).some(hasStyleXLoader)) {

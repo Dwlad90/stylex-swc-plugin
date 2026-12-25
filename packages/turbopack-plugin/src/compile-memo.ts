@@ -281,13 +281,15 @@ export interface CompiledRules {
 export function recordRules(stateDir: string, { file, rules }: CompiledRules): void {
   const directory = memoDirectory(stateDir);
 
-  mkdirSync(directory, { recursive: true });
-  writeEntry(path.join(directory, entryNameOf(file)), {
-    file,
-    // No hash is an empty text, so `memoizeCompile` does not use this entry.
-    inputs: '',
-    dependencies: '',
-    result: { code: '', metadata: { stylex: Array.from(rules) } },
+  ignoreDiskError(() => {
+    mkdirSync(directory, { recursive: true });
+    writeEntry(path.join(directory, entryNameOf(file)), {
+      file,
+      // No hash is an empty text, so `memoizeCompile` does not use this entry.
+      inputs: '',
+      dependencies: '',
+      result: { code: '', metadata: { stylex: Array.from(rules) } },
+    });
   });
 }
 

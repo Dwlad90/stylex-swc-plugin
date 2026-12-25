@@ -220,6 +220,17 @@ describe('a module that is compiled for a build', () => {
     expect(statSync(path.join(directory, name)).ino).not.toBe(ino);
   });
 
+  // The compile is good, and only the check for missing styles loses the module.
+  test('gives the result when the disk refuses the entry of a result that cannot be saved', async () => {
+    mkdirSync(path.join(projectDir, '.next'));
+    writeFileSync(path.join(projectDir, '.next', 'cache'), 'a file has the name of the directory');
+
+    const result = await run({ rsOptions: { propertyValidationMode: 'warn' } });
+
+    expect(result.metadata.stylex).toHaveLength(1);
+    expect(result.tokenFiles).toEqual([path.join(projectDir, 'src', 'tokens.stylex.js')]);
+  });
+
   describe('with a SWC plugin', () => {
     const swcPlugins: Array<[string, Record<string, unknown>]> = [['no-such-plugin', {}]];
 

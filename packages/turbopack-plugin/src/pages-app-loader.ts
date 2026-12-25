@@ -27,6 +27,8 @@ async function refreshStylesheets(): Promise<void> {
   // signal for that. The page usually connects in less than 100 ms. The other checks are
   // for a slow system. A page that connects after the last check can keep old styles.
   const pausesBeforeChecks = [100, 400, 1500];
+  /** The time that a replacement has to load, in ms. */
+  const loadLimit = 5000;
   const checkedTexts = new Map<string, string>();
 
   const rulesOf = (sheet: CSSStyleSheet): string =>
@@ -80,14 +82,28 @@ async function refreshStylesheets(): Promise<void> {
 
     // The old styles stay until the new ones are there, so the page does not flash.
     await new Promise<void>(resolve => {
-      replacement.addEventListener('load', () => {
-        link.remove();
-        resolve();
-      });
-      replacement.addEventListener('error', () => {
+      const giveUp = (): void => {
         replacement.remove();
         checkedTexts.delete(url.pathname);
         resolve();
+      };
+      // Turbopack can remove the replacement before it loads, and then no event comes. Without
+      // a limit, the later checks would not start.
+      const limit = setTimeout(giveUp, loadLimit);
+
+      replacement.addEventListener('load', () => {
+        clearTimeout(limit);
+
+        // The old link is the only one if the limit came first.
+        if (replacement.isConnected) {
+          link.remove();
+        }
+
+        resolve();
+      });
+      replacement.addEventListener('error', () => {
+        clearTimeout(limit);
+        giveUp();
       });
       link.after(replacement);
     });

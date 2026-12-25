@@ -42,8 +42,8 @@ interface Page {
   href?: string;
   /** Gives what the server has at each request, or throws if the server is not there. */
   answer: (request: number) => Answer;
-  /** Whether a replacement loads. */
-  loads?: boolean;
+  /** Whether a replacement loads. With `never`, the page gives no event for it. */
+  loads?: boolean | 'never';
 }
 
 /** Runs the added code in a page with one stylesheet, until the last check. */
@@ -79,8 +79,11 @@ async function open({ text, href = ORIGIN + PATH, answer, loads = true }: Page) 
     after(link: Link): void {
       links.splice(links.indexOf(this) + 1, 0, link);
       mostLinks = Math.max(mostLinks, links.length);
-      link.sheet = loads ? { cssRules: rulesIn(served) } : null;
-      setTimeout(() => link.listeners[loads ? 'load' : 'error']?.(), 50);
+      link.sheet = loads === true ? { cssRules: rulesIn(served) } : null;
+
+      if (loads !== 'never') {
+        setTimeout(() => link.listeners[loads ? 'load' : 'error']?.(), 50);
+      }
     }
 
     remove(): void {
@@ -111,6 +114,7 @@ async function open({ text, href = ORIGIN + PATH, answer, loads = true }: Page) 
     CSSStyleSheet: Sheet,
     URL,
     setTimeout,
+    clearTimeout,
     fetch: async () => {
       requests += 1;
 
@@ -188,6 +192,15 @@ describe('the code that the loader adds to `_app`', () => {
     expect(page.isFirstLink).toBe(true);
     expect(page.links).toHaveLength(1);
     expect(page.parses).toBe(3);
+  });
+
+  // Turbopack can remove the new link before it loads.
+  test('keeps the old stylesheet and checks again if the new one gives no event', async () => {
+    const page = await open({ text: 'a', answer: () => ({ text: 'b' }), loads: 'never' });
+
+    expect(page.isFirstLink).toBe(true);
+    expect(page.links).toHaveLength(1);
+    expect(page).toMatchObject({ requests: 3, parses: 3, mostLinks: 2 });
   });
 
   test.each<[string, string, Page['answer']]>([

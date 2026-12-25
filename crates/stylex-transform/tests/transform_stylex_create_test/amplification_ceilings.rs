@@ -421,7 +421,7 @@ fn a_refusal_arrives_before_the_array_is_built() {
 
   let body = "content: Array(100000000).fill(0).length,";
 
-  assert_does_not_build(body.len(), ARRAY_BYTES, || {
+  assert_does_not_build(body, ARRAY_BYTES, || {
     assert_refuses("", body, CANNOT_BOUND_ARRAY);
   });
 }

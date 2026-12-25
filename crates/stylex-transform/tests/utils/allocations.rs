@@ -77,16 +77,17 @@ fn largest_block_of<T>(work: impl FnOnce() -> T) -> (T, usize) {
 ///
 /// The limit is a quarter, so that a value that is built in part also fails.
 ///
-/// `work` must copy its input, which has `input_bytes`. Without a block of that size, the
-/// record did not see the work, and the assertion would prove nothing.
+/// `work` must copy `input`. Without a block of that size, the record did not see the
+/// work, and the assertion would prove nothing.
 #[track_caller]
 pub(crate) fn assert_does_not_build<T>(
-  input_bytes: usize,
+  input: &str,
   value_bytes: usize,
   work: impl FnOnce() -> T,
 ) -> T {
   let (answer, largest) = largest_block_of(work);
   let limit = value_bytes / 4;
+  let input_bytes = input.len();
 
   assert!(
     largest >= input_bytes,
@@ -104,13 +105,13 @@ pub(crate) fn assert_does_not_build<T>(
 #[test]
 #[should_panic(expected = "expected no value of 1000 bytes")]
 fn a_value_that_is_built_fails_the_assertion() {
-  assert_does_not_build(10, 1_000, || black_box(vec![1_u8; 1_000]));
+  assert_does_not_build("ten bytes.", 1_000, || black_box(vec![1_u8; 1_000]));
 }
 
 #[test]
 #[should_panic(expected = "expected a copy of the input of 10 bytes")]
 fn work_that_the_record_does_not_see_fails_the_assertion() {
-  assert_does_not_build(10, 1_000, || ());
+  assert_does_not_build("ten bytes.", 1_000, || ());
 }
 
 #[test]

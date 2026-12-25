@@ -204,6 +204,15 @@ function writeEntry(file: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
   );
 }
 
+/** The version of an entry, or `undefined` if there is none or the disk refuses the question. */
+function entryVersionOf(file: string): string | undefined {
+  try {
+    return fileStateOf(file)?.version;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Gives the saved result of a compile, or compiles and saves the result. */
 export async function memoizeCompile<Files>(
   request: MemoRequest<Files>
@@ -214,10 +223,22 @@ export async function memoizeCompile<Files>(
   const lock = `${file}.lock`;
   const inputs = hashOf(request.inputs);
 
+  // The version of an entry that other inputs made. A loader that waits for the lock reads
+  // such an entry one time, and not again at each poll.
+  let staleVersion: string | undefined;
+
   const readResult = async (): Promise<MemoizedResult<Files> | undefined> => {
+    const version = entryVersionOf(file);
+
+    if (version === undefined || version === staleVersion) {
+      return undefined;
+    }
+
     const entry = readEntry(file);
 
     if (entry?.inputs !== inputs) {
+      staleVersion = version;
+
       return undefined;
     }
 

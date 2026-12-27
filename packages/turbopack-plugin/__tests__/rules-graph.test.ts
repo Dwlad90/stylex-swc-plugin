@@ -78,6 +78,27 @@ describe('the rules graph', () => {
     expect(modules).toBe(3);
   });
 
+  // Turbopack takes the TypeScript file, and the code has the variables of the other one.
+  test('has the rules of both token files with one name', async () => {
+    const { marks } = await collect(
+      {
+        'page.js': "import './t.stylex'; import './plain';",
+        't.stylex.ts': styled(1),
+        't.stylex.js': styled(2),
+        'plain.ts': styled(3),
+        'plain.js': styled(4),
+      },
+      {
+        resolve: (from, specifier) =>
+          specifier.startsWith('.')
+            ? path.join(from, `${specifier}.ts`)
+            : Promise.reject(new Error('Not found')),
+      }
+    );
+
+    expect(marks).toEqual([1, 2, 3]);
+  });
+
   // Turbopack does not see the reads, so an edit of each file must run the loader again.
   test('watches each module, also one with no StyleX and no import', async () => {
     const { dependencies } = await collect({

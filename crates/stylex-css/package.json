@@ -33,7 +33,6 @@
   },
   "devDependencies": {
     "@stylexswc/constants": "catalog:internal",
-    "@stylexswc/css-parser": "catalog:internal",
     "@stylexswc/enums": "catalog:internal",
     "@stylexswc/macros": "catalog:internal",
     "@stylexswc/postcss-value-parser": "catalog:internal",

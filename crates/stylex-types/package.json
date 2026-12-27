@@ -32,8 +32,6 @@
     }
   },
   "devDependencies": {
-    "@stylexswc/macros": "catalog:internal",
-    "@stylexswc/regex": "catalog:internal",
     "@stylexswc/structures": "catalog:internal",
     "@stylexswc/utils": "catalog:internal",
     "@taplo/cli": "catalog:tooling",

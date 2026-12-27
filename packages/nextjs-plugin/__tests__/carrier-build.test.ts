@@ -16,6 +16,13 @@ const LOG_SIDE_EFFECT = [
   "appendFileSync('side-effects.log', `${process.argv[1]}\\n`);",
 ].join('\n');
 
+/** A token file with one variable, `ink`. */
+const variables = (name: string, blue: number): string =>
+  [
+    "import * as stylex from '@stylexjs/stylex';",
+    `export const ${name} = stylex.defineVars({ ink: 'rgb(1, 1, ${blue})' });`,
+  ].join('\n');
+
 /** The script of a process that runs loaders has this text. */
 const LOADER_PROCESS = 'webpack-loaders';
 
@@ -32,6 +39,8 @@ describe('a build with the carrier setup', () => {
         ...BASE,
         'app/page.js': [
           "import { tokens } from '../modules/tokens.stylex';",
+          "import { pair } from '../modules/pair.stylex';",
+          "import { named } from '../modules/named.stylex.js';",
           "import Client from '../modules/client';",
           styled(101, [
             '../modules/shared',
@@ -44,7 +53,9 @@ describe('a build with the carrier setup', () => {
             '../modules/data.json',
             '../modules/icon.svg',
           ]),
-          'export const themed = stylex.create({ root: { color: tokens.ink } });',
+          'export const themed = stylex.create({',
+          '  root: { color: tokens.ink, backgroundColor: pair.ink, fill: named.ink },',
+          '});',
           'export const element = <Client {...stylex.props(themed.root)} />;',
         ].join('\n'),
         'app/nested/[id]/page.tsx': styled(102, ['../../../modules/shared']),
@@ -69,6 +80,11 @@ describe('a build with the carrier setup', () => {
           "import { load } from '../../modules/after-lazy';\nexport default function P() { return String(load); }",
         'modules/tokens.stylex.js':
           "import * as stylex from '@stylexjs/stylex';\nexport const tokens = stylex.defineVars({ ink: 'rgb(1, 2, 3)' });",
+        // Turbopack and the compiler do not take the same one of each two.
+        'modules/pair.stylex.js': variables('pair', 7),
+        'modules/pair.stylex.ts': variables('pair', 8),
+        'modules/named.stylex.js': variables('named', 9),
+        'modules/named.stylex.ts': variables('named', 10),
         'modules/data.json': '{ "a": 1 }',
         'modules/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
       },
@@ -98,6 +114,13 @@ describe('a build with the carrier setup', () => {
   // Turbopack drops the import of a token file from the compiled code.
   test('has the values of a token file that only stylex.create uses', () => {
     expect(css).toMatch(/--\w+:\s*(?:#010203|rgb\(1,\s*2,\s*3\))/);
+  });
+
+  test('has a value for each variable that a rule uses', () => {
+    const used = Array.from(css.matchAll(/var\((--\w+)/g), ([, name]) => name);
+
+    expect(used).toHaveLength(3);
+    for (const name of used) expect(css).toMatch(new RegExp(`${name}:`));
   });
 
   test('runs no code of the user in a loader process', () => {

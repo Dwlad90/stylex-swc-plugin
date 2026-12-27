@@ -148,19 +148,22 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
 fn resolve_file_path_rejects_source_path_without_parent() {
   let root = fixture_root("application-pnpm");
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let aliases = Aliases::default();
 
-  let err = resolve_file_path(
-    "stylex-lib-dist-main",
-    "/",
-    root.to_str().unwrap(),
-    &aliases,
-    None,
-    &mut package_json_seen,
-  )
-  .unwrap_err();
+  let alias = ("stylex-*".to_string(), vec!["./no-such-file-*".to_string()]);
 
-  assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+  for aliases in [Aliases::default(), Aliases::from_iter([alias])] {
+    let err = resolve_file_path(
+      "stylex-lib-dist-main",
+      "/",
+      root.to_str().unwrap(),
+      &aliases,
+      None,
+      &mut package_json_seen,
+    )
+    .unwrap_err();
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+  }
 }
 
 /// If resolution fails from the source directory, resolver should retry from
@@ -302,7 +305,10 @@ fn try_resolve_as_module_returns_none_for_non_utf8_path() {
 
   let invalid = Path::new(OsStr::from_bytes(b"\xff"));
 
-  assert!(super::try_resolve_as_module(invalid, &fixture_root("application-pnpm")).is_none());
+  assert!(
+    super::try_resolve_as_module(&super::RESOLVER, invalid, &fixture_root("application-pnpm"))
+      .is_none()
+  );
 }
 
 /// No-op `log` sink whose only purpose is to let `debug!` calls fire so their

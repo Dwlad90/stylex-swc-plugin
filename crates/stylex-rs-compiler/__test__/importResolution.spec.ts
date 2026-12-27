@@ -35,6 +35,9 @@ beforeAll(() => {
   for (const extension of ['ts', 'tsx', 'jsx']) {
     writeFile(`typed/t.stylex.${extension}`);
   }
+
+  writeFile('node_modules/pkg/package.json', JSON.stringify({ name: 'pkg', version: '1.0.0' }));
+  writeFile('node_modules/pkg/t.stylex.ts');
 });
 
 afterAll(() => {
@@ -123,5 +126,35 @@ describe('an import with no code extension', () => {
       expect(ours).toEqual(reference);
       expect(ours).toEqual(expected);
     }
+  });
+});
+
+describe('an alias to a relative path or to a package', () => {
+  test.each<{ name: string; aliases: Aliases; file: string }>([
+    {
+      name: 'an alias that has an extension',
+      aliases: { '@/t.stylex.js': ['./typed/t.stylex.ts'] },
+      file: 'typed/t.stylex.ts',
+    },
+    {
+      name: 'a second alias with an earlier extension',
+      aliases: { '@/*': ['./typed/*'], '@/t*': ['./c/t*'] },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'a package before an alias with an earlier extension',
+      aliases: { '@/*': ['pkg/*'], '@/t*': ['./c/t*'] },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'a target that has its extension, before a package',
+      aliases: { '@/*': ['pkg/*'], '@/t*': ['./typed/t.stylex.tsx'] },
+      file: 'typed/t.stylex.tsx',
+    },
+  ])('takes the file of $name', ({ aliases, file }) => {
+    const { ours, babel: reference } = rulesOf('@/t.stylex', aliases);
+
+    expect(ours).toEqual(reference);
+    expect(ours).toEqual(rulesOfFile(file));
   });
 });

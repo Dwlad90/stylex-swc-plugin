@@ -28,8 +28,8 @@ fn temp_dir() -> PathBuf {
 }
 
 /// Writes `files` into a new project, and gives the path in the project of the file that
-/// `import_path` finds from `page.js`. An alias target starts at the project directory, or
-/// it is a `/ROOT/` path.
+/// `import_path` finds from `page.js`. An alias target starts at the project directory,
+/// or it is a `/ROOT/` path, a relative path, or the package `pkg`.
 fn resolve_in_project(
   files: &[&str],
   import_path: &str,
@@ -48,9 +48,15 @@ fn resolve_in_project(
     .map(|(alias, targets)| {
       let targets = targets
         .iter()
-        .map(|target| match target.starts_with("/ROOT/") {
-          true => target.to_string(),
-          false => format!("{}/{target}", root.display()),
+        .map(|target| {
+          let is_complete = ["/ROOT/", "./", "pkg/"]
+            .iter()
+            .any(|start| target.starts_with(start));
+
+          match is_complete {
+            true => target.to_string(),
+            false => format!("{}/{target}", root.display()),
+          }
         })
         .collect();
 
@@ -326,4 +332,108 @@ fn refuses_a_file_that_is_not_the_same_module() {
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     assert!(error.to_string().ends_with(import_path), "{error}");
   }
+}
+
+/// The import has no extension, but the alias has one.
+#[test]
+fn finds_an_alias_that_has_an_extension() {
+  for target in [
+    "t.stylex.ts",
+    "./t.stylex.ts",
+    "/ROOT/t.stylex",
+    "pkg/t.stylex.ts",
+  ] {
+    let resolved = resolve_in_project(
+      &["t.stylex.ts", "node_modules/pkg/t.stylex.ts"],
+      "@/colors.stylex",
+      &[("@/colors.stylex.js", &[target])],
+    )
+    .unwrap();
+
+    assert!(
+      resolved.ends_with("t.stylex.ts"),
+      "{target} gives {resolved}"
+    );
+  }
+}
+
+/// For a relative path or a package, one extension is tried with all aliases before the
+/// next extension. A path that starts at the root has all its extensions first.
+#[test]
+fn tries_one_extension_with_all_aliases_that_go_through_the_module_resolver() {
+  for (first, second, expected) in [
+    ("./a/*", "./b/*", "b/t.stylex.js"),
+    ("pkg/*", "./b/*", "b/t.stylex.js"),
+    ("./a/*", "pkg/*", "node_modules/pkg/t.stylex.js"),
+    ("a/*", "./b/*", "a/t.stylex.ts"),
+    ("/ROOT/a/*", "./b/*", "a/t.stylex.ts"),
+  ] {
+    let package_file = match first {
+      "pkg/*" => "node_modules/pkg/t.stylex.ts",
+      _ => "node_modules/pkg/t.stylex.js",
+    };
+
+    assert_eq!(
+      resolve_in_project(
+        &["a/t.stylex.ts", "b/t.stylex.js", package_file],
+        "@/t.stylex",
+        &[("@/*", &[first]), ("@/t*", &[&second.replace('*', "t*")])]
+      )
+      .unwrap(),
+      expected,
+      "{first} and then {second}"
+    );
+  }
+}
+
+/// Only this compiler reads a Markdown file, so it is the last answer.
+#[test]
+fn tries_all_aliases_before_a_markdown_file() {
+  let aliases: [(&str, &[&str]); 1] = [("@/*", &["a/*", "b/*"])];
+
+  for (files, expected) in [
+    (&["a/t.stylex.md", "b/t.stylex.js"][..], "b/t.stylex.js"),
+    (&["a/t.stylex.mdx"], "a/t.stylex.mdx"),
+  ] {
+    assert_eq!(
+      resolve_in_project(files, "@/t.stylex", &aliases).unwrap(),
+      expected
+    );
+  }
+}
+
+/// Babel looks for the package first. Here the alias of the user wins, as in a bundler.
+#[test]
+fn tries_an_alias_before_a_package() {
+  assert_eq!(
+    resolve_in_project(
+      &["a/t.stylex.ts", "node_modules/pkg/t.stylex.js"],
+      "pkg/t.stylex",
+      &[("pkg/*", &["./a/*"])]
+    )
+    .unwrap(),
+    "a/t.stylex.ts"
+  );
+}
+
+/// An import that starts at the root can be a file, and then no alias has an effect.
+#[test]
+fn tries_a_path_from_the_root_before_the_aliases() {
+  let directory = temp_dir().canonicalize().unwrap();
+  let file = directory.join("t.stylex.ts");
+  fs::write(&file, "").unwrap();
+
+  let resolved = resolve_file_path(
+    directory.join("t.stylex").to_str().unwrap(),
+    directory.join("page.js").to_str().unwrap(),
+    directory.to_str().unwrap(),
+    &[("/*".to_string(), vec!["./other/*".to_string()])]
+      .into_iter()
+      .collect(),
+    None,
+    &mut FxHashMap::<String, PackageJsonExtended>::default(),
+  );
+
+  fs::remove_dir_all(&directory).unwrap();
+  assert_eq!(resolved.unwrap(), file);
 }

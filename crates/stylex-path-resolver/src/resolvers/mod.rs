@@ -244,6 +244,16 @@ static RESOLVER: Lazy<Resolver> = Lazy::new(|| {
   Resolver::new(options)
 });
 
+/// Resolves a path only as it is written, as `import-meta-resolve` does. It adds no
+/// extension, because the order in which `resolve_through_aliases` adds them decides
+/// between two files.
+static EXACT_RESOLVER: Lazy<Resolver> = Lazy::new(|| {
+  RESOLVER.clone_with_options(ResolveOptions {
+    extensions: vec![],
+    ..RESOLVER.options().clone()
+  })
+});
+
 pub(crate) fn file_not_found_error(import_path: &str) -> std::io::Error {
   std::io::Error::new(
     std::io::ErrorKind::NotFound,
@@ -278,6 +288,11 @@ pub fn resolve_file_path(
   root_dir: Option<&str>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> std::io::Result<PathBuf> {
+  if let Some(path) = resolve_through_aliases(import_path_str, source_file_path, aliases, root_dir)
+  {
+    return Ok(path);
+  }
+
   let mut resolve = |import_path: &str| {
     resolve_exact_file_path(
       import_path,
@@ -290,25 +305,78 @@ pub fn resolve_file_path(
   };
 
   resolve(import_path_str).or_else(|error| {
+    // The first attempt already tried each extension with such an import.
+    if import_path_str.starts_with('.') && split_code_extension(import_path_str).is_none() {
+      return Err(error);
+    }
+
     paths_with_other_extension(import_path_str)
       .find_map(|path| resolve(&path).ok())
       .ok_or(error)
   })
 }
 
-/// Gives the path with each other code extension, or nothing if the path does not end
-/// with a code extension.
-fn paths_with_other_extension(path: &str) -> impl Iterator<Item = String> {
+/// Finds the file of an import that agrees with an alias.
+///
+/// The order is important, because the path of the file is in the hash of each variable
+/// name. `@stylexjs/babel-plugin` tries all aliases with the import as it is written, then
+/// all aliases with the import and `.js`, and so on. Thus an alias can also have an
+/// extension that the import does not have.
+///
+/// One difference is deliberate: Babel looks for a package of that name before the aliases.
+// JS-parity: `filePathResolver`.
+fn resolve_through_aliases(
+  import_path_str: &str,
+  source_file_path: &str,
+  aliases: &Aliases,
+  root_dir: Option<&str>,
+) -> Option<PathBuf> {
+  if aliases.is_empty() || import_path_str.starts_with('.') {
+    return None;
+  }
+
+  let root_dir = root_dir.map(Path::new);
+  let source_file_dir = Path::new(source_file_path).parent()?;
+  // The first path is the import itself. It can name a file only if it is absolute.
+  let first_path = usize::from(!import_path_str.starts_with('/'));
+
+  std::iter::once(import_path_str.to_string())
+    .chain(paths_with_other_extension(import_path_str))
+    .flat_map(|import_path| {
+      possible_aliased_paths(&import_path, aliases)
+        .into_iter()
+        .skip(first_path)
+    })
+    .find_map(|path| {
+      try_resolve_aliased_path(&path, root_dir)
+        // Babel does not know these files, so each alias goes before them.
+        .filter(|file| !is_markdown(file))
+        .or_else(|| try_resolve_as_module(&EXACT_RESOLVER, &path, source_file_dir))
+    })
+}
+
+fn is_markdown(path: &Path) -> bool {
+  path
+    .extension()
+    .is_some_and(|extension| extension == "md" || extension == "mdx")
+}
+
+/// Splits a path that ends with a code extension into its two parts.
+fn split_code_extension(path: &str) -> Option<(&str, &'static str)> {
   CODE_EXTENSIONS
     .iter()
-    .find_map(|extension| Some((path.strip_suffix(extension)?, extension)))
-    .into_iter()
-    .flat_map(|(stem, extension)| {
-      CODE_EXTENSIONS
-        .iter()
-        .filter(move |other| *other != extension)
-        .map(move |other| format!("{stem}{other}"))
-    })
+    .find_map(|extension| Some((path.strip_suffix(extension)?, *extension)))
+}
+
+/// Gives the path with each other code extension. If the path has no code extension, each
+/// one is added to it.
+fn paths_with_other_extension(path: &str) -> impl Iterator<Item = String> {
+  let (stem, current) = split_code_extension(path).unwrap_or((path, ""));
+
+  CODE_EXTENSIONS
+    .iter()
+    .filter(move |other| **other != current)
+    .map(move |other| format!("{stem}{other}"))
 }
 
 /// Resolves an import path as it is written, consulting aliases, package.json,
@@ -400,11 +468,11 @@ fn resolve_exact_file_path(
       return Ok(resolved);
     }
 
-    if let Some(resolved) = try_resolve_as_module(aliased_path, source_file_dir) {
+    if let Some(resolved) = try_resolve_as_module(&RESOLVER, aliased_path, source_file_dir) {
       return Ok(resolved);
     }
 
-    if let Some(resolved) = try_resolve_as_module(aliased_path, root_path) {
+    if let Some(resolved) = try_resolve_as_module(&RESOLVER, aliased_path, root_path) {
       return Ok(resolved);
     }
   }
@@ -561,9 +629,13 @@ fn try_resolve_pnpm_path(resolved_path: &Path) -> PathBuf {
   resolved_path.to_path_buf()
 }
 
-fn try_resolve_as_module(import_path: &Path, base_dir: &Path) -> Option<PathBuf> {
+fn try_resolve_as_module(
+  resolver: &Resolver,
+  import_path: &Path,
+  base_dir: &Path,
+) -> Option<PathBuf> {
   let import_path = import_path.to_str()?;
-  RESOLVER
+  resolver
     .resolve(base_dir, import_path)
     .ok()
     .map(|resolution| try_resolve_pnpm_path(&resolution.full_path()).clean())

@@ -2037,9 +2037,6 @@ importers:
       '@stylexswc/constants':
         specifier: catalog:internal
         version: link:../stylex-constants
-      '@stylexswc/css-parser':
-        specifier: catalog:internal
-        version: link:../stylex-css-parser
       '@stylexswc/enums':
         specifier: catalog:internal
         version: link:../stylex-enums
@@ -2536,12 +2533,6 @@ importers:
 
   crates/stylex-types:
     devDependencies:
-      '@stylexswc/macros':
-        specifier: catalog:internal
-        version: link:../stylex-macros
-      '@stylexswc/regex':
-        specifier: catalog:internal
-        version: link:../stylex-regex
       '@stylexswc/structures':
         specifier: catalog:internal
         version: link:../stylex-structures

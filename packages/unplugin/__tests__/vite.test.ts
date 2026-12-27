@@ -1,65 +1,25 @@
-import { once } from 'node:events';
 import { promises } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { createServer as createHttpServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { build, createServer } from 'vite';
-import type { HotPayload, Plugin, PluginOption } from 'vite';
+import type { Plugin, PluginOption } from 'vite';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
 import stylexSwc from '../src/vite';
+import {
+  NO_FILE_EVENTS,
+  buildFixtureHtml,
+  placeholder,
+  removeFixtureRoots,
+  settle,
+  stylexRuntimeStub,
+  waitUntilSteady,
+  writeFixtureRoot,
+} from './viteFixtures';
 
-const roots: string[] = [];
-const placeholder = '/* @stylex-placeholder */';
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
-});
-
-// Stands in for the runtime so the fixtures never need the real package
-// installed; the compiler only cares that the import resolves.
-const stylexRuntimeStub = {
-  name: 'stylex-runtime-stub',
-  resolveId(id) {
-    return id === '@stylexjs/stylex' ? '\0stylex-runtime-stub' : null;
-  },
-  load(id) {
-    return id === '\0stylex-runtime-stub' ? 'export const create = value => value;' : null;
-  },
-} satisfies Plugin;
-
-/**
- * Turns Vite's file watcher off, which every dev-server fixture below passes.
- *
- * A fixture writes its files and starts a server on the same directory a
- * moment later. The operating system can report those writes to the fresh
- * watcher, and the plugin then runs a hot update nobody asked for: under load
- * that update lands inside the test and transforms the stylesheet a second
- * time. Without a watcher the only events are the ones a test emits itself,
- * which is what these tests mean to measure.
- */
-const NO_FILE_EVENTS = null;
-
-// Each fixture gets its own root so the temp directories cannot collide, and
-// every root is registered for the afterEach cleanup.
-async function writeFixtureRoot(prefix: string, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(process.cwd(), prefix));
-  roots.push(root);
-
-  await Promise.all([
-    writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module' })),
-    ...Object.entries(files).map(async ([file, source]) => {
-      const filePath = path.join(root, file);
-      await mkdir(path.dirname(filePath), { recursive: true });
-      await writeFile(filePath, source);
-    }),
-  ]);
-
-  return root;
-}
+afterEach(removeFixtureRoots);
 
 async function transformFixture(
   files: Record<string, string>,
@@ -105,9 +65,6 @@ export const styles = stylex.create({
   root: { color: 'red' },
 });
 `;
-
-const buildFixtureHtml =
-  '<!doctype html><html><head></head><body><script type="module" src="/main.js"></script></body></html>\n';
 
 // One document pulling in one StyleX module is all either host below needs to
 // reach the link injection.
@@ -388,58 +345,6 @@ const eatBuildPlaceholder: Plugin = {
   },
 };
 
-// Comfortably past the plugin's 50ms debounce, and past the retry that follows
-// a refresh whose update could not be sent.
-async function settle(): Promise<void> {
-  await new Promise(resolve => {
-    setTimeout(resolve, 200);
-  });
-}
-
-/**
- * Waits until a count of work the dev server did is above zero and stops
- * moving.
- *
- * A refresh is debounced, and it arms another one when rules arrive while it
- * runs or when its update could not be sent, so the work does not all land
- * inside one fixed pause. Under load a pause expires between two steps of that
- * chain, and the caller then measures the machine instead of the behaviour.
- * Two quiet windows in a row say the chain has ended.
- *
- * Two is enough only because a window is longer than a step of the chain:
- * `settle` waits 200 ms and the re-arm in `src/index.ts` fires at 50 ms, so a
- * chain still running cannot stay quiet across one window, let alone two. Move
- * either number towards the other and this needs more windows, or a longer one.
- */
-async function waitUntilSteady(count: () => number, work: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  let previous = -1;
-
-  for (let steady = 0; steady < 2;) {
-    if (Date.now() >= deadline) {
-      // Returning here would compare whatever counts happened to be current,
-      // so the test could pass on a server that never settles. The two cases
-      // read the same from the count alone, so the message tells them apart.
-      const total = count();
-
-      throw new Error(
-        total === 0
-          ? `The dev server did not start ${work} within 10s.`
-          : `The dev server did not stop ${work} within 10s. Count: ${total}.`
-      );
-    }
-
-    await settle();
-
-    const current = count();
-
-    // Zero is work that has not started, not work that has ended, and two
-    // quiet windows over it would read as settled.
-    steady = current > 0 && current === previous ? steady + 1 : 0;
-    previous = current;
-  }
-}
-
 // The dev server every placeholder refresh test runs against. Request
 // pre-transform is off so each test decides exactly when a module is
 // transformed, which is what the refresh behaviour turns on.
@@ -460,123 +365,6 @@ async function createPlaceholderDevServer(prefix: string) {
     root,
     server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
   });
-}
-
-// Stands in for a compile-time macro. StyleX cannot read `brand()`, so a module
-// that has it compiles only after this plugin.
-const expandBrandMacro: Plugin = {
-  name: 'expand-brand-macro',
-  enforce: 'pre',
-  transform(code) {
-    return code.includes('brand(') ? code.replaceAll(/brand\(('[^']+')\)/g, '$1') : null;
-  },
-};
-
-const macroSource = (...colors: string[]): string => `import * as stylex from '@stylexjs/stylex';
-
-export const styles = stylex.create({
-${colors.map((color, index) => `  s${index}: { color: brand('${color}') },`).join('\n')}
-});
-`;
-
-interface MacroEdit {
-  errors: HotPayload[];
-  servedCss: string;
-  updatedPaths: string[];
-}
-
-// Serves a module and edits it as an editor does. After the first message from
-// the dev server it fetches only the stylesheet, because a page reload can ask
-// for the stylesheet before the module. Reports what the browser got.
-async function editMacroModule(
-  before: string,
-  after: string,
-  {
-    options = {},
-    ssr = false,
-    truncateFirst = false,
-    url = '/main.js',
-  }: {
-    options?: UnpluginStylexRSOptions;
-    ssr?: boolean;
-    truncateFirst?: boolean;
-    url?: string;
-  } = {}
-): Promise<MacroEdit> {
-  const root = await writeFixtureRoot('.stylex-vite-hot-macro-', {
-    'index.html': buildFixtureHtml,
-    'main.js': before,
-    'global.css': `${placeholder}\n`,
-  });
-  const server = await createServer({
-    configFile: false,
-    logLevel: 'silent',
-    optimizeDeps: { noDiscovery: true },
-    plugins: [
-      expandBrandMacro,
-      stylexRuntimeStub,
-      stylexSwc({
-        rsOptions: { dev: true, unstable_moduleResolution: { type: 'commonJS' } },
-        ...options,
-      }),
-    ],
-    root,
-    server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
-  });
-  const http = createHttpServer(server.middlewares);
-  // The plugin keeps a reference to `send`, so the spy must come first.
-  const send = vi.spyOn(server.ws, 'send');
-
-  try {
-    http.listen(0, '127.0.0.1');
-    await once(http, 'listening');
-
-    const { port } = http.address() as AddressInfo;
-    const cssPath = options.useCssPlaceholder ? '/global.css' : '/stylex.css';
-
-    await server.environments[ssr ? 'ssr' : 'client'].transformRequest(url);
-    await server.transformRequest('/global.css');
-    await server.transformIndexHtml('/index.html', buildFixtureHtml);
-    // The first refresh must end before the edit. The count can stay at zero,
-    // because only one of the two CSS modes has such a refresh.
-    await waitUntilSteady(() => send.mock.calls.length + 1, 'sending the first refresh');
-    send.mockClear();
-
-    const file = path.join(root, 'main.js');
-
-    // Some editors make the file empty before they write it, and the watcher
-    // can report the empty file.
-    if (truncateFirst) {
-      await writeFile(file, '');
-      server.watcher.emit('change', file);
-      await new Promise(resolve => {
-        setTimeout(resolve, 2);
-      });
-      await writeFile(file, after);
-    } else {
-      await writeFile(file, after);
-      server.watcher.emit('change', file);
-    }
-
-    await vi.waitFor(() => expect(send).toHaveBeenCalled(), 5000);
-
-    const response = await fetch(`http://127.0.0.1:${port}${cssPath}`, {
-      headers: { accept: 'text/css' },
-    });
-    const payloads = send.mock.calls.map(([payload]) => payload as unknown as HotPayload);
-
-    return {
-      errors: payloads.filter(payload => payload.type === 'error'),
-      servedCss: await response.text(),
-      updatedPaths: payloads.flatMap(payload =>
-        payload.type === 'update' ? payload.updates.map(update => update.path) : []
-      ),
-    };
-  } finally {
-    http.closeAllConnections();
-    http.close();
-    await server.close();
-  }
 }
 
 // Counts how many times the dev server is told the placeholder stylesheet is
@@ -1066,90 +854,6 @@ export const styles = stylex.create({
     } finally {
       await server.close();
     }
-  });
-
-  // A hot update must use the output of the plugins that run before StyleX. The
-  // raw file can have macros that StyleX cannot read.
-  describe.each([
-    ['a stylesheet with the marker', { useCssPlaceholder: placeholder }, '/global.css'],
-    ['a standalone stylesheet', { fileName: 'stylex.css' }, '/stylex.css'],
-  ])('hot update with %s', (_name, options, cssPath) => {
-    test('updates the rules of a module with macros', async () => {
-      const edit = await editMacroModule(macroSource('red'), macroSource('blue'), { options });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.updatedPaths).toContain(cssPath);
-      expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
-    });
-
-    test('drops the old rules of a module that has a query', async () => {
-      const edit = await editMacroModule(macroSource('red'), macroSource('blue'), {
-        options,
-        url: '/main.js?part=1',
-      });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
-    });
-
-    test('updates the rules of a module that only the server uses', async () => {
-      const edit = await editMacroModule(macroSource('red'), macroSource('blue'), {
-        options,
-        ssr: true,
-      });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
-    });
-
-    test('drops the rules of a module that loses its styles', async () => {
-      const edit = await editMacroModule(macroSource('red'), 'export const styles = {};\n', {
-        options,
-      });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
-    });
-
-    test('keeps the last good rules after an edit that does not compile', async () => {
-      const edit = await editMacroModule(macroSource('red'), `${macroSource('blue')}const =`, {
-        options,
-      });
-
-      expect(edit.servedCss).toMatch(/color:\s*red/);
-    });
-
-    test('waits for an editor that makes the file empty first', async () => {
-      const edit = await editMacroModule(macroSource('red'), macroSource('blue'), {
-        options,
-        truncateFirst: true,
-      });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
-    });
-
-    test('updates a very large module', async () => {
-      const colors = Array.from({ length: 2000 }, (_, i) => `#${(i + 0x100000).toString(16)}`);
-      const edit = await editMacroModule(macroSource('red'), macroSource(...colors), { options });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.servedCss).toContain(colors[0]);
-      expect(edit.servedCss).toContain(colors.at(-1));
-    });
-
-    test('updates a module that gets its first styles', async () => {
-      const edit = await editMacroModule('export const styles = {};\n', macroSource('blue'), {
-        options,
-      });
-
-      expect(edit.errors).toEqual([]);
-      expect(edit.servedCss).toMatch(/color:\s*blue/);
-    });
   });
 
   test('invalidates dev CSS again when a late module adds rules', async () => {

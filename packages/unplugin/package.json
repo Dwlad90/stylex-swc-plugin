@@ -149,6 +149,7 @@
     "@rollup/plugin-node-resolve": "catalog:bundlers",
     "@rspack/core": "catalog:bundlers",
     "@types/node": "catalog:types",
+    "@vitejs/plugin-vue": "catalog:bundlers",
     "esbuild": "catalog:bundlers",
     "esno": "catalog:tooling",
     "publint": "catalog:tooling",
@@ -156,6 +157,7 @@
     "tsdown": "catalog:bundlers",
     "typescript": "catalog:types",
     "vitest": "catalog:testing",
+    "vue": "catalog:frameworks",
     "webpack": "catalog:bundlers"
   },
   "peerDependencies": {

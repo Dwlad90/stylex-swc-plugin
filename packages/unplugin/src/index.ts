@@ -1,7 +1,9 @@
 import { promises } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
+import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import { shouldTransformFile, transform as stylexTransform } from '@stylexswc/rs-compiler';
@@ -10,10 +12,16 @@ import type { Metafile, OnEndResult } from 'esbuild';
 import { createUnplugin } from 'unplugin';
 import type { UnpluginFactory, UnpluginInstance } from 'unplugin';
 import type { Connect } from 'vite';
-import type { HotPayload, ModuleNode, ViteDevServer } from 'vite';
+import type {
+  DevEnvironment,
+  EnvironmentModuleNode,
+  ModuleNode,
+  Rollup,
+  ViteDevServer,
+} from 'vite';
 
 import type { UnpluginStylexRSOptions } from './types';
-import createBundledDevCss from './utils/bundledDevCss';
+import createBundledDevCss, { normalizePath } from './utils/bundledDevCss';
 import {
   BUILD_CSS_PLACEHOLDER,
   injectIntoCssTargets,
@@ -39,18 +47,31 @@ import type { StylesheetRename } from './utils/stylesheetName';
 
 type StyleXRules = Record<string, StyleXMetadata['stylex']>;
 
+/** The extension of a file or a module id, without the dot and the query. */
+function extensionOf(filePath: string): string {
+  return path.extname(filePath).slice(1).split('?', 1)[0] ?? '';
+}
+
 function hasValidExtension(filePath: string, pageExtensions: string[]): boolean {
-  const extensionName = path.extname(filePath);
-  const questionSignIndex = extensionName.indexOf('?');
+  return pageExtensions.includes(extensionOf(filePath));
+}
 
-  let cleanedExtensionName =
-    questionSignIndex > -1 ? extensionName.slice(0, questionSignIndex) : extensionName;
+const COMPILED_EXTENSIONS: ReadonlySet<string> = new Set(INCLUDE_EXTENSIONS);
 
-  if (cleanedExtensionName.startsWith('.')) {
-    cleanedExtensionName = cleanedExtensionName.slice(1);
-  }
+/** What the dev server knows about a module that it compiled. */
+interface DevModuleRecord {
+  /** The environment whose compile got StyleX code last, possibly from a macro. */
+  readonly styledIn: string | undefined;
+  /** Only the server compiled the module. Known for Vite 4 and 5 only. */
+  readonly isServerOnly: boolean;
+  /** The last error of the module in the log. */
+  loggedError?: string | undefined;
+}
 
-  return pageExtensions.includes(cleanedExtensionName);
+/** The compile of an edited file, which the edits that come during it share. */
+interface RunningCompile {
+  hasNewEdit: boolean;
+  end: Promise<void>;
 }
 
 // Use the normalized options type from utils
@@ -126,12 +147,6 @@ const MISSING_INJECTION_TARGET_ERROR =
   "Set `onMissingCssPlaceholder` to 'warn' or 'ignore' if that is expected.";
 
 /**
- * Only the Vite adapter learns from its load hook that the marker really is
- * part of the build. Everywhere else a missing target is indistinguishable from
- * a build that legitimately has no CSS, so it is reported rather than fatal --
- * silence would leave the styles missing with nothing to explain it.
- */
-/**
  * The marker was in the build but not in the output, so something between the
  * two removed it and the rules had to go somewhere. Saying so is what keeps the
  * fallback from quietly putting them in the wrong place.
@@ -141,6 +156,12 @@ const MARKER_LOST_WARNING =
   'contained it, so the styles were appended to a stylesheet instead of being ' +
   'injected at the marker. A CSS plugin or minifier may be removing it.';
 
+/**
+ * Only the Vite adapter learns from its load hook that the marker really is
+ * part of the build. Everywhere else a missing target is indistinguishable from
+ * a build that legitimately has no CSS, so it is reported rather than fatal --
+ * silence would leave the styles missing with nothing to explain it.
+ */
 const MISSING_INJECTION_TARGET_WARNING =
   'StyleX: no CSS asset contained the placeholder marker, so no styles were ' +
   'injected. The stylesheet holding the marker may be missing from the build. ' +
@@ -313,35 +334,114 @@ async function invalidateAndCollectCssModules(
   return cssModules;
 }
 
-/** Tells if only the server imports things through this module of Vite 4 or 5. */
-function isServerOnlyModule(module: object): boolean {
-  const { clientImportedModules, ssrImportedModules } = module as Partial<ModuleNode>;
+/** Tells if Vite 4 or 5 compiles a module for the server. */
+function isServerCompile(options: unknown): boolean {
+  return (
+    typeof options === 'object' && options !== null && 'ssr' in options && options.ssr === true
+  );
+}
 
-  return !clientImportedModules?.size && !!ssrImportedModules?.size;
+/** Tells if a hook runs in an environment of a Vite dev server, from Vite 6. */
+function hasDevEnvironment(
+  context: object
+): context is { environment: Pick<DevEnvironment, 'moduleGraph' | 'name'> } {
+  if (!('environment' in context)) return false;
+
+  const { environment } = context;
+
+  return typeof environment === 'object' && environment !== null && 'moduleGraph' in environment;
+}
+
+type DevModule = EnvironmentModuleNode | ModuleNode;
+
+/** The modules of an edited file in one module graph, and how to compile them. */
+interface CompileTarget {
+  readonly modules: Iterable<DevModule>;
+  /** Tells if a request compiled the module after the edit. */
+  readonly isCompiled: (module: DevModule) => boolean;
+  /** Runs all plugins on the source text of a module. */
+  readonly compile: (id: string, source: string) => Promise<unknown>;
+}
+
+function compileTargetsOf(
+  server: ViteDevServer,
+  file: string,
+  isServerOnly: (id: string) => boolean
+): CompileTarget[] {
+  // Vite 4 and 5 have no environments. There, the server compiles for both sides.
+  if (!server.environments) {
+    const { moduleGraph, pluginContainer } = server;
+
+    return [
+      {
+        modules: moduleGraph.getModulesByFile(file) ?? [],
+        isCompiled: module =>
+          !!(module.id && isServerOnly(module.id) && 'ssrTransformResult' in module
+            ? module.ssrTransformResult
+            : module.transformResult),
+        async compile(id, source) {
+          const side = { ssr: isServerOnly(id) };
+
+          await pluginContainer.transform(
+            codeOf(await pluginContainer.load(id, side), source),
+            id,
+            side
+          );
+        },
+      },
+    ];
+  }
+
+  return Object.values(server.environments).map(({ moduleGraph, pluginContainer }) => ({
+    modules: moduleGraph.getModulesByFile(file) ?? [],
+    isCompiled: module => !!module.transformResult,
+    async compile(id, source) {
+      await pluginContainer.transform(codeOf(await pluginContainer.load(id), source), id);
+    },
+  }));
+}
+
+/** The code that a load hook gave, or the text of the file if no hook loads the module. */
+function codeOf(loaded: Rollup.LoadResult, source: string): string {
+  return (typeof loaded === 'string' ? loaded : loaded?.code) ?? source;
 }
 
 /**
- * Compiles an edited file again, in each environment that uses it. It uses the
- * full plugin pipeline, because StyleX cannot read some raw files, for example
- * a file with compile-time macros.
+ * Compiles the modules of an edited file, in each environment that uses them. It
+ * runs all plugins, because StyleX cannot read some raw files, for example a file
+ * with compile-time macros.
+ *
+ * It does not use a request of Vite. The browser would share such a compile, and
+ * Vite would keep its result. The result is only for the rules, so `mayHaveStyleX`
+ * keeps other modules out.
  */
-async function transformEditedModules(
-  server: ViteDevServer,
-  file: string,
-  normalizedOptions: NormalizedOptions
+async function compileEditedModules(
+  targets: readonly CompileTarget[],
+  source: string,
+  mayHaveStyleX: (id: string) => boolean
 ): Promise<void> {
-  // Vite 4 and 5 have no environments. There, the server has the same methods.
-  const environments = Object.values(server.environments ?? { server });
-
   await Promise.all(
-    environments.flatMap(environment =>
-      Array.from(environment.moduleGraph.getModulesByFile(file) ?? [], async module => {
-        if (!module.id || !shouldTransformStyleXFile(module.id, normalizedOptions)) return;
-        // Vite 4 and 5 would compile a module of the server for the browser.
-        if (!server.environments && isServerOnlyModule(module)) return;
+    targets.flatMap(({ compile, isCompiled, modules }) =>
+      Array.from(modules, async module => {
+        const { acceptedHmrDeps, acceptedHmrExports, id, isSelfAccepting } = module;
 
-        // The next request for the module gives the same error to the user.
-        await environment.transformRequest(module.url).catch(() => null);
+        // Vite sets this value in the first compile. A module that nothing asked for,
+        // such as a lazy one, stays as it is.
+        if (isSelfAccepting === undefined) return;
+        if (!id || isCompiled(module) || !mayHaveStyleX(id)) return;
+
+        try {
+          await compile(id, source);
+        } catch {
+          // The next request for the module gives the same error to the user.
+        } finally {
+          // The compile changed the data from which Vite chooses between an update
+          // and a page reload. It must describe the code that the browser has,
+          // which is the new code only if the browser asked for it already.
+          if (!isCompiled(module)) {
+            Object.assign(module, { acceptedHmrDeps, acceptedHmrExports, isSelfAccepting });
+          }
+        }
       })
     )
   );
@@ -688,8 +788,6 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   let hasCssToExtract = false;
   let cssFileName: string | null = null;
 
-  let wsSend: undefined | ((payload: HotPayload) => void) = undefined;
-
   // Scoped to this plugin instance so multiple compilers/builds sharing the
   // same process (e.g. Next.js client/server, or several Vite dev servers)
   // don't clobber each other's dev-server reference or invalidation flag.
@@ -710,7 +808,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   const bundledDevCss = createBundledDevCss(normalizedOptions.useCssPlaceholder, file =>
     renderDevRules(getStyleXRules(stylexRules, transformedOptions), file)
   );
-  // Counts the transforms that contributed StyleX rules. A refresh is owed
+  // Counts the changes of the collected rules. A refresh is owed
   // whenever this moves past the revision the last one covered, which is what
   // makes late modules -- anything behind a dynamic import -- reach the browser.
   let rulesRevision = 0;
@@ -721,9 +819,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   // so the failure has to retry itself. Counted so a permanently broken socket
   // cannot turn into an endless retry loop.
   let cssRefreshFailures = 0;
-  // Which stylesheets hold the marker, keyed by module id. Cleared per file by
+  // Which stylesheets hold the marker, keyed by file path. Cleared per file by
   // the watcher below, since only an edit can change the answer.
   const cssMarkerCache = new Map<string, boolean>();
+  // The modules that the dev server compiled, keyed by module id.
+  const devModules = new Map<string, DevModuleRecord>();
+  // The files that the hot update hook compiles at this moment.
+  const runningCompiles = new Map<string, RunningCompile>();
+  // The last message about the stylesheet got to no browser.
+  let isStylesheetUnannounced = false;
 
   // Debounced so a burst of transforms costs one refresh, and re-armable so the
   // next burst gets its own. `viteDevServer` is re-read inside the callback
@@ -757,24 +861,29 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
             normalizedOptions.useCssPlaceholder,
             cssMarkerCache
           );
+          // Both kinds go out for each marker stylesheet: one reached through
+          // `<link>` is swapped in place by a `css-update`, while one imported
+          // from JavaScript lives in a `<style>` element that only a
+          // `js-update` of its module re-injects. The graph does not tell the
+          // two apart (a linked stylesheet is registered as a `js` node too),
+          // and the client ignores the kind with no target. The standalone
+          // stylesheet is always linked.
+          const kinds = normalizedOptions.useCssPlaceholder
+            ? (['css-update', 'js-update'] as const)
+            : (['css-update'] as const);
+          const paths = cssModules.map(mod => mod.url);
 
-          // Send update to trigger HMR. Both kinds go out for each stylesheet:
-          // one reached through `<link>` is swapped in place by a `css-update`,
-          // while one imported from JavaScript lives in a `<style>` element
-          // that only a `js-update` of its module re-injects. The graph does
-          // not tell the two apart (a linked stylesheet is registered as a
-          // `js` node too), and the client ignores the kind with no target.
-          if (cssModules.length > 0) {
+          if (!normalizedOptions.useCssPlaceholder && cssFileName) paths.push(cssFileName);
+
+          if (paths.length > 0) {
+            // A page loads its modules before it opens its socket.
+            isStylesheetUnannounced = server.ws.clients.size === 0;
+
             const timestamp = Date.now();
             server.ws.send({
               type: 'update',
-              updates: cssModules.flatMap(mod =>
-                (['css-update', 'js-update'] as const).map(type => ({
-                  type,
-                  acceptedPath: mod.url,
-                  path: mod.url,
-                  timestamp,
-                }))
+              updates: paths.flatMap(url =>
+                kinds.map(type => ({ type, acceptedPath: url, path: url, timestamp }))
               ),
             });
           }
@@ -788,7 +897,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         // Rules that arrived while this refresh was in flight need their own.
         if (viteDevServer === server) scheduleCssRefresh();
       })().catch((error: unknown) => {
-        console.error('StyleX: failed to refresh placeholder CSS modules', error);
+        console.error('StyleX: failed to refresh the stylesheet in the browser', error);
 
         // The revision is untouched, so the refresh is still owed. Re-arm it
         // here because nothing else will, and stop once the budget is spent so
@@ -802,18 +911,122 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
     }, 50);
   }
 
-  // Drops the rules of a module that no longer mentions StyleX. The transform
-  // returns early for such a module, so its old rules would stay in the sheet.
-  // A dev server also gets a refresh, because the sheet changed.
-  function clearCollectedRulesForId(id: string): void {
-    if (!Object.hasOwn(stylexRules, id)) return;
+  // The collected rules changed, so the browser needs the stylesheet again.
+  function announceRulesChange(): void {
+    rulesRevision += 1;
 
-    Reflect.deleteProperty(stylexRules, id);
+    if (!viteDevServer) return;
 
-    if (normalizedOptions.useCssPlaceholder && viteDevServer) {
-      rulesRevision += 1;
-      cssRefreshFailures = 0;
-      scheduleCssRefresh();
+    // New rules deserve a fresh set of attempts, so the retry budget
+    // counts only the failures that happened with no new work in between.
+    cssRefreshFailures = 0;
+    scheduleCssRefresh();
+  }
+
+  // Keeps the rules of a module, or drops them if it has none. The rules
+  // accumulate across a watch session, so old ones would stay in the sheet.
+  function recordRules(id: string, rules: StyleXMetadata['stylex'] | undefined): void {
+    const nextRules = rules?.length ? rules : undefined;
+
+    if (isDeepStrictEqual(stylexRules[id], nextRules)) return;
+
+    if (nextRules) {
+      stylexRules[id] = nextRules;
+    } else {
+      Reflect.deleteProperty(stylexRules, id);
+    }
+
+    announceRulesChange();
+  }
+
+  // Vite keeps the result of the newest compile. If it has one, a compile that
+  // still runs started before the last edit, and its rules are old. This does
+  // not see the compile of the hook, whose result Vite does not get.
+  function isOutdatedCompile(context: object, id: string, hostOptions: unknown): boolean {
+    if (!viteDevServer) return false;
+    if (hasDevEnvironment(context)) {
+      return !!context.environment.moduleGraph.getModuleById(id)?.transformResult;
+    }
+
+    const module = viteDevServer.moduleGraph.getModuleById(id);
+
+    return !!(isServerCompile(hostOptions) ? module?.ssrTransformResult : module?.transformResult);
+  }
+
+  // Notes the result of a compile. Gives `false` if a different environment has
+  // the StyleX code of the module: server components, for example, get only a
+  // reference to a module of the browser, and that must not remove its rules.
+  function rememberDevModule(
+    context: object,
+    id: string,
+    hasStyleX: boolean,
+    hostOptions: unknown
+  ): boolean {
+    if (!viteDevServer) return true;
+
+    const previous = devModules.get(id);
+    const isServer = isServerCompile(hostOptions);
+    const environment = hasDevEnvironment(context)
+      ? context.environment.name
+      : isServer
+        ? 'ssr'
+        : 'client';
+    const isOwner = hasStyleX || (previous?.styledIn ?? environment) === environment;
+
+    devModules.set(id, {
+      styledIn: hasStyleX ? environment : isOwner ? undefined : previous?.styledIn,
+      isServerOnly: !viteDevServer.environments && (previous?.isServerOnly ?? true) && isServer,
+      // A module with no StyleX has no error, so the next one is news.
+      loggedError: hasStyleX || !isOwner ? previous?.loggedError : undefined,
+    });
+
+    return isOwner;
+  }
+
+  // Runs one compile at a time for each file. After the last edit the file is
+  // compiled one more time, so an old compile cannot replace newer rules.
+  function compileNewestEdit(file: string, compile: () => Promise<void>): Promise<void> {
+    const running = runningCompiles.get(file);
+
+    if (running) {
+      running.hasNewEdit = true;
+      return running.end;
+    }
+
+    const current: RunningCompile = { hasNewEdit: false, end: Promise.resolve() };
+    const compileUntilNewest = async () => {
+      do {
+        current.hasNewEdit = false;
+        await compile();
+      } while (current.hasNewEdit);
+    };
+
+    runningCompiles.set(file, current);
+    current.end = compileUntilNewest().finally(() => {
+      if (runningCompiles.get(file) === current) runningCompiles.delete(file);
+    });
+
+    return current.end;
+  }
+
+  // The hook, the browser and each environment compile the same broken text.
+  function logTransformError(id: string, message: string, error: unknown): void {
+    const record = devModules.get(id);
+
+    if (record?.loggedError === message) return;
+    if (record) record.loggedError = message;
+
+    console.error(message, error);
+  }
+
+  // Forgets each module of a deleted file, also the ones with a query. The rules
+  // stay after a restart of the server, and the records do not.
+  function forgetDeletedFile(file: string): void {
+    for (const id of new Set([...devModules.keys(), ...Object.keys(stylexRules)])) {
+      if (id.split('?', 1)[0] !== file) continue;
+
+      devModules.delete(id);
+      recordRules(id, undefined);
     }
   }
 
@@ -882,9 +1095,14 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       return shouldTransformStyleXFile(id, normalizedOptions);
     },
 
-    async transform(inputCode, id) {
-      if (!hasStyleXCode(normalizedOptions, inputCode)) {
-        clearCollectedRulesForId(id);
+    async transform(inputCode, id, ...hostOptions: unknown[]) {
+      const hasStyleX = hasStyleXCode(normalizedOptions, inputCode);
+      const isOutdated = isOutdatedCompile(this, id, hostOptions[0]);
+
+      const ownsRules = !isOutdated && rememberDevModule(this, id, hasStyleX, hostOptions[0]);
+
+      if (!hasStyleX) {
+        if (ownsRules) recordRules(id, undefined);
         return null;
       }
 
@@ -920,41 +1138,18 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           }
         }
 
-        const { code, map } = transformStyleXCode(
+        const { code, map, metadata } = transformStyleXCode(
           file,
           inputCode,
           normalizedOptions,
-          stylexRules,
-          id,
           inputSourceMap
         );
 
-        // Refresh the placeholder CSS in dev whenever a module actually
-        // contributed rules. Comparing the code is what tells the two apart:
-        // an untouched module adds nothing to refresh for. HMR for later edits
-        // is still handled by handleHotUpdate.
-        if (normalizedOptions.useCssPlaceholder && viteDevServer && code !== inputCode) {
-          // Bumped synchronously, before any await, so concurrent transforms
-          // cannot lose each other's contribution.
-          rulesRevision += 1;
-          // New rules deserve a fresh set of attempts, so the retry budget
-          // counts only the failures that happened with no new work in between.
-          cssRefreshFailures = 0;
-          scheduleCssRefresh();
-        }
+        if (ownsRules) {
+          const record = devModules.get(id);
 
-        if (typeof wsSend === 'function' && cssFileName) {
-          wsSend({
-            type: 'update',
-            updates: [
-              {
-                acceptedPath: cssFileName,
-                path: cssFileName,
-                timestamp: Date.now(),
-                type: 'css-update',
-              },
-            ],
-          });
+          if (record) record.loggedError = undefined;
+          if (normalizedOptions.extractCSS) recordRules(id, metadata.stylex);
         }
 
         return {
@@ -965,7 +1160,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const enhancedMessage = `StyleX transformation error in ${file}:\n  ${message}`;
-        console.error(enhancedMessage, error);
+        logTransformError(id, enhancedMessage, error);
         this.error(new Error(enhancedMessage, { cause: error }));
         // `this.error` throws, but its signature is not `never`, so the
         // function is otherwise seen as falling through without a value.
@@ -1107,6 +1302,11 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           return toBuildPlaceholder(cssContent, normalizedOptions.useCssPlaceholder);
         }
 
+        // The browser ignores an update of a stylesheet that it did not run yet. Thus
+        // the first answer waits until Vite compiled the modules of the page. Vite 4
+        // cannot tell when that is.
+        await viteDevServer.waitForRequestsIdle?.(id);
+
         // Get collected StyleX CSS
         let collectedCSS = getStyleXRules(stylexRules, transformedOptions);
 
@@ -1166,16 +1366,25 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         refreshedRulesRevision = rulesRevision;
         cssRefreshFailures = 0;
         cssMarkerCache.clear();
+        devModules.clear();
+        runningCompiles.clear();
+        isStylesheetUnannounced = false;
 
         bundledDevCss.configureServer(server);
 
         // Editing a stylesheet is the only thing that can add or remove its
         // marker, so the cached answer is dropped for exactly that file.
-        const forgetMarker = (file: string) => cssMarkerCache.delete(file);
+        // The watcher reports native paths, and Vite uses forward slashes.
+        const forgetMarker = (file: string) => cssMarkerCache.delete(normalizePath(file));
 
         server.watcher.on('change', forgetMarker);
         server.watcher.on('unlink', forgetMarker);
         server.watcher.on('add', forgetMarker);
+        server.watcher.on('unlink', file => forgetDeletedFile(normalizePath(file)));
+
+        server.ws.on('connection', () => {
+          if (isStylesheetUnannounced && viteDevServer === server) announceRulesChange();
+        });
 
         server.watcher.once('close', () => {
           if (viteDevServer !== server) return;
@@ -1220,26 +1429,40 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       // Vite tells the browser about an edit after this hook. A page reload can
       // ask for the stylesheet before the module, so the rules must be ready.
       async handleHotUpdate({ file, server, modules, read }) {
-        // The Vue plugin compares an edit with the version it compiled last, so
-        // it must be the first one to read the file. The transform hook gets
-        // the rules when the browser asks for the module.
-        const isVue = file.endsWith('.vue');
-
-        if (!isVue) {
-          // For example a stylesheet or an image, which have no StyleX code.
-          if (!hasValidExtension(file, normalizedOptions.pageExtensions)) return undefined;
-
-          const previousRevision = rulesRevision;
-
-          // An editor can make a file empty before it writes it. This waits for
-          // the content, but Vite itself does not wait when it loads a module.
-          await read();
-          await transformEditedModules(server, file, normalizedOptions);
-
-          if (rulesRevision === previousRevision) return undefined;
+        // For example a stylesheet or an image, which have no StyleX code. The
+        // parts of a Vue file have their own extensions in the module id.
+        if (!file.endsWith('.vue') && !hasValidExtension(file, normalizedOptions.pageExtensions)) {
+          return undefined;
         }
 
-        // Without a marker, the transform hook sends the update.
+        // Vue, Svelte and Astro compare an edit with the version they compiled
+        // last, so their plugin must be the first one to compile the file. The
+        // transform hook gets the rules when the browser asks for the module.
+        if (COMPILED_EXTENSIONS.has(extensionOf(file))) {
+          const targets = compileTargetsOf(server, file, id => !!devModules.get(id)?.isServerOnly);
+
+          await compileNewestEdit(file, async () => {
+            // An editor can make a file empty before it writes it. This waits for
+            // the content, but Vite itself does not wait when it loads a module.
+            const source = await read();
+            const mentionsStyleX = hasStyleXCode(normalizedOptions, source);
+
+            await compileEditedModules(
+              targets,
+              source,
+              // A macro can add StyleX that the text does not show. If this edit
+              // is the first one that does it, the rules come with the module.
+              id =>
+                shouldTransformStyleXFile(id, normalizedOptions) &&
+                (mentionsStyleX || devModules.get(id)?.styledIn !== undefined)
+            );
+          });
+
+          // No rule changed, or a refresh already covered the new rules.
+          if (rulesRevision === refreshedRulesRevision) return undefined;
+        }
+
+        // The standalone stylesheet is no module. The refresh sends its update.
         if (!normalizedOptions.useCssPlaceholder) return undefined;
 
         const cssModules = await invalidateAndCollectCssModules(
@@ -1274,7 +1497,6 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         const normalizedFileName = ensureLeadingSlash(processedFileName);
 
         if (isDev) {
-          wsSend ||= ctx.server?.ws.send.bind(ctx.server.ws);
           // Deliberately the base-less path, unlike the href below. It is sent
           // as an HMR path, which is base-less, and matched against request
           // URLs, which still carry the base: the middleware is registered from
@@ -1638,8 +1860,6 @@ function transformStyleXCode(
   file: string,
   inputCode: string,
   normalizedOptions: NormalizedOptions,
-  stylexRules: StyleXRules,
-  id: string,
   inputSourceMap?: string
 ) {
   const rsOptions = { ...normalizedOptions.rsOptions };
@@ -1653,21 +1873,7 @@ function transformStyleXCode(
     rsOptions.inputSourceMap = inputSourceMap;
   }
 
-  const result = stylexTransform(file, inputCode, rsOptions);
-
-  const { metadata } = result;
-
-  if (normalizedOptions.extractCSS) {
-    if (metadata.stylex && metadata.stylex.length > 0) {
-      stylexRules[id] = metadata.stylex;
-    } else {
-      // The rules accumulate across a watch session, so a module that no longer
-      // produces any has to drop its old ones rather than keep serving them.
-      Reflect.deleteProperty(stylexRules, id);
-    }
-  }
-
-  return result;
+  return stylexTransform(file, inputCode, rsOptions);
 }
 
 function getCssFilePathTemplate(normalizedOptions: NormalizedOptions, assetsDir?: string) {

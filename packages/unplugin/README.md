@@ -551,6 +551,13 @@ style changes update through the dev server like any other module.
 With Vite, a hot update also uses the output of the plugins that run before this
 one. Thus you can edit a file that has compile-time macros.
 
+The stylesheet usually has the new rules before the browser hears of the edit. In
+these cases, the rules come when the browser asks for the module:
+
+- The edited file is a Vue, Svelte or Astro file.
+- A macro adds the first StyleX code of a file.
+- The edited file is only an input of a macro.
+
 ### Is this an official StyleX package?
 
 No. It is a community-maintained alternative to the official tooling and is not

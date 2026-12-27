@@ -324,6 +324,10 @@ plugin runs with the `@swc/core` of your project, so add that package to your
 In the PostCSS setup, `@stylexswc/postcss-plugin` reads the source files itself.
 Set the same `rsOptions.swcPlugins` in the PostCSS config too.
 
+Start Next.js in the directory of the project. If you run `next build <dir>` from a
+different directory, a new version of the plugin does not update the stylesheet
+until you delete `.next`.
+
 #### Speed under Turbopack
 
 Median of 5 runs, with 5,000 StyleX modules and Next.js 16.5.3:

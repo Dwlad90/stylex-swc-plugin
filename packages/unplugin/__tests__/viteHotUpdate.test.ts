@@ -1284,6 +1284,90 @@ const styles = stylex.create({ s: { color: '${color}' } });
       }
     });
 
+    // Nothing asks for the module after the last edit, so no request can correct the rules.
+    test('keeps the rules of the newest edit when an older server request ends last', async () => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        // The hook compiles for the browser and for the server, and then the request comes.
+        { options, plugins: [slowInTurn('orange', 0, 0, 500)] }
+      );
+      const { ssr } = hot.server.environments;
+
+      try {
+        await ssr.transformRequest('/main.js');
+        await hot.open('/main.js');
+        await hot.edit('main.js', styled('orange'));
+
+        const oldRequest = ssr.transformRequest('/main.js');
+
+        await wait(100);
+        await hot.edit('main.js', styled('blue'));
+        await oldRequest;
+        await hot.quiet();
+
+        expect(await hot.css()).toMatch(/color:\s*blue/);
+        expect(await hot.css()).not.toMatch(/color:\s*orange/);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    test('keeps the rules of a request that starts while the hook compiles an older edit', async () => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        // The request ends after the hook has the older rules, and before it has the newer ones.
+        { options, plugins: [slowInTurn('orange', 300), slowCompile('blue', 300)] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        await hot.write('main.js', styled('orange'));
+        await wait(100);
+        await hot.write('main.js', styled('blue'));
+        await wait(50);
+        expect((await hot.get('/main.js')).ok).toBe(true);
+        await wait(500);
+        await hot.quiet();
+
+        expect(await hot.css()).toMatch(/color:\s*blue/);
+        expect(await hot.css()).not.toMatch(/color:\s*orange/);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // A macro plugin can run modules on the server, and they can import the edited file.
+    test('does not stop a request that a plugin starts during the compile', async () => {
+      const requests: Array<Promise<unknown>> = [];
+      const askForItself: Plugin = {
+        name: 'ask-for-itself',
+        enforce: 'pre',
+        transform(code, id) {
+          if (code.includes('blue') && requests.length === 0) {
+            requests.push(hot.server.environments.client.transformRequest(id));
+          }
+          return null;
+        },
+      };
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        { options, plugins: [askForItself, slowCompile('blue', 50)] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        await hot.edit('main.js', styled('blue'));
+
+        expect(requests).toHaveLength(1);
+        await expect(Promise.all(requests)).resolves.toMatchObject([
+          { code: expect.stringContaining('styles') },
+        ]);
+        expect(await hot.css()).toMatch(/color:\s*blue/);
+      } finally {
+        await hot.close();
+      }
+    });
+
     test('still updates a module after a plugin stopped one update', async () => {
       let isStopped = true;
       const stopUpdate: Plugin = {

@@ -818,6 +818,8 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
       // Load CSS files to replace placeholder before Vite's CSS processing
       async load(id, hostOptions) {
+        if (devSheet.server) devSheet.noteLoad(this, id, hostOptions);
+
         // The runtime that links a served stylesheet under bundled serve. Any
         // other id, including the stylesheet as another environment sees it,
         // takes the regular path below.

@@ -169,8 +169,35 @@ function codeOf(loaded: Rollup.LoadResult, source: string): string {
   return (typeof loaded === 'string' ? loaded : loaded?.code) ?? source;
 }
 
-/** The id of the module that the hot update hook compiles in this call. */
-const compiledForRules = new AsyncLocalStorage<string>();
+/** Names a module in one environment, because each environment compiles it. */
+const compileKeyOf = (context: object, id: string, hostOptions: unknown): string =>
+  `${environmentOf(context, hostOptions)}:${id}`;
+
+/** A compile of the hot update hook, which is only for the rules of the module. */
+interface RulesCompile {
+  readonly id: string;
+  /** The number of this compile. A later one has a larger number. */
+  readonly order: number;
+  /**
+   * The hook loads the module one time. Each other load is for a request. It stays zero if
+   * a different plugin loads the module, because Vite then does not ask this one.
+   */
+  loads: number;
+}
+
+/** The compile of the hook that the current call is a part of. */
+const rulesCompile = new AsyncLocalStorage<RulesCompile>();
+
+/**
+ * Tells if a call for this module comes from the hook. A plugin can start a request for
+ * the same module during the compile. The two are then not different here, so both get
+ * the full pipeline: that is slower, but it stops no request.
+ */
+function isOnlyForRules(id: string): boolean {
+  const compile = rulesCompile.getStore();
+
+  return compile?.id === id && compile.loads < 2;
+}
 
 /**
  * Stops the compile of the hot update hook when StyleX has the rules of the module.
@@ -179,7 +206,7 @@ const compiledForRules = new AsyncLocalStorage<string>();
  * browser has. Vite can also start a request for the module, if it imports itself.
  */
 export function stopIfOnlyForRules(id: string): void {
-  if (compiledForRules.getStore() === id) throw new Error('StyleX has the rules of this module.');
+  if (isOnlyForRules(id)) throw new Error('StyleX has the rules of this module.');
 }
 
 /**
@@ -193,7 +220,8 @@ export function stopIfOnlyForRules(id: string): void {
 async function compileEditedModules(
   targets: readonly CompileTarget[],
   source: string,
-  mayHaveStyleX: (id: string) => boolean
+  mayHaveStyleX: (id: string) => boolean,
+  nextOrder: () => number
 ): Promise<void> {
   await Promise.all(
     targets.flatMap(({ compile, isCompiled, modules }) =>
@@ -206,7 +234,7 @@ async function compileEditedModules(
         if (!id || isCompiled(module) || !mayHaveStyleX(id)) return;
 
         try {
-          await compiledForRules.run(id, () => compile(id, source));
+          await rulesCompile.run({ id, order: nextOrder(), loads: 0 }, () => compile(id, source));
         } catch {
           // StyleX stopped the compile, or the module has an error. The next request
           // for the module gives the same error to the user.
@@ -236,6 +264,8 @@ export interface ViteDevSheet {
   readonly configureServer: (server: ViteDevServer) => void;
   /** Keeps the rules of a module, or drops them if it has none. */
   readonly recordRules: (id: string, moduleRules: StyleXMetadata['stylex'] | undefined) => void;
+  /** Notes the start of a compile. Without it, an old compile can replace newer rules. */
+  readonly noteLoad: (context: object, id: string, hostOptions: unknown) => void;
   /**
    * Notes a compile of a module. Gives `false` if its rules must not be recorded, because
    * a newer compile or a different environment has them.
@@ -286,6 +316,12 @@ export default function createViteDevSheet({
   const cssMarkerCache = new Map<string, boolean>();
   // The modules that the dev server compiled, keyed by module id.
   const devModules = new Map<string, DevModuleRecord>();
+  // The hot update hook counts its compiles when they start. For each module and
+  // environment: the number of the last compile that gave rules, and the count at the
+  // moment when the last request started.
+  let hookCompileCount = 0;
+  const hookCompiles = new Map<string, number>();
+  const requestStarts = new Map<string, number>();
   // The files that the hot update hook compiles at this moment.
   const runningCompiles = new Map<string, RunningCompile>();
   // The last message about the stylesheet got to no browser.
@@ -419,10 +455,27 @@ export default function createViteDevSheet({
     announceRulesChange();
   }
 
-  // Vite keeps the result of the newest compile. If it has one, a compile that
-  // still runs started before the last edit, and its rules are old. This does
-  // not see the compile of the hook, whose result Vite does not get.
-  function isOutdatedCompile(
+  // Notes that a compile of the module starts, which is when a plugin loads it.
+  function noteLoad(context: object, id: string, hostOptions: unknown): void {
+    const compile = rulesCompile.getStore();
+
+    if (compile?.id === id) compile.loads += 1;
+    if (!isOnlyForRules(id)) {
+      requestStarts.set(compileKeyOf(context, id, hostOptions), hookCompileCount);
+    }
+  }
+
+  // Tells if the hook started a compile of the module after this request, and has its rules.
+  // The request can then have the code before the edit. Vite does not know this, because it gets no result of the hook.
+  function isOlderThanHook(compileKey: string): boolean {
+    const start = requestStarts.get(compileKey) ?? hookCompileCount;
+
+    return (hookCompiles.get(compileKey) ?? 0) > start;
+  }
+
+  // Tells if Vite has the result of a newer request. A request that still runs then has
+  // the code before the edit.
+  function isOlderThanRequest(
     server: ViteDevServer,
     context: object,
     id: string,
@@ -447,7 +500,16 @@ export default function createViteDevSheet({
     hostOptions: unknown
   ): boolean {
     if (!currentServer) return true;
-    if (isOutdatedCompile(currentServer, context, id, hostOptions)) return false;
+
+    const compileKey = compileKeyOf(context, id, hostOptions);
+
+    if (isOnlyForRules(id)) {
+      hookCompiles.set(compileKey, rulesCompile.getStore()?.order ?? 0);
+    } else if (isOlderThanHook(compileKey)) {
+      return false;
+    }
+
+    if (isOlderThanRequest(currentServer, context, id, hostOptions)) return false;
 
     const previous = devModules.get(id);
     const isServer = isServerCompile(hostOptions);
@@ -528,6 +590,8 @@ export default function createViteDevSheet({
     cssRefreshFailures = 0;
     cssMarkerCache.clear();
     devModules.clear();
+    hookCompiles.clear();
+    requestStarts.clear();
     runningCompiles.clear();
     stylesheetRevisions.clear();
     isStylesheetUnannounced = false;
@@ -595,7 +659,12 @@ export default function createViteDevSheet({
           source,
           // A macro can add StyleX that the text does not show. If this edit
           // is the first one that does it, the rules come with the module.
-          id => isSelected(id) && (mentionsStyleX || devModules.get(id)?.styledIn !== undefined)
+          id => isSelected(id) && (mentionsStyleX || devModules.get(id)?.styledIn !== undefined),
+          () => {
+            hookCompileCount += 1;
+
+            return hookCompileCount;
+          }
         );
       });
 
@@ -621,6 +690,7 @@ export default function createViteDevSheet({
     handleHotUpdate,
     logError,
     noteCompile,
+    noteLoad,
     noteStylesheetRules(id) {
       stylesheetRevisions.set(id, rulesRevision);
     },

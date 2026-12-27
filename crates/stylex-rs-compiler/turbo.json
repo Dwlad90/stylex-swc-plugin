@@ -12,7 +12,7 @@
       "dependsOn": ["build", "^do:nothing"]
     },
     "typecheck": {
-      "dependsOn": ["^do:nothing"],
+      "dependsOn": ["build", "^do:nothing"],
       "outputs": []
     },
     "bench": {

@@ -6,13 +6,14 @@ rule registry, and the CSS-extraction machinery.
 ## Language
 
 **Carrier stylesheet**:
-The physical `stylex.css` a consumer imports once at its entrypoint. During
-`processAssets` the plugin **appends** the extracted CSS to that asset; it never
-replaces the content. The file is real and nearly empty, which is what makes the
-import resolvable before anything is extracted. It is resolved to an absolute
-path and matched by that path, with the filename patterns as a fallback. Each
-wrapper ships its own copy, because npm `exports` cannot point across packages,
-and `carrierCss` replaces the default match rather than adding to it.
+The physical `stylex.css` a consumer imports once at its entrypoint. The plugin
+**appends** the extracted CSS to it and never replaces the content: during
+`processAssets` in webpack and Rspack, and in a loader in Turbopack. The file is
+real and nearly empty, which is what makes the import resolvable before anything
+is extracted. It is resolved to an absolute path and matched by that path, with
+the filename patterns as a fallback. Each wrapper ships its own copy, because
+npm `exports` cannot point across packages, and `carrierCss` replaces the
+default match rather than adding to it.
 _Avoid_: virtual css, output css, bundle, entrypoint
 
 **Rule transport**:
@@ -21,7 +22,9 @@ carries them on `buildInfo` under a reserved key, which survives webpack's
 filesystem cache when the loader does not re-run. Rspack cannot persist
 `buildInfo` across the native boundary, so it uses the dummy import's resource
 query and re-collects from module identifiers. Every webpack/Rspack asymmetry
-here follows from this.
+here follows from this. Turbopack does not use the plugin core. Its two
+transports, `graph` and `ledger`, are in the
+[turbopack-plugin glossary](../turbopack-plugin/CONTEXT.md).
 _Avoid_: rules map, cache, store
 
 **Dummy import**:
@@ -72,9 +75,20 @@ form a build step writes, bare and quoted alike -- the shapes named in
 [stylex-transform](../../crates/stylex-transform/CONTEXT.md), **Compiled `sx`
 prop**. Two forms the compiler accepts stay out of reach, because a pattern
 reads text and cannot count: a key spelled with escape sequences, and a numeric
-key, which only a prop name spelled as digits could name. An import source given as a `from`/`as` pair is searched for under both
-halves. That is wider than the Rollup plugin and the unplugin used to search,
-which read `from` alone: a project that imports `react-strict-dom` as `css` now
-selects every module that holds the text `css`. The wider answer is deliberate,
-because a false negative is the expensive error.
+key, which only a prop name spelled as digits could name. An import source given
+as a `from`/`as` pair is searched for under both halves. That is wider than the
+Rollup plugin and the unplugin used to search, which read `from` alone: a
+project that imports `react-strict-dom` as `css` now selects every module that
+holds the text `css`. The wider answer is deliberate, because a false negative
+is the expensive error.
 _Avoid_: filter, matcher, include, import check
+
+**Selection pattern**:
+The answer of the module selection scan as one regular expression, for a bundler
+that selects modules in its own process. Only Turbopack does so, through the
+`content` condition of a rule. The scan and the pattern are made from the same
+parts and must give the same answer: a module that only the pattern drops gets
+no styles, with no message. The pattern has no lookaround and no back reference,
+because Turbopack reads such a pattern with a slow engine. The two forms differ
+in the start of a word only, where each engine needs its own spelling.
+_Avoid_: content filter, import regex

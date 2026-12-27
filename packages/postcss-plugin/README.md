@@ -91,11 +91,13 @@ module.exports = stylexPlugin({
 > bundler plugin to avoid generating the StyleX CSS twice.
 
 > [!NOTE]
-> This approach transforms JS/TS files with StyleX code twice: once for
-> the bundle and once inside the PostCSS plugin. On Next.js with Webpack you can
+> This approach transforms JS/TS files with StyleX code twice: once for the
+> bundle and once inside the PostCSS plugin. On Next.js with Webpack you can
 > avoid that by skipping this plugin entirely and passing a `transformCss`
-> function to `@stylexswc/nextjs-plugin` instead. With Turbopack, the double
-> transform is currently the only way to extract CSS.
+> function to `@stylexswc/nextjs-plugin` instead. With Turbopack and Next.js
+> 16.4.6 or later, you can avoid it with the [carrier
+> setup](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#carrier-setup)
+> of `@stylexswc/nextjs-plugin`.
 
 ## Plugin Options
 
@@ -227,9 +229,10 @@ Set `STYLEX_POSTCSS_DEBUG=1` to print resolved plugin inputs, including:
 
 ### When do I need this plugin instead of a bundler plugin?
 
-Whenever your bundler cannot extract CSS itself: Next.js with Turbopack is the
-main case, and any pipeline where CSS is produced exclusively through PostCSS
-(for example alongside Tailwind). If you build with Webpack, Rspack, Rollup, or
+When your bundler plugin does not make the CSS. The main case is Next.js with
+Turbopack, unless you use the carrier setup of `@stylexswc/nextjs-plugin`. A
+different case is a pipeline that makes all CSS with PostCSS, for example
+with Tailwind. If you build with Webpack, Rspack, Rollup, or
 Vite, the corresponding `@stylexswc` plugin extracts CSS on its own and this
 plugin is unnecessary.
 

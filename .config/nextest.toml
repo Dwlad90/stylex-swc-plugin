@@ -30,6 +30,21 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 # No retries by default (fast local feedback)
 retries = 0
 
+# These tests find a refused value by its largest block of memory. They cannot
+# find a slow refusal that makes only small blocks, so a time limit finds it. A
+# test needs less than one second, and the slowest known defect needed 34. The
+# `ci` profile also uses this limit.
+[[profile.default.overrides]]
+filter = '''
+binary_id(stylex_transform::transform) & (
+  test(=transform_stylex_create_test::amplification_ceilings::a_refusal_arrives_before_the_array_is_built)
+  | test(=transform_stylex_create_test::array_join_ceiling::the_number_arrives_before_the_join_allocates)
+  | test(=transform_stylex_create_test::array_join_ceiling::the_refusal_arrives_before_the_join_allocates)
+  | test(=transform_stylex_create_test::grown_string_ceiling::the_refusal_arrives_before_the_allocation)
+)
+'''
+slow-timeout = { period = "10s", terminate-after = 2 }
+
 [profile.ci]
 # Retry flaky tests in CI
 retries = 2

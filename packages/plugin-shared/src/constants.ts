@@ -35,6 +35,22 @@ export const VIRTUAL_ENTRYPOINT_CSS_PATTERN = /[\\/]stylex\.css$/;
 export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN = /stylex-virtual\.css/;
 
 /**
+ * The value of `enableFontSizePxToRem` if the user gives none. The webpack and
+ * Rspack plugins and the carrier setup of Turbopack read this one value, so a
+ * project gets the same sheet from each of them.
+ */
+export const DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM = true;
+
+/**
+ * A file in the project with the hashes of the SWC plugins. The Next.js plugin writes it, and
+ * the PostCSS plugin watches it. Turbopack refuses to watch a plugin that is outside its root.
+ */
+export const SWC_PLUGIN_RECORD = '.stylexswc/swc-plugins';
+
+/** The import sources of the compiler if the user gives none. */
+export const DEFAULT_STYLEX_IMPORTS = ['stylex', '@stylexjs/stylex'];
+
+/**
  * Every file extension that the StyleX loader transforms.
  *
  * This list is the one source for the set. A plugin that matches on a path

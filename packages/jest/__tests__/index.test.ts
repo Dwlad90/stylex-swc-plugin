@@ -162,6 +162,16 @@ describe('getCacheKey', () => {
     );
   });
 
+  // JSON makes `{}` of each RegExp, so all of them would have one key.
+  it('changes when a regular expression changes', () => {
+    const { getCacheKey } = createTransformer();
+    const keys = [[/a/], [/b/], [/a/i], ['/a/'], ['a']].map(exclude =>
+      getCacheKey(STYLEX_SOURCE, filePath, optionsWith({ exclude }))
+    );
+
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   // The key mixes in the size and mtime of the native addon so that rebuilding
   // the Rust crate — which does not move `package.json` — still invalidates the
   // cache. Finding that addon relies on NAPI-RS naming it

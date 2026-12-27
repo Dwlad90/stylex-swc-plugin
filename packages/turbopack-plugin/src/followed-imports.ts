@@ -1,0 +1,110 @@
+/** Selects the imports whose styles go into the stylesheet. */
+
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+import { namedPackageOf, nearestPackageOf, packageNameIn } from './package-of';
+import type { PackageLookups } from './package-of';
+import type { ResolvedImport } from './resolve-imports';
+
+/** What decides which imports the rules graph follows, for one loader run. */
+export interface FollowScope {
+  /** The names of the packages whose styles go into the stylesheet. */
+  readonly followedPackages: ReadonlySet<string>;
+  /** Most modules are in the same few directories, and each import needs some lookups. */
+  readonly lookups: PackageLookups;
+}
+
+const isRelative = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
+
+const isInNodeModules = (file: string): boolean => file.split(path.sep).includes('node_modules');
+
+/**
+ * Tells whether a package manager put a package in a `node_modules` directory that
+ * the importer can use.
+ *
+ * A workspace package is a link there, but its real files are in a different
+ * directory. An alias in `tsconfig.json` can have the name of the package too, so
+ * only the link shows the difference.
+ */
+function isLinkedPackage(importer: string, name: string): boolean {
+  const directory = path.dirname(importer);
+
+  return (
+    existsSync(path.join(directory, 'node_modules', name)) ||
+    (directory !== path.dirname(directory) && isLinkedPackage(directory, name))
+  );
+}
+
+/**
+ * Tells whether the user asked for the target of an import by its name: it is a
+ * relative import, or it names a followed package. It needs no file, so it
+ * also selects the imports that get a warning if there is no file.
+ */
+export const isFollowedByName = (specifier: string, { followedPackages }: FollowScope): boolean =>
+  isRelative(specifier) || followedPackages.has(packageNameIn(specifier));
+
+/**
+ * Tells whether the rules graph goes from a module to a file that it imports.
+ *
+ * It follows the code of the application and the followed packages, and stops at
+ * each other package. An alias looks the same as the name of a package, and
+ * only the file shows the difference.
+ */
+export function isFollowed(
+  importer: string,
+  { specifier, file }: Required<ResolvedImport>,
+  scope: FollowScope
+): boolean {
+  if (isFollowedByName(specifier, scope)) {
+    return true;
+  }
+
+  const owner = namedPackageOf(file, scope.lookups);
+
+  // An alias can go to a followed package.
+  if (owner?.name !== undefined && scope.followedPackages.has(owner.name)) {
+    return true;
+  }
+
+  // A package can import itself by its name.
+  const isSamePackage = owner?.directory === namedPackageOf(importer, scope.lookups)?.directory;
+
+  if (isInNodeModules(file)) {
+    // A directory in `node_modules` can have no `package.json`, and then the
+    // application seems to be its package.
+    return isSamePackage && isInNodeModules(importer);
+  }
+
+  return isSamePackage || !isLinkedPackage(importer, packageNameIn(specifier));
+}
+
+/**
+ * Tells whether the server can get a different file for a followed import.
+ *
+ * Only a `package.json` can do this: the one of the importer, with a `browser` map or
+ * a private import such as `#button`, or the one of the package that it imports.
+ * Most imports are of files in the application, and need no second search.
+ */
+export function canHaveServerFile(
+  importer: string,
+  { specifier, file }: ResolvedImport,
+  scope: FollowScope
+): boolean {
+  const importerPackage = nearestPackageOf(importer, scope.lookups);
+
+  if (importerPackage?.hasBrowserMap || specifier.startsWith('#')) {
+    return true;
+  }
+
+  // A package can have a file for the server only.
+  if (file === undefined) {
+    return !isRelative(specifier);
+  }
+
+  return (
+    isFollowed(importer, { specifier, file }, scope) &&
+    (nearestPackageOf(file, scope.lookups)?.directory !== importerPackage?.directory ||
+      packageNameIn(specifier) === importerPackage?.name)
+  );
+}

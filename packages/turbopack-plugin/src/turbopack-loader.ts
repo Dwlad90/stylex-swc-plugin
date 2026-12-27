@@ -1,71 +1,75 @@
-import { shouldProcessSource, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
-import { LoaderInterpolateOption } from 'loader-utils';
+import { EMPTY_ON_PURPOSE_REGEXP } from '@stylexswc/plugin-shared/compile';
+import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { LoaderContext } from 'webpack';
 
+import { compileModule } from './compile-module';
 import { PLUGIN_NAME } from './constants';
+import { recordEntry, watchedIdFileOf } from './rule-ledger';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
-import { generateStyleXOutput } from './utils';
+import { compilerOptionsOf } from './utils';
 
-const skipWarnRegex = /empty|client-only/;
+export type { StyleXTurbopackLoaderOptions } from './types';
 
-export default async function stylexTurbopackLoader(
-  this: LoaderContext<LoaderInterpolateOption & StyleXTurbopackLoaderOptions>,
+/** What the loader gives to the next one: the code and its source map. */
+type Output = [code: InputCode, map: SourceMap];
+
+async function transform(
+  loader: LoaderContext<StyleXTurbopackLoaderOptions>,
   inputCode: InputCode,
   inputSourceMap: SourceMap
-) {
-  const callback = this.async();
-
-  const { stylexImports = ['stylex', '@stylexjs/stylex'], rsOptions } = this.getOptions();
-
-  const logger = this._compiler?.getInfrastructureLogger(PLUGIN_NAME);
+): Promise<Output> {
+  const options = loader.getOptions();
 
   if (!inputCode) {
-    if (!skipWarnRegex.test(this.resourcePath)) {
-      logger?.warn(
-        `@stylexswc/webpack-plugin: inputCode is empty for resource ${this.resourcePath}`
-      );
+    // The PostCSS setup writes no message, so the output of its builds stays the same.
+    if (options.transport !== undefined && !EMPTY_ON_PURPOSE_REGEXP.test(loader.resourcePath)) {
+      loader.getLogger(PLUGIN_NAME).warn(`StyleX got no source text for ${loader.resourcePath}.`);
     }
 
-    return callback(null, inputCode, inputSourceMap);
+    return [inputCode, inputSourceMap];
   }
 
-  const stringifiedInputCode = typeof inputCode === 'string' ? inputCode : inputCode.toString();
-
-  // The scan and the compiler read this one object, so they agree on which
-  // import sources a module can use.
-  const compilerOptions = withStylexImports(rsOptions ?? {}, stylexImports);
+  const source = inputCode.toString();
 
   // bail out early when the module mentions neither a StyleX import nor the
   // sx prop
-  if (!shouldProcessSource(stringifiedInputCode, compilerOptions)) {
-    return callback(null, stringifiedInputCode, inputSourceMap);
+  if (!shouldProcessSource(source, compilerOptionsOf(options))) {
+    return [source, inputSourceMap];
   }
 
+  const { code, map, metadata, tokenFiles } = await compileModule(
+    loader,
+    options,
+    source,
+    inputSourceMap
+  );
+
+  if (options.transport === 'ledger') {
+    // This is first, so that a new id also runs this loader again if the write fails.
+    loader.addDependency(watchedIdFileOf(options));
+    recordEntry(options, { file: loader.resourcePath, rules: metadata.stylex, tokenFiles });
+  }
+
+  // This loader does not write the CSS. In the PostCSS setup, PostCSS makes the
+  // stylesheet. In the carrier setup, the loader of the carrier stylesheet does.
+  return [code, map];
+}
+
+export default async function stylexTurbopackLoader(
+  this: LoaderContext<StyleXTurbopackLoaderOptions>,
+  inputCode: InputCode,
+  inputSourceMap: SourceMap
+): Promise<void> {
+  const callback = this.async();
+
+  let output: Output;
+
   try {
-    const { code, map, metadata } = generateStyleXOutput(
-      this.resourcePath,
-      stringifiedInputCode,
-      compilerOptions,
-      inputSourceMap,
-      this.sourceMap
-    );
-
-    // If metadata.stylex doesn't exist at all, we only need to return the transformed code
-    if (
-      !metadata ||
-      !('stylex' in metadata) ||
-      metadata.stylex == null ||
-      !metadata.stylex.length
-    ) {
-      return callback(null, code ?? undefined, map ?? undefined);
-    }
-
-    logger?.debug(`Read stylex styles from ${this.resourcePath}:`, metadata.stylex);
-
-    // Return the transformed code with StyleX metadata processed.
-    // The CSS styles have been extracted and compiled outside of this loader (for example, by a separate PostCSS step).
-    return callback(null, code, map ?? undefined);
+    output = await transform(this, inputCode, inputSourceMap);
   } catch (error) {
     return callback(error as Error);
   }
+
+  // Not in the `try`: an error of the callback would call it a second time.
+  return callback(null, ...output);
 }

@@ -68,9 +68,12 @@ use stylex_utils::swc::syntax_for_file;
 use swc_ecma_parser::{Parser, StringInput, lexer::Lexer};
 
 use swc_core::{
-  common::{FileName, GLOBALS, Globals, Mark, SourceMap, comments::SingleThreadedComments},
+  common::{
+    FileName, GLOBALS, Globals, Mark, SourceFile, SourceMap,
+    comments::{Comments, SingleThreadedComments},
+  },
   ecma::{
-    ast::EsVersion,
+    ast::{EsVersion, Program},
     transforms::{
       base::{fixer::fixer, hygiene::hygiene, resolver},
       typescript::{Config as TypescriptConfig, typescript},
@@ -80,7 +83,7 @@ use swc_core::{
 };
 
 use napi_derive::napi;
-use utils::extract_stylex_metadata;
+use utils::{collect_imports, extract_stylex_metadata};
 
 use crate::enums::SourceMaps;
 
@@ -147,6 +150,59 @@ fn is_javascript_input(path: &Path) -> bool {
         .iter()
         .any(|javascript| javascript.eq_ignore_ascii_case(extension))
     })
+}
+
+/// Parses `file` with the syntax that its name asks for.
+///
+/// TypeScript for every input, with JSX admitted unless the extension says
+/// otherwise: a `.ts` module reads `<T>(value: T) => value` as a generic arrow
+/// and `<HTMLElement>node` as a type assertion, where a `.tsx` module reads an
+/// element. `syntax_for_file` carries the reasoning, and the diagnostics code
+/// frame re-parses the module through the same answer.
+fn parse_module(
+  file: &SourceFile,
+  path: &Path,
+  comments: Option<&SingleThreadedComments>,
+) -> Result<Program> {
+  let mut parser = Parser::new_from(Lexer::new(
+    syntax_for_file(path),
+    EsVersion::latest(),
+    StringInput::from(file),
+    comments.map(|comments| comments as &dyn Comments),
+  ));
+
+  parser.parse_program().map_err(|error| {
+    napi::Error::from_reason(format!("Failed to parse file `{}`: {:?}", file.name, error))
+  })
+}
+
+/// Resolves the bindings of `program` and removes its TypeScript syntax.
+fn strip_types(
+  program: Program,
+  path: &Path,
+  unresolved_mark: Mark,
+  top_level_mark: Mark,
+) -> Program {
+  program
+    .apply(resolver(unresolved_mark, top_level_mark, true))
+    .apply(typescript(
+      // `verbatim_module_syntax` turns off exactly one thing:
+      // inferring that an unreferenced import specifier must have been a
+      // type. Every explicitly type-only form is still stripped, so this
+      // is safe for the JavaScript input it is turned on for.
+      //
+      // Leaving it off for a TypeScript file is a deliberate divergence
+      // from the reference implementation rather than an omission, and it
+      // is the reason a `.ts` module can compile a shape a `.js` module
+      // refuses. The measurement and the decision are
+      // `docs/adr/0001-a-typescript-module-reads-an-unreferenced-import-as-a-type.md`.
+      TypescriptConfig {
+        verbatim_module_syntax: is_javascript_input(path),
+        ..Default::default()
+      },
+      unresolved_mark,
+      top_level_mark,
+    ))
 }
 
 /// Whether to embed the original source text in the emitted map's
@@ -290,8 +346,7 @@ pub fn transform(
     })
     .transpose()?;
 
-  let _suppress = SuppressPanicStderr::new();
-  let result = panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+  catch_panic(|| {
     let cm: Arc<SourceMap> = Default::default();
     let file_path = PathBuf::from(filename);
     let filename = FileName::Real(file_path.clone());
@@ -302,7 +357,7 @@ pub fn transform(
 
     let plugin_pass = PluginPass {
       cwd: Some(cwd),
-      filename: filename.clone(),
+      filename,
     };
 
     let source_map = source_maps_config(options.source_map.as_ref());
@@ -364,25 +419,7 @@ pub fn transform(
     // `/* #__PURE__ */` annotations that minifiers need to drop dead calls.
     let comments = SingleThreadedComments::default();
 
-    // TypeScript for every input, with JSX admitted unless the extension says
-    // otherwise: a `.ts` module reads `<T>(value: T) => value` as a generic
-    // arrow and `<HTMLElement>node` as a type assertion, where a `.tsx` module
-    // reads an element. `syntax_for_file` carries the reasoning, and the
-    // diagnostics code frame re-parses the module through the same answer.
-    let mut parser = Parser::new_from(Lexer::new(
-      syntax_for_file(&file_path),
-      EsVersion::latest(),
-      StringInput::from(&*fm),
-      Some(&comments),
-    ));
-
-    let program = match parser.parse_program() {
-      Ok(program) => program,
-      Err(err) => {
-        let error_message = format!("Failed to parse file `{}`: {:?}", filename, err);
-        return Err(napi::Error::from_reason(error_message));
-      },
-    };
+    let program = parse_module(&fm, &file_path, Some(&comments))?;
 
     let globals = Globals::default();
     GLOBALS.set(&globals, || {
@@ -407,26 +444,10 @@ pub fn transform(
           stylex.state.set_input_source_map(input_source_map.clone());
         }
 
+        let program = strip_types(program, &file_path, unresolved_mark, top_level_mark);
+        let imports = collect_imports(&program);
+
         let program = program
-          .apply(resolver(unresolved_mark, top_level_mark, true))
-          .apply(typescript(
-            // `verbatim_module_syntax` turns off exactly one thing:
-            // inferring that an unreferenced import specifier must have been a
-            // type. Every explicitly type-only form is still stripped, so this
-            // is safe for the JavaScript input it is turned on for.
-            //
-            // Leaving it off for a TypeScript file is a deliberate divergence
-            // from the reference implementation rather than an omission, and it
-            // is the reason a `.ts` module can compile a shape a `.js` module
-            // refuses. The measurement and the decision are
-            // `docs/adr/0001-a-typescript-module-reads-an-unreferenced-import-as-a-type.md`.
-            TypescriptConfig {
-              verbatim_module_syntax: is_javascript_input(&file_path),
-              ..Default::default()
-            },
-            unresolved_mark,
-            top_level_mark,
-          ))
           .apply(&mut visit_mut_pass(&mut stylex))
           .apply(hygiene())
           .apply(&mut fixer(None));
@@ -476,20 +497,43 @@ pub fn transform(
             stylex: stylex_metadata,
           },
           map: result.map,
+          imports,
         };
 
         Ok(js_result)
       })
     })
-  }));
+  })
+}
 
-  match result {
-    Ok(res) => res,
-    Err(error) => {
-      let error_msg = format_panic_message(&error);
+/// Lists the modules that `source` imports, without a StyleX transform.
+///
+/// The list equals the `imports` field that `transform` gives for the same
+/// module. This function does not print code, so it costs less.
+#[napi(js_name = "moduleImports")]
+pub fn module_imports(filename: String, source: String) -> Result<Vec<String>> {
+  initialize_logger();
 
-      Err(napi::Error::from_reason(error_msg))
-    },
+  catch_panic(|| read_imports(Path::new(&filename), source))
+}
+
+fn read_imports(path: &Path, source: String) -> Result<Vec<String>> {
+  let source_map = SourceMap::default();
+  let file = source_map.new_source_file(FileName::Real(path.into()).into(), source);
+  let program = parse_module(&file, path, None)?;
+
+  Ok(GLOBALS.set(&Globals::default(), || {
+    collect_imports(&strip_types(program, path, Mark::new(), Mark::new()))
+  }))
+}
+
+/// Runs `work`, and gives a panic in it as a JavaScript error.
+fn catch_panic<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+  let _suppress = SuppressPanicStderr::new();
+
+  match panic::catch_unwind(panic::AssertUnwindSafe(work)) {
+    Ok(result) => result,
+    Err(error) => Err(napi::Error::from_reason(format_panic_message(&error))),
   }
 }
 

@@ -92,21 +92,23 @@ How they stack (each package's `dependencies` is the authority):
 - `plugin-shared` -- the shared core, on `rs-compiler`
 - `webpack-plugin`, `rspack-plugin` -- on `plugin-shared` alone; they reach
   `rs-compiler` through it
-- `turbopack-plugin` -- on `rs-compiler`, plus `plugin-shared` for
-  `source-map-options` only, not the loader core
+- `turbopack-plugin` -- on `rs-compiler`, plus single entry points of
+  `plugin-shared`, such as `module-selection`, `compile` and `stylesheet`, not
+  the loader core
 - `nextjs-plugin` -- composes the webpack, rspack and turbopack plugins rather
-  than the core directly, plus `plugin-shared/constants` for the transformable
-  extension list, which the Turbopack rules are built from
-- `rollup-plugin`, `jest` -- on `rs-compiler` alone; their hosts have no loader
-  chain to share
-- `unplugin`, `postcss-plugin` -- on `rs-compiler`, plus
-  `plugin-shared/constants` for the transformable extension list
+  than the core directly, plus the entry points of `plugin-shared` that a config
+  file may read, which the Turbopack rules are built from
+- `jest` -- on `rs-compiler` alone; its host has no loader chain to share
+- `rollup-plugin`, `unplugin`, `postcss-plugin` -- on `rs-compiler`, plus
+  `plugin-shared/constants` for the transformable extension list and
+  `plugin-shared/stylesheet` for the text of the sheet
 
-`plugin-shared/constants` and `plugin-shared/cjs-interop` are the entry points
-that a config file may read. `constants` holds the extension list and the path
-matcher; `cjs-interop` publishes a plugin under CommonJS, which every plugin a
-host loads with `require` needs. Neither loads the compiler. Import the package
-root only from code that already needs the loader core.
+A config file may read these entry points of `plugin-shared`, because none of
+them loads the compiler: `constants` (the extension list and the path matcher),
+`cjs-interop` (publishes a plugin under CommonJS, which every plugin a host
+loads with `require` needs), `memoized`, `module-selection`, `regexp`,
+`rules-json` and `transformed-options`. Import the package root only from code
+that already needs the loader core.
 
 Shared configs: `typescript-config`, `playwright` (neither depends on the
 compiler), `design-system` (does).

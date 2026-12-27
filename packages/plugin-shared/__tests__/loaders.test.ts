@@ -8,6 +8,7 @@ import { BUILD_INFO_STYLEX_KEY, LOADER_TRANSFORMED_FLAG } from '../src/constants
 import stylexLoader from '../src/stylex-loader';
 import stylexVirtualCssLoader from '../src/stylex-virtual-css-loader';
 import type { StyleXLoaderOptions } from '../src/types';
+import { parseStylexRulesFromIdentifier } from '../src/utils';
 
 const FIXTURE_PATH = path.join(__dirname, '__fixtures__', 'Button.jsx');
 const ROOT_CONTEXT = path.join(__dirname, '..');
@@ -17,6 +18,12 @@ type LoaderResult = {
   code: string | Buffer | undefined;
   map: unknown;
 };
+
+/** The callback of a compilation in which the next loader fails at once. */
+const callbackThatThrows = () =>
+  vi.fn(() => {
+    throw new Error('from the next loader');
+  });
 
 function createStylexLoaderContext(
   options?: Partial<StyleXLoaderOptions>,
@@ -95,6 +102,23 @@ describe('stylex-loader', () => {
     expect(buildInfo[BUILD_INFO_STYLEX_KEY]).toMatchObject({ resourcePath: FIXTURE_PATH });
   });
 
+  // The query is JSON, which has no `Infinity`.
+  test('keeps the value of a constant in the dummy import', async () => {
+    const { context, result } = createStylexLoaderContext();
+    const source = [
+      "import * as stylex from '@stylexjs/stylex';",
+      'export const c = stylex.defineConsts({ max: Infinity });',
+    ].join('\n');
+
+    context.resourcePath = path.join(__dirname, '__fixtures__', 'c.stylex.js');
+    await stylexLoader.call(context, source, undefined);
+
+    const [, request = ''] = /import "([^"]+)"/.exec(String(result.code)) ?? [];
+    const rules = parseStylexRulesFromIdentifier(`css|${request}`) ?? [];
+
+    expect(rules.map(([, { constVal }]) => constVal)).toEqual(['Infinity']);
+  });
+
   test('bails out when the input was already transformed', async () => {
     const first = createStylexLoaderContext();
     await stylexLoader.call(first.context, fixtureSource, undefined);
@@ -143,6 +167,38 @@ describe('stylex-loader', () => {
 
     expect(result.error).toBeFalsy();
     expect(String(result.code)).toContain(LOADER_TRANSFORMED_FLAG);
+  });
+
+  // Webpack ignores the promise of a loader that called `async`, so only the callback can
+  // give it the error.
+  test('gives the error of a wrong option to the callback', async () => {
+    const { context, result } = createStylexLoaderContext(undefined, () => ({
+      rsOptions: JSON.parse('{ "importSources": 5 }') as StyleXLoaderOptions['rsOptions'],
+    }));
+
+    await stylexLoader.call(context, 'export const answer = 42;', undefined);
+
+    expect(result.error?.message).toBe(
+      'importSources or stylexImports must be an array, but it is 5.'
+    );
+  });
+
+  // A second call would hide the error of the next loader behind a different one.
+  test.each([
+    ['an empty module', ''],
+    ['a module without StyleX', 'export const answer = 42;'],
+    ['a module with StyleX', fixtureSource],
+    ['a module that does not compile', "import 'stylex'; const ="],
+  ])('calls back one time for %s when the callback throws', async (_name, source) => {
+    const { context } = createStylexLoaderContext();
+    const callback = callbackThatThrows();
+
+    context.async = () => callback;
+
+    await expect(stylexLoader.call(context, source, undefined)).rejects.toThrow(
+      'from the next loader'
+    );
+    expect(callback).toHaveBeenCalledOnce();
   });
 
   test('skips the dummy import when extractCSS is disabled', async () => {
@@ -200,6 +256,21 @@ describe('stylex-virtual-css-loader', () => {
     expect(result.code).toBe('/* dummy */');
     // the pass-through output is stable — it must not defeat the fs cache
     expect(cacheable).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['with', stylexQuery],
+    ['without', '?foo=bar'],
+  ])('calls back one time %s a stylex query when the callback throws', (_name, query) => {
+    const { context } = createVirtualCssLoaderContext('development', query);
+    const callback = callbackThatThrows();
+
+    context.async = () => callback;
+
+    expect(() => stylexVirtualCssLoader.call(context, '/* dummy */', undefined)).toThrow(
+      'from the next loader'
+    );
+    expect(callback).toHaveBeenCalledOnce();
   });
 
   test('passes through without a stylex query', () => {

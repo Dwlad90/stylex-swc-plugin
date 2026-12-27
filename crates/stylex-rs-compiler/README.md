@@ -52,12 +52,12 @@ npm install --save-dev @stylexswc/rs-compiler
 
 The main entry point is `transform`. It takes a filename, the source code, and
 options, and returns the transformed code, metadata about the generated styles,
-and an optional source map:
+an optional source map, and the list of modules that the source imports:
 
 ```ts
 const { transform } = require('@stylexswc/rs-compiler');
 
-const { code, metadata, map } = transform(
+const { code, metadata, map, imports } = transform(
   filename,
   inputSourceCode,
   transformOptions
@@ -120,9 +120,37 @@ Transforming the example above with source maps enabled
       ]
     ]
   },
-  "map": "{\"version\":3,\"sources\":[\"app/components/Button.tsx\"],\"names\":[],\"mappings\":\"AAAA;AAWA;;EAAoE\"}"
+  "map": "{\"version\":3,\"sources\":[\"app/components/Button.tsx\"],\"names\":[],\"mappings\":\"AAAA;AAWA;;EAAoE\"}",
+  "imports": ["@stylexjs/stylex"]
 }
 ```
+
+`imports` has the specifier of each static import, each re-export, and each
+dynamic import with a literal specifier. The list is in source order and has no
+duplicates. It does not have:
+
+- a type-only import
+- in a TypeScript file, an import that no value uses
+- a dynamic import with a computed specifier
+- a `require` call, which includes `import a = require('./a')`
+- an import that the StyleX transform adds
+
+When `swcPlugins` is set, the list describes the output of the plugins. The field
+is absent when `include` or `exclude` skips the file, because the compiler does
+not parse that file.
+
+If you need only this list, use `moduleImports`:
+
+```ts
+import { moduleImports } from '@stylexswc/rs-compiler';
+
+const imports = moduleImports('app/page.tsx', sourceCode);
+```
+
+It gives the same list as `transform`, and it throws the same error for a syntax
+error. It costs less, because it does not run the StyleX transform and does not
+print code. It has no options: it does not run `swcPlugins`, and it has no
+`include` or `exclude` filter.
 
 The `metadata.stylex` rules are what bundler plugins collect to build the final
 CSS file, through `processStylexRules`:
@@ -293,7 +321,8 @@ How it works:
 
 1. **Plugin execution phase**: if `swcPlugins` are provided, the source code is
    first transformed using `@swc/core`'s `transformSync` with the specified WASM
-   plugins
+   plugins. This phase removes the TypeScript types and keeps the JSX, which your
+   bundler compiles later
 2. **StyleX transformation phase**: the plugin-transformed code is then passed
    to the StyleX compiler
 
@@ -302,6 +331,12 @@ Each entry in `swcPlugins` is a tuple of:
 - **Plugin path** (string): an absolute path to a `.wasm` file
   (`/path/to/plugin.wasm`) or an npm package name (`@swc/plugin-emotion`)
 - **Plugin config** (object): plugin-specific configuration options
+
+`swcPlugins` needs `@swc/core` 1.13.5 or later. A plugin can need a later
+version: see the documentation of the plugin.
+
+SWC changes a `using` declaration to a `try` statement in the first phase. No SWC
+option prevents this change.
 
 ## Configuration Options
 
@@ -558,9 +593,10 @@ const options = { maxEvaluationDepth: 256 };
 > because it is unwrapped before evaluation. So raise it by measuring the input
 > that was refused, not by counting brackets in it.
 
-You can also set this ceiling with the `STYLEX_MAX_EVALUATION_DEPTH`
-environment variable. See [the three
-ceilings](#the-three-ceilings-share-a-precedence).
+Each of the three ceilings also has an environment variable:
+`STYLEX_MAX_EVALUATION_DEPTH`, `STYLEX_MAX_FOLDED_CHARACTERS` and
+`STYLEX_MAX_FOLDED_ENTRIES`. The option has precedence over the variable, and
+the variable has precedence over the default.
 
 The maximum value is `8192`. The compiler refuses a larger value, and does not
 clamp it. The compiler reserves stack memory for the depth that you ask for.
@@ -675,6 +711,12 @@ Resolution of the `exports` field in `package.json` is only partially supported.
 If you hit a problem, please open an
 [issue](https://github.com/Dwlad90/stylex-swc-plugin/issues/new) with a
 reproduction link.
+
+In a TypeScript file, the compiler removes an import that no value uses, and it
+keeps the JSX. Thus it also removes `import React from 'react'` when only the JSX
+needs it. The same is true for the import of a `@jsx` pragma. The automatic JSX
+runtime does not need such an import. If your bundler uses the classic runtime,
+write the component in a `.jsx` file, or use the imported name in the code.
 
 ## Documentation
 

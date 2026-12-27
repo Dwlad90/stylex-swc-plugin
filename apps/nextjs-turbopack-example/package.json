@@ -1,12 +1,11 @@
 {
   "name": "@stylexswc/next-turbopack-example",
-  "version": "0.20.3",
+  "version": "0.20.4-rc.1",
   "private": true,
   "scripts": {
     "build": "next build",
     "clean": "rimraf .next",
     "dev": "next dev",
-    "next:lint": "next lint",
     "prebuild": "pnpm run clean",
     "predev": "pnpm run clean",
     "prestart": "pnpm run build",

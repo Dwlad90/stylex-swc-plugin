@@ -73,13 +73,13 @@ const linkFixtureFiles: Record<string, string> = {
   'main.js': buildFixtureSource,
 };
 
-// The host is the only thing the two fixtures disagree about, so `dev` is the
-// only knob: everything that decides the injected href is shared.
-function linkFixturePlugins(dev: boolean): PluginOption[] {
+// The fixtures differ in the host and in the name of the stylesheet only. All other
+// things that decide the injected href are the same.
+function linkFixturePlugins(dev: boolean, fileName = 'stylex.css'): PluginOption[] {
   return [
     stylexRuntimeStub,
     stylexSwc({
-      fileName: 'stylex.css',
+      fileName,
       rsOptions: { dev, unstable_moduleResolution: { type: 'commonJS' } },
     }),
   ];
@@ -972,6 +972,33 @@ export const styles = stylex.create({
     expect(html).toMatch(
       /<script type="module" src="\/app\/@stylexswc\/page-report" data-stylexswc-page="1"><\/script>/
     );
+  });
+
+  // The server and its messages know one path, so each page must have the same one.
+  test('should keep the name of the stylesheet in dev when the rules change', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-hashed-', linkFixtureFiles);
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: linkFixturePlugins(true, 'stylex.[hash].css'),
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+    const hrefOf = async () =>
+      /href="([^"]+)"/.exec(await server.transformIndexHtml('/index.html', buildFixtureHtml))?.[1];
+
+    try {
+      const firstHref = await hrefOf();
+
+      await server.transformRequest('/main.js');
+
+      expect(firstHref).toMatch(/^\/stylex\.[0-9a-f]+\.css$/);
+      expect(await hrefOf()).toBe(firstHref);
+      expect((await server.transformRequest('/main.js'))?.code).toContain('main__styles.root');
+    } finally {
+      await server.close();
+    }
   });
 
   // The rules go in after the host has already named and hashed the

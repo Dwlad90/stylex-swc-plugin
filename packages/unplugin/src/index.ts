@@ -1002,12 +1002,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           cssFileName ||= normalizedFileName;
         }
 
+        // A name with a hash follows the rules, but the dev server answers to the first name.
+        const linkedFileName = (isDev && cssFileName) || normalizedFileName;
+
         return [
           {
             tag: 'link',
             attrs: {
               rel: 'stylesheet',
-              href: resolveStylesheetHref(viteResolvedBase, normalizedFileName, ctx.path),
+              href: resolveStylesheetHref(viteResolvedBase, linkedFileName, ctx.path),
             },
             injectTo: 'head',
           },

@@ -8,17 +8,20 @@ import { isDeepStrictEqual } from 'node:util';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import type { StyleXMetadata } from '@stylexswc/rs-compiler';
 import type {
-  DevEnvironment,
   EnvironmentModuleNode,
   HmrContext,
   ModuleNode,
   Rollup,
+  UpdatePayload,
   ViteDevServer,
+  WebSocketClient,
 } from 'vite';
 
 import { normalizePath } from './bundledDevCss';
 import type { BundledDevCss } from './bundledDevCss';
 import type { NormalizedOptions } from './normalizeOptions';
+import { STYLESHEET_REPORT_EVENT, isStylesheetReport } from './stylesheetReport';
+import { environmentOf, hasDevEnvironment, isServerCompile } from './viteEnvironment';
 
 export type StyleXRules = Record<string, StyleXMetadata['stylex']>;
 
@@ -28,15 +31,6 @@ export type StyleXRules = Record<string, StyleXMetadata['stylex']>;
  * socket which never recovers stops logging.
  */
 const MAX_CSS_REFRESH_FAILURES = 3;
-
-/**
- * The time before a message goes out again if no page loads the stylesheet, in
- * milliseconds. It doubles each time.
- */
-const FIRST_REPEAT_DELAY = 100;
-
-/** The time in which a page must run a stylesheet that it got, in milliseconds. */
-const PAGE_START_LIMIT = 10_000;
 
 /** The extension of a file or a module id, without the dot and the query. */
 export function extensionOf(filePath: string): string {
@@ -121,24 +115,6 @@ async function invalidateAndCollectCssModules(
   return cssModules;
 }
 
-/** Tells if Vite 4 or 5 compiles a module for the server. */
-function isServerCompile(options: unknown): boolean {
-  return (
-    typeof options === 'object' && options !== null && 'ssr' in options && options.ssr === true
-  );
-}
-
-/** Tells if a hook runs in an environment of a Vite dev server, from Vite 6. */
-function hasDevEnvironment(
-  context: object
-): context is { environment: Pick<DevEnvironment, 'moduleGraph' | 'name'> } {
-  if (!('environment' in context)) return false;
-
-  const { environment } = context;
-
-  return typeof environment === 'object' && environment !== null && 'moduleGraph' in environment;
-}
-
 type DevModule = EnvironmentModuleNode | ModuleNode;
 
 /** The modules of an edited file in one module graph, and how to compile them. */
@@ -148,13 +124,6 @@ interface CompileTarget {
   readonly isCompiled: (module: DevModule) => boolean;
   /** Runs the plugins on the source text of a module, until StyleX has its rules. */
   readonly compile: (id: string, source: string) => Promise<unknown>;
-}
-
-/** The name of the environment that a hook runs for. */
-export function environmentOf(context: object, hostOptions: unknown): string {
-  if (hasDevEnvironment(context)) return context.environment.name;
-
-  return isServerCompile(hostOptions) ? 'ssr' : 'client';
 }
 
 function compileTargetsOf(
@@ -277,11 +246,10 @@ export interface ViteDevSheet {
     hasStyleX: boolean,
     hostOptions: unknown
   ) => boolean;
-  /**
-   * Notes that a page loads a stylesheet with the marker. Call the result at the
-   * moment when the answer takes the rules.
-   */
-  readonly noteStylesheetLoad: (file: string) => () => void;
+  /** Notes that a stylesheet with the marker takes the rules at this moment. */
+  readonly noteStylesheetRules: (id: string) => void;
+  /** The revision of the rules in the newest answer for a marker stylesheet. */
+  readonly stylesheetRevisionOf: (id: string) => number | undefined;
   /** Writes an error of a module to the log, if it is not the last one of that module. */
   readonly logError: (id: string, message: string, error: unknown) => void;
   /** Notes that the module has no error now. */
@@ -322,9 +290,8 @@ export default function createViteDevSheet({
   const runningCompiles = new Map<string, RunningCompile>();
   // The last message about the stylesheet got to no browser.
   let isStylesheetUnannounced = false;
-  let repeatTimer: ReturnType<typeof setTimeout> | undefined;
-  // The last answer to a page for each marker stylesheet: its rules and its time.
-  const stylesheetAnswers = new Map<string, { revision: number; time: number }>();
+  // The revision of the rules in the newest answer for each marker stylesheet, by module id.
+  const stylesheetRevisions = new Map<string, number>();
 
   // Both kinds go out for each marker stylesheet: one reached through `<link>` is
   // swapped in place by a `css-update`, while one imported from JavaScript lives
@@ -332,18 +299,18 @@ export default function createViteDevSheet({
   // graph does not tell the two apart (a linked stylesheet is registered as a
   // `js` node too), and the client ignores the kind with no target. The
   // standalone stylesheet is always linked.
-  function sendStylesheetUpdate(server: ViteDevServer, paths: readonly string[]): void {
+  function stylesheetUpdate(paths: readonly string[]): UpdatePayload {
     const kinds = cssPlaceholder
       ? (['css-update', 'js-update'] as const)
       : (['css-update'] as const);
     const timestamp = Date.now();
 
-    server.ws.send({
+    return {
       type: 'update',
       updates: paths.flatMap(url =>
         kinds.map(type => ({ type, acceptedPath: url, path: url, timestamp }))
       ),
-    });
+    };
   }
 
   // Debounced so a burst of transforms costs one refresh, and re-armable so the
@@ -387,9 +354,7 @@ export default function createViteDevSheet({
           if (paths.length > 0) {
             // A page loads its modules before it opens its socket.
             isStylesheetUnannounced = server.ws.clients.size === 0;
-            sendStylesheetUpdate(server, paths);
-
-            if (!isStylesheetUnannounced) repeatUntilLoaded(server, cssModules);
+            server.ws.send(stylesheetUpdate(paths));
           }
         }
 
@@ -415,52 +380,15 @@ export default function createViteDevSheet({
     }, 50);
   }
 
-  // The Vite client ignores an update of a stylesheet that the page did not run
-  // yet. A page that did run it loads it again after the message. If a page got the
-  // stylesheet a moment ago and does not do this, the message was too early. The
-  // client closes its error overlay for each update, so other pages get no repeat.
-  function repeatUntilLoaded(
-    server: ViteDevServer,
-    cssModules: readonly ModuleNode[],
-    delay = FIRST_REPEAT_DELAY
-  ): void {
-    clearTimeout(repeatTimer);
+  // A page runs a marker stylesheet. If the last update came before that, the page did not
+  // use it and has old rules. If an update is still due, the page will use that one.
+  function answerReport(server: ViteDevServer, report: unknown, page: WebSocketClient): void {
+    if (currentServer !== server || !isStylesheetReport(report)) return;
+    if (!stylesheetRevisions.has(report.id) || report.revision >= refreshedRulesRevision) return;
 
-    repeatTimer = setTimeout(() => {
-      if (currentServer !== server) return;
+    const module = server.moduleGraph.getModuleById(report.id);
 
-      const waiting = cssModules.filter(({ file }) => {
-        const answer = file ? stylesheetAnswers.get(file) : undefined;
-
-        return (
-          answer !== undefined &&
-          answer.revision < rulesRevision &&
-          Date.now() - answer.time < PAGE_START_LIMIT
-        );
-      });
-
-      if (waiting.length === 0) return;
-
-      try {
-        sendStylesheetUpdate(
-          server,
-          waiting.map(module => module.url)
-        );
-      } catch (error) {
-        console.error('StyleX: failed to refresh the stylesheet in the browser', error);
-      }
-
-      repeatUntilLoaded(server, waiting, delay * 2);
-    }, delay);
-  }
-
-  function noteStylesheetLoad(file: string): () => void {
-    // An answer that is not ready will have the newest rules.
-    stylesheetAnswers.set(file, { revision: Number.POSITIVE_INFINITY, time: Date.now() });
-
-    return () => {
-      stylesheetAnswers.set(file, { revision: rulesRevision, time: Date.now() });
-    };
+    if (module) page.send(stylesheetUpdate([module.url]));
   }
 
   // The collected rules changed, so the browser needs the stylesheet again.
@@ -601,9 +529,8 @@ export default function createViteDevSheet({
     cssMarkerCache.clear();
     devModules.clear();
     runningCompiles.clear();
-    stylesheetAnswers.clear();
+    stylesheetRevisions.clear();
     isStylesheetUnannounced = false;
-    clearTimeout(repeatTimer);
 
     bundledDevCss.configureServer(server);
 
@@ -621,12 +548,15 @@ export default function createViteDevSheet({
       if (isStylesheetUnannounced && currentServer === server) announceRulesChange();
     });
 
+    server.ws.on(STYLESHEET_REPORT_EVENT, (report: unknown, page) => {
+      answerReport(server, report, page);
+    });
+
     server.watcher.once('close', () => {
       if (currentServer !== server) return;
 
       currentServer = null;
       cssMarkerCache.clear();
-      clearTimeout(repeatTimer);
       if (cssRefreshTimer) {
         clearTimeout(cssRefreshTimer);
         cssRefreshTimer = null;
@@ -691,7 +621,10 @@ export default function createViteDevSheet({
     handleHotUpdate,
     logError,
     noteCompile,
-    noteStylesheetLoad,
+    noteStylesheetRules(id) {
+      stylesheetRevisions.set(id, rulesRevision);
+    },
     recordRules,
+    stylesheetRevisionOf: id => stylesheetRevisions.get(id),
   };
 }

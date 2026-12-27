@@ -857,6 +857,31 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     );
 
+    // The server finds a page with old rules only by this report.
+    test('adds the report of the page only to an imported stylesheet', async () => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'plain.css': 'body { margin: 0; }' },
+        { options: { useCssPlaceholder: placeholder } }
+      );
+      const { client, ssr } = hot.server.environments;
+      const codeOf = async (environment: typeof client, url: string) =>
+        (await environment.transformRequest(url))?.code;
+
+      try {
+        await hot.open('/main.js');
+
+        const code = await codeOf(client, '/global.css');
+
+        expect(code).toMatch(/import_meta\.hot|import\.meta\.hot/);
+        expect(code).toMatch(/hot\.send\("stylexswc:stylesheet", ?\{.*"revision":\d+\}\)/);
+        expect(await codeOf(client, '/global.css?direct')).not.toContain('stylexswc:');
+        expect(await codeOf(client, '/plain.css')).not.toContain('stylexswc:');
+        expect(await codeOf(ssr, '/global.css')).not.toContain('stylexswc:');
+      } finally {
+        await hot.close();
+      }
+    });
+
     // The page must not show its content before its styles.
     test('gives the rules of a slow module in the first stylesheet', async () => {
       const hot = await startHotServer(

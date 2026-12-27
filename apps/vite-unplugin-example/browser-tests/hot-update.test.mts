@@ -2,6 +2,7 @@
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 
 import { test as base, expect } from '@playwright/test';
 import stylex from '@stylexswc/unplugin/vite';
@@ -55,6 +56,18 @@ createRoot(document.getElementById('root')!).render(
 );
 `,
   'label.styles.tsx': labelStyles(RED),
+  'second.html': '<div id="root"></div><script type="module" src="/second.tsx"></script>',
+  'second.tsx': `
+import './global.css';
+import * as stylex from '@stylexjs/stylex';
+import { secondStyles } from './second.styles';
+import './slow';
+
+document.getElementById('root')!.innerHTML =
+  \`<p class="\${stylex.props(secondStyles.root).className}">second</p>\`;
+`,
+  'second.styles.tsx': labelStyles(BLUE).replace('labelStyles', 'secondStyles'),
+  'slow.ts': 'export {};\n',
   'lazy.tsx': counter(RED),
   'counter.tsx': counter(RED),
 };
@@ -83,6 +96,12 @@ const test = base.extend<{ stylesheet: StylesheetKind; project: DevProject }>({
         logLevel: 'silent',
         plugins: [
           react(),
+          {
+            name: 'slow-module',
+            async transform(_code, id) {
+              if (id.endsWith('/slow.ts')) await setTimeout(1500);
+            },
+          },
           stylex({
             useCssPlaceholder: stylesheet === 'a stylesheet with the marker' ? MARKER : false,
             rsOptions: { dev: true, unstable_moduleResolution: { type: 'commonJS' } },
@@ -159,6 +178,21 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
       await project.edit('counter.tsx', counter(BLUE));
       await expect(button).toHaveCSS('color', BLUE);
       await expect(button).toHaveText('1');
+    });
+
+    // The server does not wait for the modules of a second page.
+    test('shows the styles of a second page that starts slowly', async ({
+      context,
+      page,
+      project,
+    }) => {
+      await page.goto(project.url);
+      await expect(page.getByRole('button')).toHaveCSS('color', RED);
+
+      const secondPage = await context.newPage();
+
+      await secondPage.goto(new URL('second.html', project.url).href);
+      await expect(secondPage.getByText('second', { exact: true })).toHaveCSS('color', BLUE);
     });
 
     test('shows a syntax error until the next good edit', async ({ page, project }) => {

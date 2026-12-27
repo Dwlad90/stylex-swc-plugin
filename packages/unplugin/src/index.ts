@@ -10,7 +10,7 @@ import type { TransformedOptions } from '@stylexswc/rs-compiler';
 import type { Metafile, OnEndResult } from 'esbuild';
 import { createUnplugin } from 'unplugin';
 import type { UnpluginFactory, UnpluginInstance } from 'unplugin';
-import type { Connect, ModuleNode, ViteDevServer } from 'vite';
+import type { Connect, ModuleNode, Plugin, ViteDevServer } from 'vite';
 
 import type { UnpluginStylexRSOptions } from './types';
 import createBundledDevCss from './utils/bundledDevCss';
@@ -37,12 +37,10 @@ import {
   toPosixPath,
 } from './utils/stylesheetName';
 import type { StylesheetRename } from './utils/stylesheetName';
-import createViteDevSheet, {
-  environmentOf,
-  extensionOf,
-  stopIfOnlyForRules,
-} from './utils/viteDevSheet';
+import { addStylesheetReporter, createStylesheetReporter } from './utils/stylesheetReport';
+import createViteDevSheet, { extensionOf, stopIfOnlyForRules } from './utils/viteDevSheet';
 import type { StyleXRules } from './utils/viteDevSheet';
+import { environmentOf } from './utils/viteEnvironment';
 
 function hasValidExtension(filePath: string, pageExtensions: string[]): boolean {
   return pageExtensions.includes(extensionOf(filePath));
@@ -795,6 +793,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
         config.optimizeDeps.exclude = config.optimizeDeps.exclude || [];
         config.optimizeDeps.exclude.push('@stylexjs/open-props');
+
+        if (config.command === 'serve' && normalizedOptions.useCssPlaceholder) {
+          // The type is read-only, but this is the only moment to add a plugin that must
+          // be between two plugins of Vite.
+          addStylesheetReporter(
+            config.plugins as Plugin[],
+            createStylesheetReporter(devSheet.stylesheetRevisionOf)
+          );
+        }
       },
 
       // `pre` because Vite's own resolver answers relative imports first in
@@ -856,7 +863,6 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         }
 
         const isForPage = environmentOf(this, hostOptions) === 'client';
-        const noteRules = isForPage ? devSheet.noteStylesheetLoad(cssFile) : undefined;
 
         // Without this wait, a page shows its content before its styles. Vite 4 and
         // the first versions of Vite 5 cannot tell when the page has its modules.
@@ -871,7 +877,8 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           await transformStyleXDependencies(devSheet.server, stylexRules, normalizedOptions);
           collectedCSS = getStyleXRules(stylexRules, transformedOptions);
         }
-        noteRules?.();
+        // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
+        if (isForPage && queryStart === -1) devSheet.noteStylesheetRules(id);
 
         return replaceFirstMarker(
           cssContent,

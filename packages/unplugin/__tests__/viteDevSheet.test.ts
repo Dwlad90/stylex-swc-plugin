@@ -5,6 +5,7 @@ import type { ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { normalizePath } from '../src/utils/bundledDevCss';
+import { STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
 import createViteDevSheet from '../src/utils/viteDevSheet';
 import type { StyleXRules } from '../src/utils/viteDevSheet';
 import { placeholder, removeFixtureRoots, writeFixtureRoot } from './viteFixtures';
@@ -148,107 +149,101 @@ describe('the dev stylesheet', () => {
   });
 
   // The Vite client ignores an update of a module that the page did not run yet.
-  describe('with a page that did not run its stylesheets', () => {
-    // The refresh also reads files, so the time passes in steps.
-    async function passSeconds(seconds: number, stepMs = 10) {
-      for (let passed = 0; passed < seconds * 1000; passed += stepMs) {
-        await vi.advanceTimersByTimeAsync(stepMs);
-        await new Promise(resolve => {
-          setImmediate(resolve);
-        });
-      }
-    }
-
-    /** A page gets the stylesheets, and a module with StyleX comes some seconds later. */
-    async function openPage({ loaded = ['global.css', 'other.css'], secondsLater = 0 } = {}) {
-      const send = vi.fn<(paths: string[]) => void>();
-      const root = await writeFixtureRoot('.stylex-dev-sheet-', {
-        'global.css': placeholder,
-        'other.css': placeholder,
-      });
-      const server = await startServer(send, root);
+  describe('when a page reports the stylesheet that it runs', () => {
+    async function startPage() {
+      const root = await writeFixtureRoot('.stylex-dev-sheet-', { 'global.css': placeholder });
+      const server = await startServer(() => {}, root);
       const sheet = createSheet({ hasMarker: true });
+      const send = vi.fn<(payload: unknown) => void>();
+      let report: (data: unknown, page: { send: typeof send }) => void = () => {};
 
-      Object.defineProperty(server.ws, 'clients', { value: new Set([{}]) });
+      Object.assign(server.ws, {
+        on(event: string, handler: typeof report) {
+          if (event === STYLESHEET_REPORT_EVENT) report = handler;
+        },
+      });
       sheet.configureServer(server);
       await server.transformRequest('/global.css');
-      await server.transformRequest('/other.css');
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
-      const fileOf = (name: string) => normalizePath(path.join(root, name));
+      const id = normalizePath(path.join(root, 'global.css'));
 
-      for (const name of loaded) sheet.noteStylesheetLoad(fileOf(name))();
-      await passSeconds(secondsLater, 200);
-      sheet.recordRules('a', rulesOf('a'));
-      while (send.mock.calls.length === 0) await passSeconds(0.01);
+      sheet.noteStylesheetRules(id);
 
       return {
+        id,
         server,
         sheet,
-        fileOf,
-        /** The stylesheets in each message, without the kind of the update. */
-        messages: () => send.mock.calls.map(([paths]) => Array.from(new Set(paths)).toSorted()),
+        send,
+        revision: sheet.stylesheetRevisionOf(id),
+        /** Adds a module with StyleX and waits for the refresh. */
+        addRules: async (name: string) => {
+          const sent = vi.spyOn(server.ws, 'send');
+
+          sheet.recordRules(name, rulesOf(name));
+          await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+          // The refresh is complete a moment after its message.
+          await Promise.resolve();
+          sent.mockRestore();
+        },
+        report: (data: unknown) => report(data, { send }),
       };
     }
 
-    test('repeats the message only for the stylesheets that no page loads', async () => {
-      const { fileOf, messages, sheet } = await openPage();
+    test('sends an update to a page that has old rules', async () => {
+      const { addRules, id, report, revision, send } = await startPage();
 
-      expect(messages()).toEqual([['/global.css', '/other.css']]);
+      await addRules('a');
+      report({ id, revision });
 
-      sheet.noteStylesheetLoad(fileOf('other.css'));
-      await passSeconds(0.2);
-      expect(messages().slice(1)).toEqual([['/global.css']]);
-
-      sheet.noteStylesheetLoad(fileOf('global.css'))();
-      await passSeconds(20, 200);
-      expect(messages()).toHaveLength(2);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[0]).toMatchObject({
+        type: 'update',
+        updates: [
+          { type: 'css-update', path: '/global.css' },
+          { type: 'js-update', path: '/global.css' },
+        ],
+      });
     });
 
-    test('repeats the message if the last answer has old rules', async () => {
-      const { fileOf, messages, sheet } = await openPage();
+    test('sends nothing to a page that has the newest rules', async () => {
+      const { addRules, id, report, send, sheet } = await startPage();
 
-      sheet.noteStylesheetLoad(fileOf('global.css'))();
-      sheet.noteStylesheetLoad(fileOf('other.css'))();
-      sheet.recordRules('b', rulesOf('b'));
-      while (messages().length === 1) await passSeconds(0.01);
-      await passSeconds(0.2);
+      await addRules('a');
+      sheet.noteStylesheetRules(id);
+      report({ id, revision: sheet.stylesheetRevisionOf(id) });
 
-      // The first message, the one for the new rules, and its repeat.
-      expect(messages()).toHaveLength(3);
+      expect(send).not.toHaveBeenCalled();
     });
 
-    test('stops after some seconds if no page loads the stylesheet', async () => {
-      const { messages } = await openPage();
+    // The page runs the stylesheet now, so it will use the update that is due.
+    test('sends nothing if the refresh for the new rules is still due', async () => {
+      const { id, report, revision, send, sheet } = await startPage();
 
-      await passSeconds(30, 200);
+      sheet.recordRules('a', rulesOf('a'));
+      report({ id, revision });
 
-      const { length } = messages();
-
-      await passSeconds(30, 200);
-      expect(length).toBeGreaterThan(1);
-      expect(messages()).toHaveLength(length);
+      expect(send).not.toHaveBeenCalled();
     });
 
-    // The client closes its error overlay for each message.
-    test.each([
-      ['no page loaded', { loaded: [] }],
-      ['a page loaded some time ago', { secondsLater: 11 }],
-    ])('does not repeat the message for a stylesheet that %s', async (_name, page) => {
-      const { messages } = await openPage(page);
+    test('ignores a report that is not correct, or that comes after the server closes', async () => {
+      const { addRules, id, report, revision, send, server } = await startPage();
 
-      await passSeconds(20, 200);
-      expect(messages()).toHaveLength(1);
-    });
-
-    test('sends no message after the server closes', async () => {
-      const { messages, server } = await openPage();
-
-      const { length } = messages();
-
+      await addRules('a');
+      for (const data of [
+        undefined,
+        null,
+        'global.css',
+        { id },
+        { id: 1, revision },
+        { id, revision: '0' },
+        { id: '/other.css', revision },
+      ]) {
+        report(data);
+      }
       server.watcher.emit('close');
-      await passSeconds(20, 200);
-      expect(messages()).toHaveLength(length);
+      report({ id, revision });
+
+      expect(send).not.toHaveBeenCalled();
     });
   });
 

@@ -257,6 +257,37 @@ test(
   2 * BUILD_TEST_TIMEOUT
 );
 
+// Next.js does not put such a component in the client manifest (vercel/next.js#83186), so only
+// the imports of the action lead to it.
+test(
+  'a component that only a server action imports has its rules in the sheet',
+  async () => {
+    await buildProject(
+      'carrier',
+      {
+        ...BASE,
+        'app/page.js': styled(1, ['../modules/button']),
+        'modules/button.js': [
+          "'use client';",
+          "import { load } from './action';",
+          'export const Button = () => <button onClick={() => load()} />;',
+        ].join('\n'),
+        'modules/action.js': [
+          "'use server';",
+          "import Card from './card';",
+          'export async function load() { return <Card />; }',
+        ].join('\n'),
+        'modules/card.js': styled(2, [], "'use client';"),
+      },
+      result => {
+        assertBuilt(result);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2]);
+      }
+    );
+  },
+  BUILD_TEST_TIMEOUT
+);
+
 test(
   'extractionRoots adds the modules that no import with a constant path loads',
   async () => {

@@ -1023,7 +1023,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
         name: 'framework-file',
         enforce: 'pre',
         transform(code, id) {
-          return id.endsWith('.svelte') ? `${/<script>([\s\S]*)<\/script>/.exec(code)?.[1]}` : null;
+          return id.endsWith('.svelte') ? code.slice('<script>'.length, -'</script>'.length) : null;
         },
       };
       const hot = await startHotServer(

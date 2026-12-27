@@ -8,6 +8,7 @@
     "build": "vite build",
     "dev": "vite",
     "serve": "serve --listen 3008 ./dist",
+    "test:browser": "playwright test --config playwright.browser.config.ts",
     "test:visual": "playwright test"
   },
   "dependencies": {

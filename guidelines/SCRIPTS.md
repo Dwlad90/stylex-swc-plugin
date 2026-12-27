@@ -41,8 +41,9 @@ it into dash on Linux, where its bashisms fail.
   re-run the Rust suites. Widen this set when a run reads something new: a
   missing input gives a cached pass over untested code.
 
-- `pnpm test:browser` -- the tests of `@stylexswc/nextjs-plugin` that open
-  `next dev` in Chromium, Firefox and WebKit. They are not in `pnpm test`,
+- `pnpm test:browser` -- the tests that open a dev server in Chromium, Firefox
+  and WebKit: `next dev` in `@stylexswc/nextjs-plugin`, and Vite in
+  `apps/vite-unplugin-example`. They are not in `pnpm test`,
   because they need `pnpm exec playwright install chromium firefox webkit`. CI
   runs them in the `visual-tests` job.
 - `pnpm test:scripts` -- `node --test` over `.github/scripts`, `scripts/git`,

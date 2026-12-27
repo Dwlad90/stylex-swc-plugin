@@ -38,6 +38,10 @@ type BuiltCssFile = { name: string; source: string };
  * all of it.
  */
 async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
+  return buildFixture(await writePlaceholderFixture(color));
+}
+
+async function writePlaceholderFixture(color: string): Promise<string> {
   const root = await mkdtemp(path.join(process.cwd(), '.stylex-webpack-'));
   roots.push(root);
 
@@ -62,8 +66,14 @@ async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
     })
   );
 
+  return root;
+}
+
+/** With `keepsCache`, a second build of the same fixture starts from the disk cache. */
+async function buildFixture(root: string, keepsCache = false): Promise<BuiltCssFile[]> {
   const config: Configuration = {
     context: root,
+    cache: keepsCache ? { type: 'filesystem', cacheDirectory: path.join(root, 'cache') } : false,
     entry: { main: path.join(root, 'main.js') },
     // Native CSS output, which is what emits a stylesheet asset for the
     // injection to find without a separate extraction plugin.
@@ -87,12 +97,19 @@ async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
     target: 'web',
   };
 
-  await new Promise<void>((resolve, reject) => {
-    webpack(config, (error, stats) => {
-      if (error) return reject(error);
-      if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true })));
+  const compiler = webpack(config);
 
-      return resolve();
+  await new Promise<void>((resolve, reject) => {
+    compiler.run((error, stats) => {
+      // The compiler writes its cache to the disk when it closes.
+      compiler.close(closeError => {
+        const failure = error ?? closeError;
+
+        if (failure) return reject(failure);
+        if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true })));
+
+        return resolve();
+      });
     });
   });
 
@@ -132,5 +149,20 @@ describe('@stylexswc/unplugin/webpack', () => {
     const [second] = await buildPlaceholderFixture('red');
 
     expect(first?.name).toBe(second?.name);
+  });
+
+  // A known defect: the plugin keeps the rules only in memory, and a cached module
+  // does not go through its loader again. Remove `fails` with the correction.
+  test.fails('keeps the rules when a second build starts from the disk cache', async () => {
+    const root = await writePlaceholderFixture('red');
+    const cold = await buildFixture(root, true);
+
+    // Not an assertion: here, a failure would look like the known defect.
+    if (!cold[0]?.source.includes('color')) return;
+
+    await rm(path.join(root, 'dist'), { recursive: true });
+    const warm = await buildFixture(root, true);
+
+    expect(warm).toEqual(cold);
   });
 });

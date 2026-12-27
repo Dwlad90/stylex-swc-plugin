@@ -37,6 +37,10 @@ type BuiltCssFile = { name: string; source: string };
  * build says whether it runs after this plugin's injection.
  */
 async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
+  return buildFixture(await writePlaceholderFixture(color));
+}
+
+async function writePlaceholderFixture(color: string): Promise<string> {
   const root = await mkdtemp(path.join(process.cwd(), '.stylex-rspack-'));
   roots.push(root);
 
@@ -60,8 +64,19 @@ async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
     })
   );
 
+  return root;
+}
+
+/** With `keepsCache`, a second build of the same fixture starts from the disk cache. */
+async function buildFixture(root: string, keepsCache = false): Promise<BuiltCssFile[]> {
   const config: Configuration = {
     context: root,
+    cache: keepsCache
+      ? {
+          type: 'persistent',
+          storage: { type: 'filesystem', directory: path.join(root, 'cache') },
+        }
+      : false,
     entry: { main: path.join(root, 'main.js') },
     mode: 'production',
     // A plain stylesheet, which is the only shape the marker is supported in.
@@ -81,12 +96,19 @@ async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
     target: 'web',
   };
 
-  await new Promise<void>((resolve, reject) => {
-    rspack(config, (error, stats) => {
-      if (error) return reject(error);
-      if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true })));
+  const compiler = rspack(config);
 
-      return resolve();
+  await new Promise<void>((resolve, reject) => {
+    compiler.run((error, stats) => {
+      // The compiler writes its cache to the disk when it closes.
+      compiler.close(closeError => {
+        const failure = error ?? closeError;
+
+        if (failure) return reject(failure);
+        if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true })));
+
+        return resolve();
+      });
     });
   });
 
@@ -126,5 +148,20 @@ describe('@stylexswc/unplugin/rspack', () => {
     const [second] = await buildPlaceholderFixture('red');
 
     expect(first?.name).toBe(second?.name);
+  });
+
+  // A known defect: the plugin keeps the rules only in memory, and a cached module
+  // does not go through its loader again. Remove `fails` with the correction.
+  test.fails('keeps the rules when a second build starts from the disk cache', async () => {
+    const root = await writePlaceholderFixture('red');
+    const cold = await buildFixture(root, true);
+
+    // Not an assertion: here, a failure would look like the known defect.
+    if (!cold[0]?.source.includes('color')) return;
+
+    await rm(path.join(root, 'dist'), { recursive: true });
+    const warm = await buildFixture(root, true);
+
+    expect(warm).toEqual(cold);
   });
 });

@@ -35,7 +35,11 @@ import {
   toPosixPath,
 } from './utils/stylesheetName';
 import type { StylesheetRename } from './utils/stylesheetName';
-import createViteDevSheet, { extensionOf, stopIfOnlyForRules } from './utils/viteDevSheet';
+import createViteDevSheet, {
+  environmentOf,
+  extensionOf,
+  stopIfOnlyForRules,
+} from './utils/viteDevSheet';
 import type { StyleXRules } from './utils/viteDevSheet';
 
 function hasValidExtension(filePath: string, pageExtensions: string[]): boolean {
@@ -827,7 +831,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       },
 
       // Load CSS files to replace placeholder before Vite's CSS processing
-      async load(id) {
+      async load(id, hostOptions) {
         // The runtime that links a served stylesheet under bundled serve. Any
         // other id, including the stylesheet as another environment sees it,
         // takes the regular path below.
@@ -872,10 +876,12 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           return toBuildPlaceholder(cssContent, normalizedOptions.useCssPlaceholder);
         }
 
-        // The browser ignores an update of a stylesheet that it did not run yet. Thus
-        // the first answer waits until Vite compiled the modules of the page. Vite 4
-        // cannot tell when that is.
-        await devSheet.server.waitForRequestsIdle?.(id);
+        const isForPage = environmentOf(this, hostOptions) === 'client';
+        const noteRules = isForPage ? devSheet.noteStylesheetLoad(cssFile) : undefined;
+
+        // Without this wait, a page shows its content before its styles. Vite 4 and
+        // the first versions of Vite 5 cannot tell when the page has its modules.
+        if (isForPage) await devSheet.server.waitForRequestsIdle?.(id);
 
         // Get collected StyleX CSS
         let collectedCSS = getStyleXRules(stylexRules, transformedOptions);
@@ -886,6 +892,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           await transformStyleXDependencies(devSheet.server, stylexRules, normalizedOptions);
           collectedCSS = getStyleXRules(stylexRules, transformedOptions);
         }
+        noteRules?.();
 
         return replaceFirstMarker(
           cssContent,

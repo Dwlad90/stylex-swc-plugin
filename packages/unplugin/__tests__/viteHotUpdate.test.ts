@@ -198,6 +198,18 @@ async function startHotServer(
     connectBrowser() {
       for (const handler of onConnection) handler();
     },
+    /** From now, a connected page asks for the stylesheet after each message. */
+    answerMessages() {
+      const send = server.ws.send.bind(server.ws);
+
+      Object.defineProperty(server.ws, 'clients', { value: new Set([{}]) });
+      Object.assign(server.ws, {
+        send(payload: unknown) {
+          if (isHotPayload(payload)) send(payload);
+          void server.transformRequest('/global.css');
+        },
+      });
+    },
     forgetMessages() {
       sent.length = 0;
     },
@@ -832,7 +844,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
           expect(hot.updatedPaths()).toContain(hot.cssPath);
 
           // A page reload gets the current stylesheet, so it needs no message.
-          Object.defineProperty(hot.server.ws, 'clients', { value: new Set([{}]) });
+          hot.answerMessages();
           await hot.edit('main.js', styled('blue'));
           await hot.quiet();
           hot.forgetMessages();
@@ -845,8 +857,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     );
 
-    // The browser ignores an update of a stylesheet that it did not run yet, so the
-    // first answer must have the rules.
+    // The page must not show its content before its styles.
     test('gives the rules of a slow module in the first stylesheet', async () => {
       const hot = await startHotServer(
         { 'main.js': styled('red') },
@@ -860,6 +871,38 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
         ]);
 
         expect(stylesheet?.code).toMatch(/color:\s*red/);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // A repeated message must not make Vite compile the stylesheet again.
+    test('compiles a slow stylesheet one time for new rules', async () => {
+      let compiles = 0;
+      const slow: Plugin = {
+        name: 'slow-stylesheet',
+        async transform(_code, id) {
+          if (!id.endsWith('.css')) return null;
+
+          compiles += 1;
+          await wait(1000);
+          return null;
+        },
+      };
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'late.js': styled('green') },
+        { options: { useCssPlaceholder: placeholder }, plugins: [slow] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        hot.answerMessages();
+        compiles = 0;
+        await hot.server.transformRequest('/late.js');
+        await vi.waitFor(() => expect(compiles).toBe(1), { timeout: 10_000 });
+        await wait(2000);
+
+        expect(compiles).toBe(1);
       } finally {
         await hot.close();
       }

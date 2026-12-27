@@ -3,6 +3,8 @@
 import { existsSync, globSync, readFileSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 
+import { buildProject } from '../lib/next.mjs';
+import { writeFiles, writeProject } from '../lib/project-files.mjs';
 import {
   FAILURE_FIXTURE,
   MISSING_FILE_FIXTURE,
@@ -13,10 +15,9 @@ import {
 } from './graph-fixtures.mjs';
 import { check, describeDifference } from './lib/checks.mjs';
 import { mapWithLimit } from './lib/concurrency.mjs';
-import { buildProject } from './lib/next.mjs';
 import { buildFailure } from './lib/report.mjs';
 import { RUNTIMES } from './lib/runtimes.mjs';
-import { projectDir, writeFiles, writeProject } from './lib/workspace.mjs';
+import { projectDir } from './lib/workspace.mjs';
 
 /** Turbopack uses many threads for one build, so only a few run together. */
 const BUILDS_AT_ONCE = 3;

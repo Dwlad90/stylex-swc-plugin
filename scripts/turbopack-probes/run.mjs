@@ -12,12 +12,12 @@ import { appendFileSync } from 'node:fs';
 
 import { chromium } from 'playwright';
 
+import { createWorkDir } from '../lib/work-dir.mjs';
 import { probeGraph } from './graph-probe.mjs';
 import { probeLedger } from './ledger-probe.mjs';
 import { check } from './lib/checks.mjs';
 import { parseOptions } from './lib/options.mjs';
 import { formatMarkdown, formatText } from './lib/report.mjs';
-import { createWorkDir } from './lib/work-dir.mjs';
 import { installNext } from './lib/workspace.mjs';
 
 const PROBES = {

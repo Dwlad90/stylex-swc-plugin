@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { hasEnded, run, runPnpm, start } from './process.mjs';
+
+/** Signal 0 sends nothing. It only asks if the process exists. */
+const isAlive = pid => {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+};
+
+void describe('run', () => {
+  void it('returns the exit code and both output streams', async () => {
+    const script = 'console.log("out"); console.error("err"); process.exitCode = 3';
+    const { code, output } = await run(process.execPath, ['-e', script], { timeoutMs: 30_000 });
+
+    assert.equal(code, 3);
+    assert.match(output, /out/);
+    assert.match(output, /err/);
+  });
+
+  void it('stops a command that does not end, and says so', async () => {
+    const script = 'setInterval(() => {}, 1000)';
+    const { code, timedOut, output } = await run(process.execPath, ['-e', script], {
+      timeoutMs: 200,
+    });
+
+    assert.notEqual(code, 0);
+    assert.equal(timedOut, true);
+    assert.match(output, /was stopped after 200 ms/);
+  });
+
+  void it('stops the processes that the command started', async () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'probe-run-')), 'pid');
+    const child = `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    const script = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'inherit' }); setInterval(() => {}, 1000)`;
+
+    await run(process.execPath, ['-e', script], { timeoutMs: 1_500 });
+
+    const pid = Number(readFileSync(file, 'utf8'));
+
+    rmSync(path.dirname(file), { recursive: true });
+
+    // The system can need a moment to remove a process that was killed.
+    const deadline = Date.now() + 5_000;
+
+    while (isAlive(pid) && Date.now() < deadline) await sleep(20);
+    assert.equal(isAlive(pid), false);
+  });
+
+  // A timer with no time ends after 1 ms.
+  for (const timeoutMs of [undefined, 0, -1, Number.NaN, Infinity, '100']) {
+    void it(`refuses the time limit ${String(timeoutMs)}, and starts no command`, async () => {
+      const file = path.join(mkdtempSync(path.join(tmpdir(), 'probe-run-')), 'started');
+      const script = `require('node:fs').writeFileSync(${JSON.stringify(file)}, '')`;
+
+      await assert.rejects(
+        run(process.execPath, ['-e', script], { timeoutMs }),
+        /timeoutMs must be a positive number/
+      );
+      await sleep(100);
+      assert.equal(existsSync(file), false);
+      rmSync(path.dirname(file), { recursive: true });
+    });
+  }
+
+  void it('runs pnpm with its arguments', async () => {
+    const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });
+
+    assert.equal(code, 0);
+    assert.match(output, /^\d+\.\d+\.\d+/);
+  });
+
+  void it('rejects if the command does not exist', async () => {
+    await assert.rejects(run('no-such-command-here', [], { timeoutMs: 5_000 }), /ENOENT/);
+  });
+});
+
+void describe('hasEnded', () => {
+  void it('is false while the process runs, and true after an exit code', async () => {
+    const { child, exited } = start(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+
+    assert.equal(hasEnded(child), false);
+    await exited;
+    assert.equal(hasEnded(child), true);
+  });
+
+  // Such a process has no exit code, and a server that waits for one would wait to its limit.
+  void it('is true after a signal', async () => {
+    const { child, exited } = start(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+
+    child.kill('SIGKILL');
+    await exited;
+
+    assert.equal(child.exitCode, null);
+    assert.equal(hasEnded(child), true);
+  });
+});

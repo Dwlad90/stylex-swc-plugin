@@ -2,7 +2,7 @@
 
 import { parseArgs } from 'node:util';
 
-import { readVersion, selectFrom } from '../turbopack-probes/lib/options.mjs';
+import { readVersion, selectFrom } from '../lib/options.mjs';
 
 /** The scripts of `@stylexswc/nextjs-plugin` that start Next.js. */
 const SUITES = ['test', 'test:browser'];

@@ -1,1 +1,4 @@
-{ "name": "carrier-fixture", "private": true }
+{
+  "name": "carrier-fixture",
+  "private": true
+}

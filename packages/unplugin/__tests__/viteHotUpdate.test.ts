@@ -935,30 +935,42 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
     test('compiles a module a few times for many fast edits', async () => {
       const record = recordCompiles();
+      const colors = Array.from({ length: 8 }, (_, index) => `#00000${index}`);
+      const lastEdit = Promise.withResolvers<true>();
+      let editCount = 0;
+      // Holds each compile until the server knows all edits. A fixed time would measure the
+      // machine, because a slow one ends a compile between two edits.
+      const holdCompiles: Plugin = {
+        name: 'hold-compiles',
+        enforce: 'pre',
+        async transform(code) {
+          if (code.includes('#')) await lastEdit.promise;
+          return null;
+        },
+        handleHotUpdate() {
+          editCount += 1;
+        },
+      };
       const hot = await startHotServer(
         { 'main.js': styled('red') },
-        {
-          options: { useCssPlaceholder: placeholder },
-          plugins: [record, slowCompile('#', 200)],
-        }
+        { options: { useCssPlaceholder: placeholder }, plugins: [record, holdCompiles] }
       );
 
       try {
         await hot.open('/main.js');
         record.compiled.length = 0;
 
-        const colors = Array.from({ length: 8 }, (_, index) => `#00000${index}`);
-
-        for (const color of colors) {
-          await hot.write('main.js', styled(color));
-          await wait(10);
-        }
-        await wait(800);
+        for (const color of colors) await hot.write('main.js', styled(color));
+        await vi.waitFor(() => expect(editCount).toBe(colors.length), { timeout: 10_000 });
+        // The hook of StyleX comes after this one, in the same turn of the event loop.
+        await wait(0);
+        lastEdit.resolve(true);
         await hot.quiet();
 
         expect(await hot.css()).toContain('#000007');
         expect(record.compiled.length).toBeLessThanOrEqual(3);
       } finally {
+        lastEdit.resolve(true);
         await hot.close();
       }
     });

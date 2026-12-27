@@ -545,6 +545,12 @@ Either pass a `transformCss` function, or enable `useCssPlaceholder` so the
 generated CSS lands in a real CSS file and flows through your bundler's normal
 CSS pipeline.
 
+### Can I use the disk cache of webpack or Rspack?
+
+Yes. The plugin keeps the rules of each module in the cache of the bundler. Rspack
+must be version 1.4.0 or later. Delete the cache one time if a version of this
+plugin before 0.20.4 made it, because it has no rules.
+
 ### Does hot module replacement work?
 
 Yes. The plugin participates in each bundler's standard transform pipeline, so

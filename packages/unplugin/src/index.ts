@@ -24,6 +24,7 @@ import type { CssInjectionTarget, FinalizeCss } from './utils/cssPlaceholder';
 import generateHash from './utils/generateHash';
 import getStyleXRules from './utils/getStyleXRules';
 import hasUnresolvedDefineConstAtRule from './utils/hasUnresolvedDefineConstAtRule';
+import { restoreModuleRules, saveModuleRules } from './utils/moduleRules';
 import normalizeOptions, { identityTransformCss } from './utils/normalizeOptions';
 import resolveStylesheetHref from './utils/resolveStylesheetHref';
 import {
@@ -679,6 +680,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
       if (!hasStyleX) {
         if (ownsRules) devSheet.recordRules(id, undefined);
+        saveModuleRules(this, id, []);
         stopIfOnlyForRules(id);
         return null;
       }
@@ -709,6 +711,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         devSheet.forgetError(id);
         if (normalizedOptions.extractCSS) devSheet.recordRules(id, metadata.stylex);
       }
+      saveModuleRules(this, id, metadata.stylex);
       stopIfOnlyForRules(id);
 
       return {
@@ -1188,6 +1191,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
     // past the checker -- which is the type safety `injectStyleXCss` exists to
     // keep. The duplication is the wiring only; all the logic is shared.
     rspack(compiler) {
+      if (normalizedOptions.extractCSS) {
+        // Not `thisCompilation`: a child compiler has its own modules.
+        compiler.hooks.compilation.tap(PLUGIN_NAME, compilation => {
+          compilation.hooks.finishModules.tap(PLUGIN_NAME, modules => {
+            restoreModuleRules(modules, stylexRules);
+          });
+        });
+      }
+
       if (!normalizedOptions.useCssPlaceholder) return;
 
       const injectMarker = normalizedOptions.useCssPlaceholder;
@@ -1216,6 +1228,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       });
     },
     webpack(compiler) {
+      if (normalizedOptions.extractCSS) {
+        // Not `thisCompilation`: a child compiler has its own modules.
+        compiler.hooks.compilation.tap(PLUGIN_NAME, compilation => {
+          compilation.hooks.finishModules.tap(PLUGIN_NAME, modules => {
+            restoreModuleRules(modules, stylexRules);
+          });
+        });
+      }
+
       if (!normalizedOptions.useCssPlaceholder) return;
 
       const injectMarker = normalizedOptions.useCssPlaceholder;

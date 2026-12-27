@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { rspack } from '@rspack/core';
@@ -6,6 +6,8 @@ import type { Configuration } from '@rspack/core';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import stylexRspack from '../src/rspack';
+import { readBuiltCss, testWarmDiskCache } from './warmDiskCache';
+import type { BuildSettings, BuiltCssFile } from './warmDiskCache';
 
 const roots: string[] = [];
 const placeholder = '/* @stylex-placeholder */';
@@ -25,8 +27,6 @@ import * as stylex from '@stylexjs/stylex';
 export const styles = stylex.create({ root: { color: '${color}' } });
 `;
 }
-
-type BuiltCssFile = { name: string; source: string };
 
 /**
  * Builds a fixture the way a production Rspack app is built, with a
@@ -67,8 +67,7 @@ async function writePlaceholderFixture(color: string): Promise<string> {
   return root;
 }
 
-/** With `keepsCache`, a second build of the same fixture starts from the disk cache. */
-async function buildFixture(root: string, keepsCache = false): Promise<BuiltCssFile[]> {
+function createCompiler(root: string, { keepsCache = false, options }: BuildSettings = {}) {
   const config: Configuration = {
     context: root,
     cache: keepsCache
@@ -86,17 +85,22 @@ async function buildFixture(root: string, keepsCache = false): Promise<BuiltCssF
     // stylesheet import has an effect, and would drop it. A real app declares
     // `sideEffects` and keeps it.
     optimization: { minimize: false, sideEffects: false },
-    output: { cssFilename: '[name].[contenthash].css', path: path.join(root, 'dist') },
+    output: { clean: true, cssFilename: '[name].[contenthash].css', path: path.join(root, 'dist') },
     plugins: [
       stylexRspack({
         useCssPlaceholder: placeholder,
         rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } },
+        ...options,
       }),
     ],
     target: 'web',
   };
 
-  const compiler = rspack(config);
+  return rspack(config);
+}
+
+async function buildFixture(root: string, settings?: BuildSettings): Promise<BuiltCssFile[]> {
+  const compiler = createCompiler(root, settings);
 
   await new Promise<void>((resolve, reject) => {
     compiler.run((error, stats) => {
@@ -112,15 +116,7 @@ async function buildFixture(root: string, keepsCache = false): Promise<BuiltCssF
     });
   });
 
-  const outDir = path.join(root, 'dist');
-  const names = (await readdir(outDir)).filter(name => name.endsWith('.css'));
-
-  return Promise.all(
-    names.toSorted().map(async name => ({
-      name,
-      source: await readFile(path.join(outDir, name), 'utf8'),
-    }))
-  );
+  return readBuiltCss(root);
 }
 
 describe('@stylexswc/unplugin/rspack', () => {
@@ -150,18 +146,9 @@ describe('@stylexswc/unplugin/rspack', () => {
     expect(first?.name).toBe(second?.name);
   });
 
-  // A known defect: the plugin keeps the rules only in memory, and a cached module
-  // does not go through its loader again. Remove `fails` with the correction.
-  test.fails('keeps the rules when a second build starts from the disk cache', async () => {
-    const root = await writePlaceholderFixture('red');
-    const cold = await buildFixture(root, true);
-
-    // Not an assertion: here, a failure would look like the known defect.
-    if (!cold[0]?.source.includes('color')) return;
-
-    await rm(path.join(root, 'dist'), { recursive: true });
-    const warm = await buildFixture(root, true);
-
-    expect(warm).toEqual(cold);
+  testWarmDiskCache({
+    build: buildFixture,
+    createCompiler,
+    writeFixture: writePlaceholderFixture,
   });
 });

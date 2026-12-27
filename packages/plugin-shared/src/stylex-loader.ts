@@ -85,9 +85,9 @@ function transform(
 
   // webpack rule transport: buildInfo is persisted in webpack's filesystem
   // cache alongside the module, so the plugin can re-collect rules on cached
-  // rebuilds. rspack loaders don't expose a persistent `_module.buildInfo`
-  // across the native boundary — there the identifier query below is the
-  // transport and this write is a harmless no-op.
+  // rebuilds. The Rspack plugin does not read it, because Rspack before 1.4.0
+  // does not persist it and no version keeps an `Infinity` in it. There, the
+  // identifier query below is the transport.
   const buildInfo = (loader._module as { buildInfo?: Record<string, unknown> } | undefined)
     ?.buildInfo;
 

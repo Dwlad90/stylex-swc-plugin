@@ -157,6 +157,7 @@ async function injectIntoCssAssets(
       },
     },
     hooks: {
+      compilation: { tap: vi.fn() },
       thisCompilation: {
         tap: vi.fn((_name: string, callback: (compilation: unknown) => void) =>
           callback(compilation)

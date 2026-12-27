@@ -313,6 +313,40 @@ async function invalidateAndCollectCssModules(
   return cssModules;
 }
 
+/** Tells if only the server imports things through this module of Vite 4 or 5. */
+function isServerOnlyModule(module: object): boolean {
+  const { clientImportedModules, ssrImportedModules } = module as Partial<ModuleNode>;
+
+  return !clientImportedModules?.size && !!ssrImportedModules?.size;
+}
+
+/**
+ * Compiles an edited file again, in each environment that uses it. It uses the
+ * full plugin pipeline, because StyleX cannot read some raw files, for example
+ * a file with compile-time macros.
+ */
+async function transformEditedModules(
+  server: ViteDevServer,
+  file: string,
+  normalizedOptions: NormalizedOptions
+): Promise<void> {
+  // Vite 4 and 5 have no environments. There, the server has the same methods.
+  const environments = Object.values(server.environments ?? { server });
+
+  await Promise.all(
+    environments.flatMap(environment =>
+      Array.from(environment.moduleGraph.getModulesByFile(file) ?? [], async module => {
+        if (!module.id || !shouldTransformStyleXFile(module.id, normalizedOptions)) return;
+        // Vite 4 and 5 would compile a module of the server for the browser.
+        if (!server.environments && isServerOnlyModule(module)) return;
+
+        // The next request for the module gives the same error to the user.
+        await environment.transformRequest(module.url).catch(() => null);
+      })
+    )
+  );
+}
+
 async function transformStyleXDependencies(
   server: ViteDevServer,
   stylexRules: StyleXRules,
@@ -1183,88 +1217,39 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           }
         );
       },
-      async handleHotUpdate({ file: id, file, server, read, modules }) {
-        // For Vue files, include CSS module but don't transform
-        // (raw .vue files have <template>, <style> sections that SWC can't parse)
-        // The transform hook will update stylexRules when Vue plugin converts it to JS
-        if (file.endsWith('.vue')) {
-          if (normalizedOptions.useCssPlaceholder) {
-            // Find CSS modules that contain the placeholder
-            const cssModules = await invalidateAndCollectCssModules(
-              server,
-              normalizedOptions.useCssPlaceholder,
-              cssMarkerCache
-            );
+      // Vite tells the browser about an edit after this hook. A page reload can
+      // ask for the stylesheet before the module, so the rules must be ready.
+      async handleHotUpdate({ file, server, modules, read }) {
+        // The Vue plugin compares an edit with the version it compiled last, so
+        // it must be the first one to read the file. The transform hook gets
+        // the rules when the browser asks for the module.
+        const isVue = file.endsWith('.vue');
 
-            if (cssModules.length > 0) {
-              // Return BOTH Vue modules and CSS - Vite will fetch Vue first, triggering
-              // our transform hook to update stylexRules before CSS is fetched
-              return [...modules, ...cssModules];
-            }
-          }
+        if (!isVue) {
+          // For example a stylesheet or an image, which have no StyleX code.
+          if (!hasValidExtension(file, normalizedOptions.pageExtensions)) return undefined;
 
-          return undefined;
+          const previousRevision = rulesRevision;
+
+          // An editor can make a file empty before it writes it. This waits for
+          // the content, but Vite itself does not wait when it loads a module.
+          await read();
+          await transformEditedModules(server, file, normalizedOptions);
+
+          if (rulesRevision === previousRevision) return undefined;
         }
 
-        // Skip files that wouldn't pass transformInclude (e.g. package.json, .css, images)
-        // to avoid parsing non-JS/TS files with SWC
-        if (!hasValidExtension(file, normalizedOptions.pageExtensions)) {
-          return undefined;
-        }
+        // Without a marker, the transform hook sends the update.
+        if (!normalizedOptions.useCssPlaceholder) return undefined;
 
-        const inputCode = await read();
-
-        if (!hasStyleXCode(normalizedOptions, inputCode)) {
-          clearCollectedRulesForId(id);
-          return undefined;
-        }
-
-        transformStyleXCode(file, inputCode, normalizedOptions, stylexRules, id);
-
-        const { processedFileName, collectedCSS } = await generateCSSAssets(
-          stylexRules,
-          normalizedOptions,
-          transformedOptions,
-          viteUserAssetsDir
+        const cssModules = await invalidateAndCollectCssModules(
+          server,
+          normalizedOptions.useCssPlaceholder,
+          cssMarkerCache
         );
 
-        if (!collectedCSS) return undefined;
-
-        if (normalizedOptions.useCssPlaceholder) {
-          // Find CSS modules that contain the placeholder
-          const cssModules = await invalidateAndCollectCssModules(
-            server,
-            normalizedOptions.useCssPlaceholder,
-            cssMarkerCache
-          );
-
-          if (cssModules.length > 0) {
-            // Return both the changed modules and CSS modules
-            // Vite will handle HMR for both
-            return [...modules, ...cssModules];
-          }
-        } else {
-          // Original behavior for non-placeholder mode
-          if (processedFileName) {
-            const normalizedFileName = ensureLeadingSlash(processedFileName);
-
-            server.ws.send({
-              type: 'update',
-              updates: [
-                {
-                  acceptedPath: normalizedFileName,
-                  path: normalizedFileName,
-                  timestamp: Date.now(),
-                  type: 'css-update',
-                },
-              ],
-            });
-          }
-        }
-
-        // Undefined tells Vite to apply its default HMR handling; the array
-        // returns above are the only cases that override it.
-        return undefined;
+        // The array replaces the modules that Vite updates. Undefined keeps them.
+        return cssModules.length > 0 ? [...modules, ...cssModules] : undefined;
       },
       transformIndexHtml: async (html, ctx) => {
         // Skip HTML injection when using useCssPlaceholder

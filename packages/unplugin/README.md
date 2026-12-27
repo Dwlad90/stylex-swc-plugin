@@ -548,6 +548,9 @@ CSS pipeline.
 Yes. The plugin participates in each bundler's standard transform pipeline, so
 style changes update through the dev server like any other module.
 
+With Vite, a hot update also uses the output of the plugins that run before this
+one. Thus you can edit a file that has compile-time macros.
+
 ### Is this an official StyleX package?
 
 No. It is a community-maintained alternative to the official tooling and is not

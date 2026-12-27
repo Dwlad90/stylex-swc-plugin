@@ -1,16 +1,55 @@
 /** The stylesheet in the dev server of Vite: how new rules get to the browser. */
 
 import { promises } from 'node:fs';
+import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
+import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
+import type { StyleXMetadata } from '@stylexswc/rs-compiler';
 import type {
   DevEnvironment,
   EnvironmentModuleNode,
+  HmrContext,
   ModuleNode,
   Rollup,
   ViteDevServer,
 } from 'vite';
 
+import { normalizePath } from './bundledDevCss';
+import type { BundledDevCss } from './bundledDevCss';
 import type { NormalizedOptions } from './normalizeOptions';
+
+export type StyleXRules = Record<string, StyleXMetadata['stylex']>;
+
+/**
+ * How many times in a row a dev CSS refresh may fail before the plugin stops
+ * retrying it. Enough to ride out a reconnecting websocket, small enough that a
+ * socket which never recovers stops logging.
+ */
+const MAX_CSS_REFRESH_FAILURES = 3;
+
+/** The extension of a file or a module id, without the dot and the query. */
+export function extensionOf(filePath: string): string {
+  return path.extname(filePath).slice(1).split('?', 1)[0] ?? '';
+}
+
+const COMPILED_EXTENSIONS: ReadonlySet<string> = new Set(INCLUDE_EXTENSIONS);
+
+/** What the dev server knows about a module that it compiled. */
+interface DevModuleRecord {
+  /** The environment whose compile got StyleX code last, possibly from a macro. */
+  readonly styledIn: string | undefined;
+  /** Only the server compiled the module. Known for Vite 4 and 5 only. */
+  readonly isServerOnly: boolean;
+  /** The last error of the module in the log. */
+  loggedError?: string | undefined;
+}
+
+/** The compile of an edited file, which the edits that come during it share. */
+interface RunningCompile {
+  hasNewEdit: boolean;
+  end: Promise<void>;
+}
 
 /**
  * Helper function to invalidate and collect CSS modules containing the placeholder.
@@ -19,7 +58,7 @@ import type { NormalizedOptions } from './normalizeOptions';
  * @param placeholder - CSS placeholder string to search for
  * @returns Array of CSS modules that contain the placeholder
  */
-export async function invalidateAndCollectCssModules(
+async function invalidateAndCollectCssModules(
   server: ViteDevServer,
   placeholder: NormalizedOptions['useCssPlaceholder'],
   carriesMarker: Map<string, boolean>
@@ -73,14 +112,14 @@ export async function invalidateAndCollectCssModules(
 }
 
 /** Tells if Vite 4 or 5 compiles a module for the server. */
-export function isServerCompile(options: unknown): boolean {
+function isServerCompile(options: unknown): boolean {
   return (
     typeof options === 'object' && options !== null && 'ssr' in options && options.ssr === true
   );
 }
 
 /** Tells if a hook runs in an environment of a Vite dev server, from Vite 6. */
-export function hasDevEnvironment(
+function hasDevEnvironment(
   context: object
 ): context is { environment: Pick<DevEnvironment, 'moduleGraph' | 'name'> } {
   if (!('environment' in context)) return false;
@@ -101,7 +140,7 @@ interface CompileTarget {
   readonly compile: (id: string, source: string) => Promise<unknown>;
 }
 
-export function compileTargetsOf(
+function compileTargetsOf(
   server: ViteDevServer,
   file: string,
   isServerOnly: (id: string) => boolean
@@ -153,7 +192,7 @@ function codeOf(loaded: Rollup.LoadResult, source: string): string {
  * Vite would keep its result. The result is only for the rules, so `mayHaveStyleX`
  * keeps other modules out.
  */
-export async function compileEditedModules(
+async function compileEditedModules(
   targets: readonly CompileTarget[],
   source: string,
   mayHaveStyleX: (id: string) => boolean
@@ -183,4 +222,392 @@ export async function compileEditedModules(
       })
     )
   );
+}
+
+export interface ViteDevSheetHost {
+  readonly cssPlaceholder: NormalizedOptions['useCssPlaceholder'];
+  /** The rules of all modules. The plugin reads them, and this file changes them. */
+  readonly rules: StyleXRules;
+  readonly bundledDevCss: Pick<BundledDevCss, 'configureServer' | 'enabled' | 'refresh'>;
+  /** The path of the standalone stylesheet, or `null` before a page asks for it. */
+  readonly linkPath: () => string | null;
+  /** Tells if the path of a file or a module has an extension that the user selected. */
+  readonly hasValidExtension: (file: string) => boolean;
+  readonly hasStyleX: (code: string) => boolean;
+  /** Tells if StyleX compiles a module. */
+  readonly isSelected: (id: string) => boolean;
+}
+
+export interface ViteDevSheet {
+  /** The running dev server, or `null` in a build and on other hosts. */
+  readonly server: ViteDevServer | null;
+  readonly configureServer: (server: ViteDevServer) => void;
+  /** Keeps the rules of a module, or drops them if it has none. */
+  readonly recordRules: (id: string, moduleRules: StyleXMetadata['stylex'] | undefined) => void;
+  /**
+   * Notes a compile of a module. Gives `false` if its rules must not be recorded, because
+   * a newer compile or a different environment has them.
+   */
+  readonly noteCompile: (
+    context: object,
+    id: string,
+    hasStyleX: boolean,
+    hostOptions: unknown
+  ) => boolean;
+  /** Writes an error of a module to the log, if it is not the last one of that module. */
+  readonly logError: (id: string, message: string, error: unknown) => void;
+  /** Notes that the module has no error now. */
+  readonly forgetError: (id: string) => void;
+  readonly handleHotUpdate: (context: HmrContext) => Promise<ModuleNode[] | undefined>;
+}
+
+export default function createViteDevSheet({
+  bundledDevCss,
+  cssPlaceholder,
+  hasStyleX,
+  hasValidExtension,
+  isSelected,
+  linkPath,
+  rules,
+}: ViteDevSheetHost): ViteDevSheet {
+  // Scoped to this plugin instance so multiple compilers/builds sharing the
+  // same process (e.g. Next.js client/server, or several Vite dev servers)
+  // don't clobber each other's dev-server reference or invalidation flag.
+  let currentServer: ViteDevServer | null = null;
+  // Counts the changes of the collected rules. A refresh is owed
+  // whenever this moves past the revision the last one covered, which is what
+  // makes late modules -- anything behind a dynamic import -- reach the browser.
+  let rulesRevision = 0;
+  let refreshedRulesRevision = 0;
+  let cssRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // A refresh whose update never reached the browser leaves the stylesheet
+  // stale, and no further transform is guaranteed to come along and re-arm it,
+  // so the failure has to retry itself. Counted so a permanently broken socket
+  // cannot turn into an endless retry loop.
+  let cssRefreshFailures = 0;
+  // Which stylesheets hold the marker, keyed by file path. Cleared per file by
+  // the watcher below, since only an edit can change the answer.
+  const cssMarkerCache = new Map<string, boolean>();
+  // The modules that the dev server compiled, keyed by module id.
+  const devModules = new Map<string, DevModuleRecord>();
+  // The files that the hot update hook compiles at this moment.
+  const runningCompiles = new Map<string, RunningCompile>();
+  // The last message about the stylesheet got to no browser.
+  let isStylesheetUnannounced = false;
+
+  // Debounced so a burst of transforms costs one refresh, and re-armable so the
+  // next burst gets its own. `currentServer` is re-read inside the callback
+  // rather than captured: it is mutable and the server can be torn down during
+  // the wait.
+  function scheduleCssRefresh(): void {
+    if (cssRefreshTimer || rulesRevision === refreshedRulesRevision) return;
+
+    cssRefreshTimer = setTimeout(() => {
+      cssRefreshTimer = null;
+
+      const server = currentServer;
+      if (!server) return;
+
+      const coveredRevision = rulesRevision;
+
+      // `setTimeout` expects a void-returning callback, so the async work is
+      // wrapped rather than handed to it directly. The `catch` is the part that
+      // matters: nothing awaits this, so without it a rejection would reach
+      // `unhandledRejection` and take the dev server down over a failed CSS
+      // refresh. `void` alone would silence the lint without handling anything.
+      void (async () => {
+        if (bundledDevCss.enabled) {
+          // No module graph to invalidate under bundled serve: the browser is
+          // told to refetch the served stylesheet instead.
+          bundledDevCss.refresh();
+        } else {
+          // Find all CSS modules that actually contain the placeholder
+          const cssModules = await invalidateAndCollectCssModules(
+            server,
+            cssPlaceholder,
+            cssMarkerCache
+          );
+          // Both kinds go out for each marker stylesheet: one reached through
+          // `<link>` is swapped in place by a `css-update`, while one imported
+          // from JavaScript lives in a `<style>` element that only a
+          // `js-update` of its module re-injects. The graph does not tell the
+          // two apart (a linked stylesheet is registered as a `js` node too),
+          // and the client ignores the kind with no target. The standalone
+          // stylesheet is always linked.
+          const kinds = cssPlaceholder
+            ? (['css-update', 'js-update'] as const)
+            : (['css-update'] as const);
+          const paths = cssModules.map(mod => mod.url);
+
+          const standalonePath = cssPlaceholder ? null : linkPath();
+
+          if (standalonePath) paths.push(standalonePath);
+
+          if (paths.length > 0) {
+            // A page loads its modules before it opens its socket.
+            isStylesheetUnannounced = server.ws.clients.size === 0;
+
+            const timestamp = Date.now();
+            server.ws.send({
+              type: 'update',
+              updates: paths.flatMap(url =>
+                kinds.map(type => ({ type, acceptedPath: url, path: url, timestamp }))
+              ),
+            });
+          }
+        }
+
+        // Only now is the revision genuinely covered. Recording it before the
+        // send would call a refresh done that the browser never heard about.
+        refreshedRulesRevision = coveredRevision;
+        cssRefreshFailures = 0;
+
+        // Rules that arrived while this refresh was in flight need their own.
+        if (currentServer === server) scheduleCssRefresh();
+      })().catch((error: unknown) => {
+        console.error('StyleX: failed to refresh the stylesheet in the browser', error);
+
+        // The revision is untouched, so the refresh is still owed. Re-arm it
+        // here because nothing else will, and stop once the budget is spent so
+        // a socket that never recovers cannot spin.
+        cssRefreshFailures += 1;
+
+        if (cssRefreshFailures < MAX_CSS_REFRESH_FAILURES && currentServer === server) {
+          scheduleCssRefresh();
+        }
+      });
+    }, 50);
+  }
+
+  // The collected rules changed, so the browser needs the stylesheet again.
+  function announceRulesChange(): void {
+    rulesRevision += 1;
+
+    if (!currentServer) return;
+
+    // New rules deserve a fresh set of attempts, so the retry budget
+    // counts only the failures that happened with no new work in between.
+    cssRefreshFailures = 0;
+    scheduleCssRefresh();
+  }
+
+  // Keeps the rules of a module, or drops them if it has none. The rules
+  // accumulate across a watch session, so old ones would stay in the sheet.
+  function recordRules(id: string, moduleRules: StyleXMetadata['stylex'] | undefined): void {
+    const nextRules = moduleRules?.length ? moduleRules : undefined;
+
+    if (isDeepStrictEqual(rules[id], nextRules)) return;
+
+    if (nextRules) {
+      rules[id] = nextRules;
+    } else {
+      Reflect.deleteProperty(rules, id);
+    }
+
+    announceRulesChange();
+  }
+
+  // Vite keeps the result of the newest compile. If it has one, a compile that
+  // still runs started before the last edit, and its rules are old. This does
+  // not see the compile of the hook, whose result Vite does not get.
+  function isOutdatedCompile(
+    server: ViteDevServer,
+    context: object,
+    id: string,
+    hostOptions: unknown
+  ): boolean {
+    if (hasDevEnvironment(context)) {
+      return !!context.environment.moduleGraph.getModuleById(id)?.transformResult;
+    }
+
+    const module = server.moduleGraph.getModuleById(id);
+
+    return !!(isServerCompile(hostOptions) ? module?.ssrTransformResult : module?.transformResult);
+  }
+
+  // Notes the result of a compile. Gives `false` if a different environment has
+  // the StyleX code of the module: server components, for example, get only a
+  // reference to a module of the browser, and that must not remove its rules.
+  function noteCompile(
+    context: object,
+    id: string,
+    isStyled: boolean,
+    hostOptions: unknown
+  ): boolean {
+    if (!currentServer) return true;
+    if (isOutdatedCompile(currentServer, context, id, hostOptions)) return false;
+
+    const previous = devModules.get(id);
+    const isServer = isServerCompile(hostOptions);
+    const environment = hasDevEnvironment(context)
+      ? context.environment.name
+      : isServer
+        ? 'ssr'
+        : 'client';
+    const isOwner = isStyled || (previous?.styledIn ?? environment) === environment;
+
+    devModules.set(id, {
+      styledIn: isStyled ? environment : isOwner ? undefined : previous?.styledIn,
+      isServerOnly: !currentServer.environments && (previous?.isServerOnly ?? true) && isServer,
+      // A module with no StyleX has no error, so the next one is news.
+      loggedError: isStyled || !isOwner ? previous?.loggedError : undefined,
+    });
+
+    return isOwner;
+  }
+
+  // Runs one compile at a time for each file. After the last edit the file is
+  // compiled one more time, so an old compile cannot replace newer rules.
+  function compileNewestEdit(file: string, compile: () => Promise<void>): Promise<void> {
+    const running = runningCompiles.get(file);
+
+    if (running) {
+      running.hasNewEdit = true;
+      return running.end;
+    }
+
+    const current: RunningCompile = { hasNewEdit: false, end: Promise.resolve() };
+    const compileUntilNewest = async () => {
+      do {
+        current.hasNewEdit = false;
+        await compile();
+      } while (current.hasNewEdit);
+    };
+
+    runningCompiles.set(file, current);
+    current.end = compileUntilNewest().finally(() => {
+      if (runningCompiles.get(file) === current) runningCompiles.delete(file);
+    });
+
+    return current.end;
+  }
+
+  // The hook, the browser and each environment compile the same broken text.
+  function logError(id: string, message: string, error: unknown): void {
+    const record = devModules.get(id);
+
+    if (record?.loggedError === message) return;
+    if (record) record.loggedError = message;
+
+    console.error(message, error);
+  }
+
+  function forgetError(id: string): void {
+    const record = devModules.get(id);
+
+    if (record) record.loggedError = undefined;
+  }
+
+  // Forgets each module of a deleted file, also the ones with a query. The rules
+  // stay after a restart of the server, and the records do not.
+  function forgetDeletedFile(file: string): void {
+    for (const id of new Set([...devModules.keys(), ...Object.keys(rules)])) {
+      if (id.split('?', 1)[0] !== file) continue;
+
+      devModules.delete(id);
+      recordRules(id, undefined);
+    }
+  }
+
+  function configureServer(server: ViteDevServer): void {
+    if (cssRefreshTimer) {
+      clearTimeout(cssRefreshTimer);
+      cssRefreshTimer = null;
+    }
+
+    currentServer = server;
+    refreshedRulesRevision = rulesRevision;
+    cssRefreshFailures = 0;
+    cssMarkerCache.clear();
+    devModules.clear();
+    runningCompiles.clear();
+    isStylesheetUnannounced = false;
+
+    bundledDevCss.configureServer(server);
+
+    // Editing a stylesheet is the only thing that can add or remove its
+    // marker, so the cached answer is dropped for exactly that file.
+    // The watcher reports native paths, and Vite uses forward slashes.
+    const forgetMarker = (file: string) => cssMarkerCache.delete(normalizePath(file));
+
+    server.watcher.on('change', forgetMarker);
+    server.watcher.on('unlink', forgetMarker);
+    server.watcher.on('add', forgetMarker);
+    server.watcher.on('unlink', file => forgetDeletedFile(normalizePath(file)));
+
+    server.ws.on('connection', () => {
+      if (isStylesheetUnannounced && currentServer === server) announceRulesChange();
+    });
+
+    server.watcher.once('close', () => {
+      if (currentServer !== server) return;
+
+      currentServer = null;
+      cssMarkerCache.clear();
+      if (cssRefreshTimer) {
+        clearTimeout(cssRefreshTimer);
+        cssRefreshTimer = null;
+      }
+    });
+  }
+
+  // Vite tells the browser about an edit after this hook. A page reload can
+  // ask for the stylesheet before the module, so the rules must be ready.
+  async function handleHotUpdate({
+    file,
+    server,
+    modules,
+    read,
+  }: HmrContext): Promise<ModuleNode[] | undefined> {
+    // For example a stylesheet or an image, which have no StyleX code. The
+    // parts of a Vue file have their own extensions in the module id.
+    if (!file.endsWith('.vue') && !hasValidExtension(file)) {
+      return undefined;
+    }
+
+    // Vue, Svelte and Astro compare an edit with the version they compiled
+    // last, so their plugin must be the first one to compile the file. The
+    // transform hook gets the rules when the browser asks for the module.
+    if (COMPILED_EXTENSIONS.has(extensionOf(file))) {
+      const targets = compileTargetsOf(server, file, id => !!devModules.get(id)?.isServerOnly);
+
+      await compileNewestEdit(file, async () => {
+        // An editor can make a file empty before it writes it. This waits for
+        // the content, but Vite itself does not wait when it loads a module.
+        const source = await read();
+        const mentionsStyleX = hasStyleX(source);
+
+        await compileEditedModules(
+          targets,
+          source,
+          // A macro can add StyleX that the text does not show. If this edit
+          // is the first one that does it, the rules come with the module.
+          id => isSelected(id) && (mentionsStyleX || devModules.get(id)?.styledIn !== undefined)
+        );
+      });
+
+      // No rule changed, or a refresh already covered the new rules.
+      if (rulesRevision === refreshedRulesRevision) return undefined;
+    }
+
+    // The standalone stylesheet is no module. The refresh sends its update.
+    if (!cssPlaceholder) return undefined;
+
+    const cssModules = await invalidateAndCollectCssModules(server, cssPlaceholder, cssMarkerCache);
+
+    // The array replaces the modules that Vite updates. Undefined keeps them.
+    return cssModules.length > 0 ? [...modules, ...cssModules] : undefined;
+  }
+
+  return {
+    get server() {
+      return currentServer;
+    },
+    configureServer,
+    forgetError,
+    handleHotUpdate,
+    logError,
+    noteCompile,
+    recordRules,
+  };
 }

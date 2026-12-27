@@ -738,6 +738,26 @@ Without `include`, that plugin finds your direct dependencies that use StyleX.
 Yes. Styles are extracted at build time from both Server and Client Components
 into static CSS, so there is no runtime cost either way.
 
+### A Server Action that returns a Client Component fails
+
+This is a Next.js issue, not a StyleX one
+([vercel/next.js#83186](https://github.com/vercel/next.js/issues/83186)). It
+occurs if a Client Component imports the action, and only the action imports the
+component that it returns. Next.js then does not put that component in the
+client manifest of the page. The action fails with `Could not find the module …
+in the React Client Manifest`, but its HTTP status can still be 200.
+
+Until Next.js corrects this, use one of these solutions:
+
+- Import the action in a Server Component of the page, and give it to the Client
+  Component as a prop.
+- Import the returned component in a Server Component of the page. Also use the
+  import, for example as an argument of a function, so that the bundler does not
+  remove it.
+
+The [carrier setup](#carrier-setup) extracts the styles of that component in all
+cases. The `/rspack` export extracts them only with one of these solutions.
+
 ### My Rspack build hangs when I add a `proxy.ts`
 
 This is an upstream Next.js 16 + `next-rspack` issue, not a StyleX one: Next.js

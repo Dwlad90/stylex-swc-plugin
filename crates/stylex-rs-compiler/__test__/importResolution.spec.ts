@@ -1,0 +1,127 @@
+// Which file an import of variables finds. The path of that file is in the hash of each
+// variable name, so a different file gives a different class name. The order in the
+// `aliases` object decides between two files, and only a test through the addon can show
+// that this order survives. Each answer is compared with `@stylexjs/babel-plugin`.
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+
+import * as babel from '@babel/core';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { transform } from '../dist/index.js';
+import { loadBabelPlugin } from '../parity/lib/compilers.js';
+
+type AliasEntry = [alias: string, targets: string[]];
+type Aliases = Record<string, string[]>;
+
+const { plugin } = loadBabelPlugin();
+
+let root: string;
+
+beforeAll(() => {
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'stylex-import-resolution-')));
+
+  writeFile('package.json', JSON.stringify({ name: 'app', version: '1.0.0' }));
+
+  for (const file of ['a/olors.stylex.js', 'b/colors.stylex.js', 'c/t.stylex.js']) {
+    writeFile(file);
+  }
+
+  for (const extension of ['js', 'ts', 'tsx', 'jsx', 'mjs', 'cjs']) {
+    writeFile(`all/t.stylex.${extension}`);
+  }
+
+  for (const extension of ['ts', 'tsx', 'jsx']) {
+    writeFile(`typed/t.stylex.${extension}`);
+  }
+});
+
+afterAll(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+function writeFile(file: string, text = ''): void {
+  const target = path.join(root, file);
+
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, text);
+}
+
+/** The rules that each compiler gives for a style with an imported variable. */
+function rulesOf(importPath: string, aliases?: Aliases): { ours: unknown; babel: unknown } {
+  const filename = path.join(root, 'page.js');
+  const code = [
+    "import * as stylex from '@stylexjs/stylex';",
+    `import { colors } from '${importPath}';`,
+    'export const styles = stylex.create({ root: { color: colors.primary } });',
+  ].join('\n');
+  const options = {
+    dev: false,
+    aliases,
+    unstable_moduleResolution: { type: 'commonJS' as const, rootDir: root },
+  };
+  const reference = babel.transformSync(code, {
+    filename,
+    babelrc: false,
+    configFile: false,
+    plugins: [[plugin, options]],
+  });
+
+  return {
+    ours: transform(filename, code, options).metadata.stylex,
+    babel: (reference?.metadata as { stylex?: unknown } | undefined)?.stylex,
+  };
+}
+
+/** The rules for an import that names its file, with no alias and no choice. */
+const rulesOfFile = (file: string): unknown => rulesOf(`./${file}`).babel;
+
+describe('an import that matches more than one alias', () => {
+  const short = ['@/*', 'b/*'] as const;
+  const long = ['@/c*', 'a/*'] as const;
+  const exact = ['@/colors.stylex', 'c/t.stylex'] as const;
+
+  test.each([
+    { order: [short, long], file: 'b/colors.stylex.js' },
+    { order: [long, short], file: 'a/olors.stylex.js' },
+    { order: [short, long, exact], file: 'b/colors.stylex.js' },
+    { order: [long, exact, short], file: 'a/olors.stylex.js' },
+    { order: [exact, short, long], file: 'c/t.stylex.js' },
+  ])('takes the file of the first alias, $file', ({ order, file }) => {
+    const matching = order.map(([alias, target]): AliasEntry => [alias, [path.join(root, target)]]);
+    const others = Array.from({ length: 1000 }, (_, index): AliasEntry => [
+      `@/no-match-${index}`,
+      ['x'],
+    ]);
+
+    // The size of the object must not change the answer.
+    for (const entries of [matching, [...others, ...matching]]) {
+      const aliases = Object.fromEntries(entries);
+      const { ours, babel: reference } = rulesOf('@/colors.stylex', aliases);
+
+      expect(ours).toEqual(reference);
+      expect(ours).toEqual(rulesOfFile(file));
+    }
+  });
+});
+
+describe('an import with no code extension', () => {
+  test.each([
+    { directory: 'all', file: 'all/t.stylex.js' },
+    { directory: 'typed', file: 'typed/t.stylex.ts' },
+  ])('takes $file', ({ directory, file }) => {
+    const expected = rulesOfFile(file);
+
+    for (const [start, aliases] of [
+      ['.', undefined],
+      ['@', { '@/*': [path.join(root, '*')] }],
+      ['@', { '@/*': ['/ROOT/*'] }],
+    ] satisfies [string, Aliases | undefined][]) {
+      const { ours, babel: reference } = rulesOf(`${start}/${directory}/t.stylex`, aliases);
+
+      expect(ours).toEqual(reference);
+      expect(ours).toEqual(expected);
+    }
+  });
+});

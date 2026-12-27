@@ -204,18 +204,21 @@ fn try_from_maps_class_name_prefix() {
 
 #[test]
 fn try_from_maps_aliases() {
-  let mut aliases = FxHashMap::default();
-  aliases.insert(
-    "@components".to_string(),
-    vec!["src/components".to_string()],
-  );
+  let aliases = ["@z/*", "@/*", "@components"]
+    .map(|alias| (alias.to_string(), vec![format!("src/{alias}")]))
+    .into_iter()
+    .collect::<FxIndexMap<_, _>>();
   let options = StyleXOptions {
     aliases: Some(aliases.clone()),
     ..empty_options()
   };
 
   let parsed = StyleXOptionsParams::try_from(options).unwrap();
-  assert_eq!(parsed.aliases, Some(aliases));
+  // The equality of two maps ignores the order, so the test compares two lists.
+  assert_eq!(
+    Vec::from_iter(parsed.aliases.unwrap()),
+    Vec::from_iter(aliases)
+  );
 }
 
 #[test]

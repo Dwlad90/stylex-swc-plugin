@@ -2065,6 +2065,7 @@ dependencies = [
  "bitflags",
  "ctor",
  "futures",
+ "indexmap",
  "libc",
  "napi-build",
  "napi-sys",

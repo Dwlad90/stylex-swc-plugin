@@ -1,10 +1,10 @@
 //! Exhaustive builder tests for `CoreStyleXOptions`.
 
 use indexmap::IndexMap;
-use rustc_hash::FxHashMap;
 use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
+use stylex_utils::collections::FxIndexMap;
 use swc_core::ecma::ast::{Expr, Lit};
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
 /// Direct `with_*` setters should mutate all targeted fields.
 #[test]
 fn core_stylex_options_direct_setters_cover_all_fields() {
-  let mut aliases = FxHashMap::default();
+  let mut aliases = FxIndexMap::default();
   aliases.insert("foo".to_string(), vec!["bar".to_string()]);
 
   let mut env = IndexMap::new();

@@ -1,9 +1,10 @@
 use fancy_regex::Regex;
+use indexmap::IndexMap;
 use log::debug;
 use once_cell::sync::Lazy;
 use oxc_resolver::{ResolveOptions, Resolver};
 use path_clean::PathClean;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::{
   fs,
   path::{Path, PathBuf},
@@ -21,11 +22,20 @@ mod tests;
 #[cfg(test)]
 mod unit_tests;
 
-pub const EXTENSIONS: [&str; 8] = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mdx", ".md"];
+/// The extensions that the resolver tries for an import with no extension, in this order.
+/// The path of the file is in the hash of each variable name, so the order can change a
+/// class name. The code extensions come first, in the order of `EXTENSIONS` in
+/// `@stylexjs/babel-plugin`. The Markdown extensions are an addition of this compiler.
+pub const EXTENSIONS: [&str; 8] = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mdx", ".md"];
 
-/// The extensions that one module can have in the source and in the output. The
-/// order is the one of `EXTENSIONS` in `@stylexjs/babel-plugin`.
-const CODE_EXTENSIONS: [&str; 6] = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs"];
+/// The extensions that one module can have in the source and in the output. They are the
+/// first six of `EXTENSIONS`.
+const CODE_EXTENSIONS: &[&str] = EXTENSIONS.split_at(6).0;
+
+// JS-parity: `possibleAliasedPaths` walks `Object.entries(aliases)`.
+/// The targets of each alias, in the order of the user. The first alias that finds a file
+/// wins.
+pub type Aliases = IndexMap<String, Vec<String>, FxBuildHasher>;
 
 pub static FILE_PATTERN: Lazy<Regex> =
   Lazy::new(|| Regex::new(r#"\.(jsx?|tsx?|mdx?|mjs|cjs)$"#).unwrap());
@@ -264,7 +274,7 @@ pub fn resolve_file_path(
   import_path_str: &str,
   source_file_path: &str,
   root_path: &str,
-  aliases: &FxHashMap<String, Vec<String>>,
+  aliases: &Aliases,
   root_dir: Option<&str>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> std::io::Result<PathBuf> {
@@ -313,7 +323,7 @@ fn resolve_exact_file_path(
   import_path_str: &str,
   source_file_path: &str,
   root_path: &str,
-  aliases: &FxHashMap<String, Vec<String>>,
+  aliases: &Aliases,
   root_dir: Option<&str>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> std::io::Result<PathBuf> {
@@ -654,10 +664,7 @@ fn try_resolve_with_extensions(base_path: &Path) -> Option<PathBuf> {
   None
 }
 
-pub(crate) fn possible_aliased_paths(
-  import_path_str: &str,
-  aliases: &FxHashMap<String, Vec<String>>,
-) -> Vec<PathBuf> {
+pub(crate) fn possible_aliased_paths(import_path_str: &str, aliases: &Aliases) -> Vec<PathBuf> {
   let mut result = vec![PathBuf::from(import_path_str)];
 
   if aliases.is_empty() {

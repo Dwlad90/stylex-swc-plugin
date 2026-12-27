@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   package_json::PackageJsonExtended,
-  resolvers::{file_not_found_error, possible_aliased_paths, resolve_file_path},
+  resolvers::{Aliases, file_not_found_error, possible_aliased_paths, resolve_file_path},
 };
 
 fn fixture_root(name: &str) -> PathBuf {
@@ -43,7 +43,7 @@ fn file_not_found_error_creates_not_found() {
 /// original path.
 #[test]
 fn possible_aliased_paths_empty_aliases() {
-  let aliases = FxHashMap::default();
+  let aliases = Aliases::default();
   let paths = possible_aliased_paths("@pkg/foo", &aliases);
   assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
 }
@@ -51,7 +51,7 @@ fn possible_aliased_paths_empty_aliases() {
 /// Exact alias match should add the aliased path after the original.
 #[test]
 fn possible_aliased_paths_exact_match() {
-  let mut aliases = FxHashMap::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@pkg/foo".to_string(), vec!["/abs/path/foo".to_string()]);
   let paths = possible_aliased_paths("@pkg/foo", &aliases);
   assert_eq!(paths.len(), 2);
@@ -62,7 +62,7 @@ fn possible_aliased_paths_exact_match() {
 /// Wildcard alias should expand the matched portion.
 #[test]
 fn possible_aliased_paths_wildcard_match() {
-  let mut aliases = FxHashMap::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@src/*".to_string(), vec!["./src/*".to_string()]);
   let paths = possible_aliased_paths("@src/components/Button", &aliases);
   assert_eq!(paths.len(), 2);
@@ -73,7 +73,7 @@ fn possible_aliased_paths_wildcard_match() {
 /// The text before the `*` and the text after it must not use the same character.
 #[test]
 fn possible_aliased_paths_overlapping_wildcard() {
-  let mut aliases = FxHashMap::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@/*/t.ts".to_string(), vec!["/x/*".to_string()]);
   let paths = possible_aliased_paths("@/t.ts", &aliases);
   assert_eq!(paths, vec![PathBuf::from("@/t.ts")]);
@@ -82,7 +82,7 @@ fn possible_aliased_paths_overlapping_wildcard() {
 /// Non-matching wildcard alias should return only the original path.
 #[test]
 fn possible_aliased_paths_no_match() {
-  let mut aliases = FxHashMap::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@other/*".to_string(), vec!["./other/*".to_string()]);
   let paths = possible_aliased_paths("@pkg/foo", &aliases);
   assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
@@ -92,7 +92,7 @@ fn possible_aliased_paths_no_match() {
 /// Exercises the false branch of `else if alias == import_path_str`.
 #[test]
 fn possible_aliased_paths_exact_alias_no_match() {
-  let mut aliases = FxHashMap::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@other/bar".to_string(), vec!["/abs/other".to_string()]);
   let paths = possible_aliased_paths("@pkg/foo", &aliases);
   assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
@@ -105,7 +105,7 @@ fn resolve_file_path_resolves_relative_import_without_extension() {
   let source_file = root.join("src/pages/home.js");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let aliases = FxHashMap::<String, Vec<String>>::default();
+  let aliases = Aliases::default();
 
   let resolved = resolve_file_path(
     "../components/button",
@@ -127,7 +127,7 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
   let source_file = root.join("src/pages/home.js");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let aliases = FxHashMap::<String, Vec<String>>::default();
+  let aliases = Aliases::default();
 
   let err = resolve_file_path(
     "../components/does-not-exist",
@@ -148,7 +148,7 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
 fn resolve_file_path_rejects_source_path_without_parent() {
   let root = fixture_root("application-pnpm");
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let aliases = FxHashMap::<String, Vec<String>>::default();
+  let aliases = Aliases::default();
 
   let err = resolve_file_path(
     "stylex-lib-dist-main",
@@ -174,7 +174,7 @@ fn resolve_file_path_falls_back_to_root_resolver() {
   fs::write(&source_file, "export {};").unwrap();
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let aliases = FxHashMap::<String, Vec<String>>::default();
+  let aliases = Aliases::default();
 
   let resolved = resolve_file_path(
     "stylex-lib-dist-main",
@@ -202,7 +202,7 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
   let source_file = root.join("src/pages/home.js");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let aliases = FxHashMap::<String, Vec<String>>::default();
+  let aliases = Aliases::default();
 
   let err = resolve_file_path(
     "stylex-lib-package-that-does-not-exist",
@@ -231,7 +231,7 @@ fn resolve_file_path_resolves_root_placeholder_alias() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
   let resolved = resolve_file_path(
@@ -254,7 +254,7 @@ fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["\\ROOT\\src\\*".to_string()]);
 
   let resolved = resolve_file_path(
@@ -277,7 +277,7 @@ fn resolve_file_path_resolves_relative_alias_via_module_resolver() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["../*".to_string()]);
 
   let resolved = resolve_file_path(
@@ -350,7 +350,7 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
   let resolved = resolve_file_path(
@@ -376,7 +376,7 @@ fn resolve_file_path_root_placeholder_without_root_dir_is_not_found() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
   let err = resolve_file_path(
@@ -405,7 +405,7 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
   let err = resolve_file_path(
@@ -432,7 +432,7 @@ fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
   let root = fixture_root("application-pnpm");
 
   let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let mut aliases = FxHashMap::<String, Vec<String>>::default();
+  let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
   let err = resolve_file_path(

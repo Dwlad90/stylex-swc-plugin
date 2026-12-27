@@ -12,6 +12,7 @@ use stylex_structures::{
   named_import_source::{ImportSources, NamedImportSource, RuntimeInjection},
   stylex_options::{ModuleResolution, ModuleResolutionKind, StyleXOptionsParams},
 };
+use stylex_utils::collections::FxIndexMap;
 
 use crate::enums::{
   ConfiguredCeiling, ImportSourceUnion, PropertyValidationMode, RuntimeInjectionUnion, SourceMaps,
@@ -51,7 +52,7 @@ pub struct StyleXOptions {
   pub inject_stylex_side_effects: Option<bool>,
   pub use_real_file_for_source: Option<bool>,
   #[napi(ts_type = "Record<string, string[]>")]
-  pub aliases: Option<FxHashMap<String, Vec<String>>>,
+  pub aliases: Option<FxIndexMap<String, Vec<String>>>,
   #[napi(js_name = "unstable_moduleResolution")]
   pub unstable_module_resolution: Option<StyleXModuleResolution>,
   pub source_map: Option<SourceMaps>,

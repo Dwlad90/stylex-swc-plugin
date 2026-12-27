@@ -1,5 +1,5 @@
 use crate::utils::{prelude::*, transform::stringify_js};
-use rustc_hash::FxHashMap;
+use stylex_utils::collections::FxIndexMap;
 
 fn fixture_dir() -> std::path::PathBuf {
   std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__")
@@ -7,7 +7,7 @@ fn fixture_dir() -> std::path::PathBuf {
 
 fn stylex_transform(
   comments: TestComments,
-  aliases: FxHashMap<String, Vec<String>>,
+  aliases: FxIndexMap<String, Vec<String>>,
   unstable_module_resolution: ModuleResolution,
 ) -> impl Pass {
   let fixture_path = fixture_dir();
@@ -22,12 +22,12 @@ fn stylex_transform(
 
 fn transform_with_aliased_inline_consts(
   input: &str,
-  aliases: FxHashMap<String, Vec<String>>,
+  aliases: FxIndexMap<String, Vec<String>>,
   unstable_module_resolution: Option<ModuleResolution>,
 ) -> String {
   let fixture_path = fixture_dir();
 
-  let mut merged_aliases = FxHashMap::default();
+  let mut merged_aliases = FxIndexMap::default();
   merged_aliases.insert(
     "~fixture/*".to_string(),
     vec![fixture_path.join("*").to_string_lossy().to_string()],
@@ -60,7 +60,7 @@ fn resolves_root_placeholder_alias_paths_for_define_consts_imports() {
     .replace('\\', "/");
   let root_fixture_glob = format!("/ROOT/{}/*", relative_fixture_path);
 
-  let mut aliases = FxHashMap::default();
+  let mut aliases = FxIndexMap::default();
   aliases.insert("~root-fixture/*".to_string(), vec![root_fixture_glob]);
 
   let input = r#"
@@ -108,7 +108,7 @@ fn resolves_aliased_absolute_paths_for_define_consts_imports() {
     });
   "#;
 
-  let output = transform_with_aliased_inline_consts(input, FxHashMap::default(), None);
+  let output = transform_with_aliased_inline_consts(input, FxIndexMap::default(), None);
   insta::assert_snapshot!(
     "resolves_aliased_absolute_paths_for_define_consts_imports",
     output
@@ -130,7 +130,7 @@ fn resolves_aliased_absolute_paths_for_define_consts_imports() {
 fn imported_define_consts_interpolation_inside_css_functions_falls_back_to_var() {
   let fixture_path = fixture_dir();
 
-  let mut aliases = FxHashMap::default();
+  let mut aliases = FxIndexMap::default();
   aliases.insert(
     "~fixture/*".to_string(),
     vec![fixture_path.join("*").to_string_lossy().to_string()],

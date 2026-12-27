@@ -233,6 +233,11 @@ catalogs:
   # upper bound of the range here, which stops it satisfying the peer. Only
   # `@farmfe/core` and `@swc/core` have such a bound; the rest are open `>=`.
   # See `guidelines/SCRIPTS.md`.
+  #
+  # `@swc/core` stays at `^1`, although `swcPlugins` needs 1.13.5 or later. Only
+  # that option loads the package, and the compiler then tests the version. A
+  # higher range would give a peer error to a project that has an older release
+  # and does not use the option.
   peers:
     '@farmfe/core': '>=1.7.11 <2.0.0'
     '@nuxt/kit': '>=3.0.0'

@@ -99,9 +99,11 @@ How they stack (each package's `dependencies` is the authority):
   than the core directly, plus the entry points of `plugin-shared` that a config
   file may read, which the Turbopack rules are built from
 - `jest` -- on `rs-compiler` alone; its host has no loader chain to share
-- `rollup-plugin`, `unplugin`, `postcss-plugin` -- on `rs-compiler`, plus
-  `plugin-shared/constants` for the transformable extension list and
-  `plugin-shared/stylesheet` for the text of the sheet
+- `rollup-plugin`, `unplugin`, `postcss-plugin` -- on `rs-compiler`, plus these
+  entry points of `plugin-shared`: `module-selection` for the files to compile,
+  and `transformed-options` and `stylesheet` for the text of the sheet.
+  `unplugin` and `postcss-plugin` also use `constants` for the transformable
+  extension list. `rollup-plugin` and `unplugin` also use `source-map-options`
 
 A config file may read these entry points of `plugin-shared`, because none of
 them loads the compiler: `constants` (the extension list and the path matcher),

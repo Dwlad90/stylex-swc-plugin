@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as path from 'node:path';
 
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
+import { readCombinedSourceMap } from '@stylexswc/plugin-shared/source-map-options';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import { shouldTransformFile, transform as stylexTransform } from '@stylexswc/rs-compiler';
 import type { TransformedOptions } from '@stylexswc/rs-compiler';
@@ -689,32 +690,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       let output: ReturnType<typeof transformStyleXCode>;
 
       try {
-        // Only Rollup-compatible hosts (Rollup, Vite) expose the combined
-        // source map of previous plugins; other bundlers fall back to
-        // locating positions in the source text. The compiler only reads
-        // the input map for debug source-map annotations (`debug` +
-        // `enableDebugDataProp`) — plain map chaining is handled by the
-        // host — and fetching it unconditionally is expensive: with no
-        // previous maps Rollup synthesizes a hi-res map of the whole
-        // module, which then gets stringified, re-parsed and cloned per
-        // module.
-        let inputSourceMap: string | undefined;
-
-        const needsInputSourceMap =
-          (normalizedOptions.rsOptions.debug ?? normalizedOptions.rsOptions.dev) === true &&
-          normalizedOptions.rsOptions.enableDebugDataProp !== false;
-
-        if (needsInputSourceMap && hasCombinedSourcemap(this)) {
-          try {
-            const combinedMap = this.getCombinedSourcemap();
-
-            if (combinedMap?.mappings) {
-              inputSourceMap = JSON.stringify(combinedMap);
-            }
-          } catch {
-            // No usable source map for this module.
-          }
-        }
+        const inputSourceMap = readCombinedSourceMap(this, normalizedOptions.rsOptions);
 
         output = transformStyleXCode(file, inputCode, normalizedOptions, inputSourceMap);
       } catch (error) {
@@ -1333,19 +1309,6 @@ async function transformStyleXCSS(
 
 function hasStyleXCode(normalizedOptions: NormalizedOptions, inputCode: string) {
   return shouldProcessSource(inputCode, normalizedOptions.rsOptions);
-}
-
-/**
- * Narrows a transform-hook context to Rollup-compatible hosts that expose
- * the combined source map of previous plugins.
- */
-function hasCombinedSourcemap(
-  context: object
-): context is { getCombinedSourcemap: () => { mappings?: string } } {
-  return (
-    'getCombinedSourcemap' in context &&
-    typeof (context as { getCombinedSourcemap?: unknown }).getCombinedSourcemap === 'function'
-  );
 }
 
 function transformStyleXCode(

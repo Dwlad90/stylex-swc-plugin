@@ -43,33 +43,59 @@ export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'miss
 }
 
 /**
- * Refuses a function in the options of a loader. Turbopack gets these options as JSON, which
- * drops a function with no message.
+ * Gives the name of each option that is or contains a function. Turbopack gets the options of
+ * a loader as JSON. It drops a function with no message, or writes `null` in an array.
  */
-export function assertNoFunctions(
-  options: Pick<
-    StyleXTurbopackOptions,
-    'extractionPackages' | 'rsOptions' | 'stylexImports' | 'useCSSLayers'
-  >
-): void {
+function functionNamesIn(options: object): string[] {
   // The loop goes through the values that it adds. A value can contain itself.
   const pending: Array<[name: string, value: unknown]> = Object.entries(options);
   const seen = new Set<unknown>();
+  const names: string[] = [];
 
   for (const [name, value] of pending) {
     if (typeof value === 'function') {
-      throw new TypeError(
-        `${PLUGIN_NAME}: ${name} is a function, and Next.js cannot give a function to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
-      );
-    }
-
-    if (typeof value === 'object' && value !== null && !seen.has(value)) {
+      names.push(name);
+    } else if (typeof value === 'object' && value !== null && !seen.has(value)) {
       seen.add(value);
 
       for (const [key, child] of Object.entries(value)) {
         pending.push([`${name}.${key}`, child]);
       }
     }
+  }
+
+  return names;
+}
+
+/** Refuses a function in the options of the carrier setup. */
+export function assertNoFunctions(
+  options: Pick<
+    StyleXTurbopackOptions,
+    'extractionPackages' | 'rsOptions' | 'stylexImports' | 'useCSSLayers'
+  >
+): void {
+  const [name] = functionNamesIn(options);
+
+  if (name !== undefined) {
+    throw new TypeError(
+      `${PLUGIN_NAME}: ${name} is a function, and Next.js cannot give a function to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
+    );
+  }
+}
+
+/**
+ * Writes a warning for the functions in the options of the PostCSS setup. An error would stop
+ * a build that worked before this check.
+ */
+export function warnAboutFunctions(
+  options: Pick<StyleXTurbopackOptions, 'rsOptions' | 'stylexImports'>
+): void {
+  const names = functionNamesIn(options);
+
+  if (names.length > 0) {
+    console.warn(
+      `${PLUGIN_NAME}: Next.js cannot give a function to a Turbopack loader, so the loader does not get these values: ${names.join(', ')}. Use values that JSON can hold, or remove the functions.`
+    );
   }
 }
 

@@ -19,7 +19,12 @@ import type {
 } from 'next/dist/server/config-shared';
 
 import { checkStylesAfterCompile } from './missing-styles';
-import { assertCarrierSetup, assertNoFunctions, assertOneOf } from './option-checks';
+import {
+  assertCarrierSetup,
+  assertNoFunctions,
+  assertOneOf,
+  warnAboutFunctions,
+} from './option-checks';
 import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
@@ -248,11 +253,14 @@ function withStyleX(
 
   assertOneOf('cssExtraction', cssExtraction, ['postcss', 'carrier']);
   assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
-  assertNoFunctions({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
 
   if (cssExtraction === 'postcss') {
+    warnAboutFunctions({ rsOptions, stylexImports });
+
     return withPostcssSetup(options);
   }
+
+  assertNoFunctions({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
 
   return (nextConfig = {}) => {
     // A spread of a function gives an empty object, with no error. In a phase that

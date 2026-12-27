@@ -15,12 +15,18 @@ import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
-import { compileModule } from './compile-module';
+import { compileModule, isTokenImport } from './compile-module';
 import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-imports';
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
 import type { ImportLists } from './import-lists';
-import { cacheResolves, canRead, importResolveOptions, resolveImports } from './resolve-imports';
+import {
+  cacheResolves,
+  canRead,
+  importResolveOptions,
+  resolveImports,
+  tokenFilesOf,
+} from './resolve-imports';
 import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
 import { saveSheetRecord } from './sheet-record';
 import type { GraphLoaderOptions } from './types';
@@ -149,6 +155,7 @@ async function followImports(
 ): Promise<Omit<VisitedModule, 'rules'>> {
   const files: string[] = [];
   const warnings: string[] = [];
+  const compilerOptions = compilerOptionsOf(run.loaderOptions);
   const missing = new Set(
     // A different package can be absent, for example an optional one.
     specifiers.filter(specifier => isFollowedByName(specifier, run))
@@ -164,7 +171,9 @@ async function followImports(
     }
 
     if (isFollowed(context.resourcePath, { specifier, file }, run)) {
-      files.push(file);
+      files.push(
+        ...(isTokenImport(specifier, compilerOptions) ? tokenFilesOf(specifier, file) : [file])
+      );
       continue;
     }
 

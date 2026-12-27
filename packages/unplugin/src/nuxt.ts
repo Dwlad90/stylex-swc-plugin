@@ -13,8 +13,8 @@ export type ModuleOptions = UnpluginStylexRSOptions;
 // the no-argument overload rather than the module returned here.
 const module: NuxtModule<ModuleOptions, ModuleOptions> = defineNuxtModule<ModuleOptions>({
   meta: {
-    name: 'nuxt-unplugin-starter',
-    configKey: 'unpluginStarter',
+    name: '@stylexswc/unplugin',
+    configKey: 'stylexswc',
   },
   defaults: {
     // ...default options

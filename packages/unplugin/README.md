@@ -104,6 +104,8 @@ export default defineNuxtConfig({
 });
 ```
 
+You can also write the options at the key `stylexswc` of the Nuxt config.
+
 > This module works for both Nuxt 2 and
 > [Nuxt Vite](https://github.com/nuxt/vite)
 

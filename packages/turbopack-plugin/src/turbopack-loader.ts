@@ -1,5 +1,6 @@
 import { EMPTY_ON_PURPOSE_REGEXP } from '@stylexswc/plugin-shared/compile';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
+import { runLoader } from '@stylexswc/plugin-shared/run-loader';
 import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
@@ -55,21 +56,10 @@ async function transform(
   return [code, map];
 }
 
-export default async function stylexTurbopackLoader(
+export default function stylexTurbopackLoader(
   this: LoaderContext<StyleXTurbopackLoaderOptions>,
   inputCode: InputCode,
   inputSourceMap: SourceMap
 ): Promise<void> {
-  const callback = this.async();
-
-  let output: Output;
-
-  try {
-    output = await transform(this, inputCode, inputSourceMap);
-  } catch (error) {
-    return callback(error as Error);
-  }
-
-  // Not in the `try`: an error of the callback would call it a second time.
-  return callback(null, ...output);
+  return runLoader(this, () => transform(this, inputCode, inputSourceMap));
 }

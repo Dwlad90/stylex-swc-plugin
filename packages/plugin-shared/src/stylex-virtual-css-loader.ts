@@ -1,6 +1,7 @@
 import { getHashDigest } from 'loader-utils';
 import type { LoaderContext } from 'webpack';
 
+import { runLoader } from './run-loader';
 import type { InputCode, LoaderOutput, SourceMap } from './types';
 
 function transform(
@@ -38,17 +39,6 @@ export default function (
   this: LoaderContext<unknown>,
   inputCode: InputCode,
   inputSourceMap?: SourceMap
-): void {
-  const callback = this.async();
-
-  let output: LoaderOutput;
-
-  try {
-    output = transform(this, inputCode, inputSourceMap);
-  } catch (error) {
-    return callback(error as Error);
-  }
-
-  // Not in the `try`: an error of the callback would call it a second time.
-  return callback(null, ...output);
+): Promise<void> {
+  return runLoader(this, () => transform(this, inputCode, inputSourceMap));
 }

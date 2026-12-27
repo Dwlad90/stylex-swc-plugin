@@ -11,6 +11,7 @@ import {
 } from './constants';
 import { shouldProcessSource } from './module-selection';
 import { writeConstantAsText } from './rules-json';
+import { runLoader } from './run-loader';
 import type { InputCode, LoaderOutput, SourceMap, StyleXLoaderOptions } from './types';
 import { stringifyRequest } from './utils';
 
@@ -117,23 +118,10 @@ function transform(
   return [code + postfix, parsedMap];
 }
 
-export default async function stylexLoader(
+export default function stylexLoader(
   this: LoaderContext<StyleXLoaderOptions>,
   inputCode: InputCode,
   inputSourceMap: SourceMap
 ): Promise<void> {
-  const callback = this.async();
-
-  let output: LoaderOutput;
-
-  // Webpack ignores the promise of this function. An error that does not go to the callback
-  // is an unhandled rejection: the process stops, or the build does not end.
-  try {
-    output = transform(this, inputCode, inputSourceMap);
-  } catch (error) {
-    return callback(error as Error);
-  }
-
-  // Not in the `try`: an error of the callback would call it a second time.
-  return callback(null, ...output);
+  return runLoader(this, () => transform(this, inputCode, inputSourceMap));
 }

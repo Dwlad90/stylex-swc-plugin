@@ -4,10 +4,10 @@
 // that this order survives. Each answer is compared with `@stylexjs/babel-plugin`.
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import * as path from 'node:path';
+import path from 'node:path';
 
 import * as babel from '@babel/core';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { transform } from '../dist/index.js';
 import { loadBabelPlugin } from '../parity/lib/compilers.js';
@@ -51,6 +51,33 @@ function writeFile(file: string, text = ''): void {
   fs.writeFileSync(target, text);
 }
 
+/**
+ * Runs the Babel plugin with `/` in each relative path.
+ *
+ * The plugin puts the answer of `path.relative` in the hash. On Windows that answer has
+ * `\`, so the plugin gives other class names there. The addon always uses `/`, to give the
+ * same names on all systems. Thus this function changes `path.relative` for the plugin. On
+ * a system that uses `/`, this changes nothing.
+ *
+ * The default import of `path` is necessary. It is the object that the plugin reads, and a
+ * spy cannot change a namespace import.
+ *
+ * The test does not use the `custom` module resolution of the plugin. That option replaces
+ * the alias resolution that this file compares.
+ */
+function withPosixRelativePaths<T>(run: () => T): T {
+  const relative = path.relative;
+  const spy = vi
+    .spyOn(path, 'relative')
+    .mockImplementation((from, to) => relative(from, to).replaceAll(path.sep, '/'));
+
+  try {
+    return run();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 /** The rules that each compiler gives for a style with an imported variable. */
 function rulesOf(importPath: string, aliases?: Aliases): { ours: unknown; babel: unknown } {
   const filename = path.join(root, 'page.js');
@@ -64,12 +91,14 @@ function rulesOf(importPath: string, aliases?: Aliases): { ours: unknown; babel:
     aliases,
     unstable_moduleResolution: { type: 'commonJS' as const, rootDir: root },
   };
-  const reference = babel.transformSync(code, {
-    filename,
-    babelrc: false,
-    configFile: false,
-    plugins: [[plugin, options]],
-  });
+  const reference = withPosixRelativePaths(() =>
+    babel.transformSync(code, {
+      filename,
+      babelrc: false,
+      configFile: false,
+      plugins: [[plugin, options]],
+    })
+  );
 
   return {
     ours: transform(filename, code, options).metadata.stylex,

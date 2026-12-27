@@ -35,7 +35,7 @@ import {
   toPosixPath,
 } from './utils/stylesheetName';
 import type { StylesheetRename } from './utils/stylesheetName';
-import createViteDevSheet, { extensionOf } from './utils/viteDevSheet';
+import createViteDevSheet, { extensionOf, stopIfOnlyForRules } from './utils/viteDevSheet';
 import type { StyleXRules } from './utils/viteDevSheet';
 
 function hasValidExtension(filePath: string, pageExtensions: string[]): boolean {
@@ -674,12 +674,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
       if (!hasStyleX) {
         if (ownsRules) devSheet.recordRules(id, undefined);
+        stopIfOnlyForRules(id);
         return null;
       }
 
       const dir = path.dirname(id);
       const basename = path.basename(id);
       const file = path.join(dir, basename.split('?')[0] || basename);
+
+      let output: ReturnType<typeof transformStyleXCode>;
 
       try {
         // Only Rollup-compatible hosts (Rollup, Vite) expose the combined
@@ -709,23 +712,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           }
         }
 
-        const { code, map, metadata } = transformStyleXCode(
-          file,
-          inputCode,
-          normalizedOptions,
-          inputSourceMap
-        );
-
-        if (ownsRules) {
-          devSheet.forgetError(id);
-          if (normalizedOptions.extractCSS) devSheet.recordRules(id, metadata.stylex);
-        }
-
-        return {
-          code,
-          map,
-          stylexRules,
-        };
+        output = transformStyleXCode(file, inputCode, normalizedOptions, inputSourceMap);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const enhancedMessage = `StyleX transformation error in ${file}:\n  ${message}`;
@@ -735,6 +722,20 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         // function is otherwise seen as falling through without a value.
         return null;
       }
+
+      const { code, map, metadata } = output;
+
+      if (ownsRules) {
+        devSheet.forgetError(id);
+        if (normalizedOptions.extractCSS) devSheet.recordRules(id, metadata.stylex);
+      }
+      stopIfOnlyForRules(id);
+
+      return {
+        code,
+        map,
+        stylexRules,
+      };
     },
 
     async buildEnd() {

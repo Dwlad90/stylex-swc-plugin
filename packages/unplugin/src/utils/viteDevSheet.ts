@@ -1,5 +1,6 @@
 /** The stylesheet in the dev server of Vite: how new rules get to the browser. */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { promises } from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -136,7 +137,7 @@ interface CompileTarget {
   readonly modules: Iterable<DevModule>;
   /** Tells if a request compiled the module after the edit. */
   readonly isCompiled: (module: DevModule) => boolean;
-  /** Runs all plugins on the source text of a module. */
+  /** Runs the plugins on the source text of a module, until StyleX has its rules. */
   readonly compile: (id: string, source: string) => Promise<unknown>;
 }
 
@@ -183,14 +184,26 @@ function codeOf(loaded: Rollup.LoadResult, source: string): string {
   return (typeof loaded === 'string' ? loaded : loaded?.code) ?? source;
 }
 
+/** The id of the module that the hot update hook compiles in this call. */
+const compiledForRules = new AsyncLocalStorage<string>();
+
 /**
- * Compiles the modules of an edited file, in each environment that uses them. It
- * runs all plugins, because StyleX cannot read some raw files, for example a file
- * with compile-time macros.
+ * Stops the compile of the hot update hook when StyleX has the rules of the module.
+ * The next plugins do not run, because their work changes the data from which Vite
+ * selects an update or a page reload. That data must describe the code that the
+ * browser has. Vite can also start a request for the module, if it imports itself.
+ */
+export function stopIfOnlyForRules(id: string): void {
+  if (compiledForRules.getStore() === id) throw new Error('StyleX has the rules of this module.');
+}
+
+/**
+ * Gets the new rules of the modules of an edited file, in each environment that
+ * uses them. It runs the plugins before StyleX too, because StyleX cannot read some
+ * raw files, for example a file with compile-time macros.
  *
  * It does not use a request of Vite. The browser would share such a compile, and
- * Vite would keep its result. The result is only for the rules, so `mayHaveStyleX`
- * keeps other modules out.
+ * Vite would keep its result.
  */
 async function compileEditedModules(
   targets: readonly CompileTarget[],
@@ -200,7 +213,7 @@ async function compileEditedModules(
   await Promise.all(
     targets.flatMap(({ compile, isCompiled, modules }) =>
       Array.from(modules, async module => {
-        const { acceptedHmrDeps, acceptedHmrExports, id, isSelfAccepting } = module;
+        const { id, isSelfAccepting } = module;
 
         // Vite sets this value in the first compile. A module that nothing asked for,
         // such as a lazy one, stays as it is.
@@ -208,16 +221,10 @@ async function compileEditedModules(
         if (!id || isCompiled(module) || !mayHaveStyleX(id)) return;
 
         try {
-          await compile(id, source);
+          await compiledForRules.run(id, () => compile(id, source));
         } catch {
-          // The next request for the module gives the same error to the user.
-        } finally {
-          // The compile changed the data from which Vite chooses between an update
-          // and a page reload. It must describe the code that the browser has,
-          // which is the new code only if the browser asked for it already.
-          if (!isCompiled(module)) {
-            Object.assign(module, { acceptedHmrDeps, acceptedHmrExports, isSelfAccepting });
-          }
+          // StyleX stopped the compile, or the module has an error. The next request
+          // for the module gives the same error to the user.
         }
       })
     )

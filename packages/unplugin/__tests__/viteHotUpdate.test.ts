@@ -421,6 +421,54 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     });
 
+    test('reloads the page when a file with a new component has no styles now', async () => {
+      const hot = await startHotServer(
+        { 'main.js': "import './card.js';\n", 'card.js': styled('red', '') },
+        { options, plugins: [refreshPlugin] }
+      );
+
+      try {
+        await hot.open('/main.js', '/card.js');
+        await hot.edit('card.js', 'export const component = () => null;\n');
+        await hot.quiet();
+
+        expect(reloads(hot.sent)).toBe(1);
+        expect(hot.updatedPaths()).not.toContain('/card.js');
+        expect(await hot.css()).not.toMatch(/color:\s*red/);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // The refresh plugin of React adds this import, and Vite then compiles the module
+    // for itself. One save can also give two events.
+    test('reloads the page when the new code imports itself, also after two events', async () => {
+      const importItself: Plugin = {
+        name: 'import-itself',
+        transform(code, id) {
+          if (!code.includes(component)) return null;
+          return `import * as self from ${JSON.stringify(id)};\nvoid self;\n${code}`;
+        },
+      };
+      const hot = await startHotServer(
+        { 'main.js': "import './card.js';\n", 'card.js': styled('red', '') },
+        { options, plugins: [refreshPlugin, importItself], preTransformRequests: true }
+      );
+
+      try {
+        await hot.open('/main.js', '/card.js');
+        await hot.write('card.js', styled('blue', component));
+        await wait(20);
+        await hot.edit('card.js', styled('blue', component));
+        await hot.quiet();
+
+        expect(hot.updatedPaths()).not.toContain('/card.js');
+        expect(reloads(hot.sent)).toBeGreaterThan(0);
+      } finally {
+        await hot.close();
+      }
+    });
+
     test('keeps the page when a lazy module that is not open changes', async () => {
       const hot = await startHotServer(
         { 'main.js': "void import('./lazy.js');\n", 'lazy.js': styled('red', '') },

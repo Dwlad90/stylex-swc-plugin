@@ -27,16 +27,35 @@ export default function Counter() {
 }
 `;
 
+/** A file with only styles, which a page cannot update in place. */
+const labelStyles = (color: string, code = ''): string => `
+import * as stylex from '@stylexjs/stylex';
+
+export const labelStyles = stylex.create({ root: { color: '${color}' } });
+${code}`;
+
 const FILES = {
   'index.html': '<div id="root"></div><script type="module" src="/index.tsx"></script>',
   'global.css': MARKER,
   'index.tsx': `
 import { createRoot } from 'react-dom/client';
 import './global.css';
+import * as stylex from '@stylexjs/stylex';
 import Counter from './counter';
+import { labelStyles } from './label.styles';
 
-createRoot(document.getElementById('root')!).render(<Counter />);
+// No page opens this module.
+export const openLazy = () => import('./lazy');
+
+createRoot(document.getElementById('root')!).render(
+  <>
+    <Counter />
+    <p {...stylex.props(labelStyles.root)}>label</p>
+  </>
+);
 `,
+  'label.styles.tsx': labelStyles(RED),
+  'lazy.tsx': counter(RED),
   'counter.tsx': counter(RED),
 };
 
@@ -104,6 +123,40 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
 
       await project.edit('counter.tsx', counter(BLUE));
 
+      await expect(button).toHaveCSS('color', BLUE);
+      await expect(button).toHaveText('1');
+    });
+
+    test('reloads the page when a styles file gets its first component', async ({
+      page,
+      project,
+    }) => {
+      await page.goto(project.url);
+
+      const label = page.getByText('label', { exact: true });
+
+      await expect(label).toHaveCSS('color', RED);
+      await project.edit(
+        'label.styles.tsx',
+        labelStyles(BLUE, 'export function Label() { return <b>new</b>; }')
+      );
+      await expect(label).toHaveCSS('color', BLUE);
+    });
+
+    test('keeps the state after an edit of a module that no page opened', async ({
+      page,
+      project,
+    }) => {
+      await page.goto(project.url);
+
+      const button = page.getByRole('button');
+
+      await expect(button).toHaveCSS('color', RED);
+      await button.click();
+      await project.edit('lazy.tsx', `import './label.styles';${counter(BLUE)}`);
+      // A wrong page reload would come in this time.
+      await page.waitForTimeout(1000);
+      await project.edit('counter.tsx', counter(BLUE));
       await expect(button).toHaveCSS('color', BLUE);
       await expect(button).toHaveText('1');
     });

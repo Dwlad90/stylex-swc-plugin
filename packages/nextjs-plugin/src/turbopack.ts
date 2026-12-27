@@ -19,13 +19,8 @@ import type {
 } from 'next/dist/server/config-shared';
 
 import { checkStylesAfterCompile } from './missing-styles';
-import {
-  PLUGIN_NAME,
-  assertNoFunctions,
-  assertOneOf,
-  loadCarrierSetup,
-  resolveCarrierSetup,
-} from './turbopack-options';
+import { assertCarrierSetup, assertNoFunctions, assertOneOf } from './option-checks';
+import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
   CARRIER_SETUP_LOADERS,
@@ -147,6 +142,8 @@ function withCarrierSetup(
   nextConfig: NextConfig,
   phase: string
 ): NextConfig {
+  assertCarrierSetup(pluginOptions);
+
   const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
   const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [

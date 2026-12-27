@@ -1,4 +1,4 @@
-/** The options of the Turbopack entry, and the checks of the carrier setup. */
+/** The options of the Turbopack entry, and the loader options of the carrier setup. */
 
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -15,7 +15,6 @@ import type {
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 import type { NextConfig } from 'next/dist/server/config-shared';
-import nextPackage from 'next/package.json';
 
 export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
 
@@ -23,7 +22,7 @@ export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
  * The options of the webpack and Rspack plugins that have no effect with Turbopack. The types do not
  * have them, but a JavaScript config has no type check.
  */
-const WEBPACK_ONLY_OPTIONS = [
+export const WEBPACK_ONLY_OPTIONS = [
   'nextjsMode',
   'nextjsAppRouterMode',
   'transformCss',
@@ -103,13 +102,6 @@ export type StyleXTurbopackOptions = Omit<
 };
 
 /**
- * The oldest Next.js release that the CI tests. The minor release 16.4 is the first one that
- * has each loader function the carrier needs, but its first patches have security problems, and
- * 16.4.0 refuses to run.
- */
-const MINIMUM_NEXT_VERSION = '16.4.6';
-
-/**
  * Loads the part of the Turbopack plugin that the carrier setup and the SWC plugins need. A
  * different project, also in `next start`, then does not load it.
  */
@@ -117,107 +109,10 @@ export const loadCarrierSetup = (): typeof CarrierSetupModule =>
   // oxlint-disable-next-line typescript/no-require-imports
   require('@stylexswc/turbopack-plugin/carrier-setup') as typeof CarrierSetupModule;
 
-/** Tells whether the version is the minimum or later. A canary counts as its release. */
-function isSupportedNextVersion(version: string): boolean {
-  const [release = ''] = version.split('-');
-
-  return release.localeCompare(MINIMUM_NEXT_VERSION, 'en', { numeric: true }) >= 0;
-}
-
 /** The stylesheet that gets the CSS if the user names no other one. */
 export const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
 
 const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
-
-/** A JavaScript config has no type check, and a text has some functions of a list. */
-function assertList(name: 'extractionPackages' | 'extractionRoots', value: unknown): void {
-  if (value !== undefined && !Array.isArray(value)) {
-    throw new TypeError(`${PLUGIN_NAME}: ${name} must be an array, also for one value.`);
-  }
-}
-
-/** A wrong word, such as `'frist'`, would select the default with no message. */
-export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'missingStyles'>(
-  name: Name,
-  value: unknown,
-  allowed: ReadonlyArray<NonNullable<StyleXTurbopackOptions[Name]>>
-): void {
-  if (value !== undefined && !allowed.some(word => word === value)) {
-    const words = allowed.map(word => `'${word}'`).join(' or ');
-
-    throw new TypeError(`${PLUGIN_NAME}: ${name} must be ${words}, but it is ${inspect(value)}.`);
-  }
-}
-
-/**
- * Refuses a function in the options of a loader. Turbopack gets these options as JSON, which
- * drops a function with no message.
- */
-export function assertNoFunctions(
-  options: Pick<
-    StyleXTurbopackOptions,
-    'extractionPackages' | 'rsOptions' | 'stylexImports' | 'useCSSLayers'
-  >
-): void {
-  // The loop goes through the values that it adds. A value can contain itself.
-  const pending: Array<[name: string, value: unknown]> = Object.entries(options);
-  const seen = new Set<unknown>();
-
-  for (const [name, value] of pending) {
-    if (typeof value === 'function') {
-      throw new TypeError(
-        `${PLUGIN_NAME}: ${name} is a function, and Next.js cannot give a function to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
-      );
-    }
-
-    if (typeof value === 'object' && value !== null && !seen.has(value)) {
-      seen.add(value);
-
-      for (const [key, child] of Object.entries(value)) {
-        pending.push([`${name}.${key}`, child]);
-      }
-    }
-  }
-}
-
-/** Stops with an error if the carrier setup cannot work here. */
-function assertCarrierSetup(options: StyleXTurbopackOptions): void {
-  const { loaderOrder = 'first', extractionPackages, extractionRoots } = options;
-
-  assertOneOf('missingStyles', options.missingStyles, ['error', 'warn']);
-
-  assertList('extractionPackages', extractionPackages);
-  assertList('extractionRoots', extractionRoots);
-
-  // A config that comes from a different bundler can have one of these options.
-  const given: StyleXPluginOption = options;
-  const webpackOption = WEBPACK_ONLY_OPTIONS.find(name => given[name] !== undefined);
-
-  if (webpackOption !== undefined) {
-    const remedy =
-      webpackOption === 'stylexPackages'
-        ? 'Use extractionPackages for the names of the packages.'
-        : 'Remove it.';
-
-    throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not use ${webpackOption}. ${remedy}`
-    );
-  }
-
-  if (!isSupportedNextVersion(nextPackage.version)) {
-    throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' needs Next.js ${MINIMUM_NEXT_VERSION} or later, but this project has ${nextPackage.version}. Update Next.js, or remove the option and extract the CSS with @stylexswc/postcss-plugin.`
-    );
-  }
-
-  // The CSS comes from the source text of each module. The JavaScript must come
-  // from the same text, or the two could have different class names.
-  if (loaderOrder !== 'first') {
-    throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' needs loaderOrder: 'first', because StyleX must read the source before other loaders change it. If a SWC plugin must change the source before StyleX, for example to expand macros, add the plugin to rsOptions.swcPlugins.`
-    );
-  }
-}
 
 /** The real path of the carrier stylesheet, which is the path that a loader gets. */
 function resolveCarrier(carrierCss: string | undefined): string {
@@ -293,7 +188,7 @@ export interface CarrierSetup {
 }
 
 /**
- * Checks the options, and makes the options of each loader.
+ * Makes the options of each loader.
  *
  * Turbopack keeps the result of a loader until its input or its options
  * change. The options thus have the versions, so that an upgrade runs each
@@ -305,8 +200,6 @@ export function resolveCarrierSetup(
   nextConfig: NextConfig,
   phase: string
 ): CarrierSetup {
-  assertCarrierSetup(options);
-
   const {
     stylexImports,
     carrierCss,

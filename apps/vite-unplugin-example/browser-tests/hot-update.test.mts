@@ -11,6 +11,12 @@ import { createServer } from 'vite';
 
 const MARKER = '/* @stylex-placeholder */';
 
+/**
+ * The file watcher of Vite ignores a change that comes less than 50 ms after the last one
+ * of the same file. On Linux, Vite then gets no other event for that change.
+ */
+const WATCHER_PAUSE_MS = 100;
+
 const RED = 'rgb(255, 0, 0)';
 const BLUE = 'rgb(0, 0, 255)';
 
@@ -110,6 +116,17 @@ const test = base.extend<{ stylesheet: StylesheetKind; project: DevProject }>({
         server: { host: '127.0.0.1', port: 0 },
       });
 
+      const changeTimes = new Map<string, number>();
+
+      server.watcher.on('change', file => changeTimes.set(path.basename(file), performance.now()));
+
+      const edit = async (file: string, text: string) => {
+        const changedAt = changeTimes.get(file) ?? -Infinity;
+
+        await setTimeout(Math.max(0, changedAt + WATCHER_PAUSE_MS - performance.now()));
+        await write(file, text);
+      };
+
       try {
         await server.listen();
 
@@ -117,7 +134,7 @@ const test = base.extend<{ stylesheet: StylesheetKind; project: DevProject }>({
 
         if (!url) throw new Error('The dev server has no address.');
 
-        await use({ url, edit: write });
+        await use({ url, edit });
       } finally {
         await server.close();
       }

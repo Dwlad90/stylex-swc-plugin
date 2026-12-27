@@ -2,7 +2,7 @@
 
 import { parseArgs } from 'node:util';
 
-import { selectFrom, readVersion } from '../../turbopack-probes/lib/options.mjs';
+import { selectFrom, readVersion } from '../../lib/options.mjs';
 import { MAX_MODULES, MIN_MODULES } from '../application.mjs';
 import { LEGS } from '../setup.mjs';
 

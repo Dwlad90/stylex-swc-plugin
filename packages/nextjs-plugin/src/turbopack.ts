@@ -20,12 +20,12 @@ import type {
 
 import { checkStylesAfterCompile } from './missing-styles';
 import {
-  PLUGIN_NAME,
+  assertCarrierSetup,
   assertNoFunctions,
   assertOneOf,
-  loadCarrierSetup,
-  resolveCarrierSetup,
-} from './turbopack-options';
+  warnAboutFunctions,
+} from './option-checks';
+import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
 import {
   CARRIER_SETUP_LOADERS,
@@ -147,6 +147,8 @@ function withCarrierSetup(
   nextConfig: NextConfig,
   phase: string
 ): NextConfig {
+  assertCarrierSetup(pluginOptions);
+
   const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
   const { base, ext } = path.parse(carrierLoader.carrierPath);
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
@@ -251,11 +253,14 @@ function withStyleX(
 
   assertOneOf('cssExtraction', cssExtraction, ['postcss', 'carrier']);
   assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
-  assertNoFunctions({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
 
   if (cssExtraction === 'postcss') {
+    warnAboutFunctions({ rsOptions, stylexImports });
+
     return withPostcssSetup(options);
   }
+
+  assertNoFunctions({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
 
   return (nextConfig = {}) => {
     // A spread of a function gives an empty object, with no error. In a phase that

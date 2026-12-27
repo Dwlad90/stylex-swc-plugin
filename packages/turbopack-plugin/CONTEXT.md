@@ -31,9 +31,10 @@ is paid on every file.
 _Avoid_: filter, include check, guard
 
 **Skip-warn resource**:
-A resource whose empty input is expected rather than suspicious — anything
-matching `empty|client-only`. Everything else empty gets a warning in the
-carrier setup. The PostCSS setup has no logger.
+A resource whose empty input is expected rather than suspicious: a path that
+ends in `empty`, `client-only` or `server-only`, with or without a JavaScript
+extension. Everything else empty gets a warning in the carrier setup. The
+PostCSS setup has no logger.
 _Avoid_: ignored file, excluded module
 
 **Graph transport**, **ledger transport**:

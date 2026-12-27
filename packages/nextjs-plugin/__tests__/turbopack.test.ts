@@ -5,7 +5,7 @@ import type {
   TurbopackRuleConfigCollection,
   TurbopackRuleConfigItem,
 } from 'next/dist/server/config-shared';
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import withStyleX from '../src/turbopack';
 import type { StyleXTurbopackOptions } from '../src/turbopack';
@@ -592,7 +592,7 @@ describe('loader options that JSON cannot hold', () => {
   });
 
   // JSON drops a function with no message, and the option would have no effect.
-  describe.each(['postcss', 'carrier'] as const)('in the %s setup', cssExtraction => {
+  describe('a function in the carrier setup', () => {
     test.each<[string, Record<string, unknown>]>([
       ['rsOptions.debugFilePath', { rsOptions: { dev: true, debugFilePath: () => '' } }],
       ['rsOptions.env.tokens.color', { rsOptions: { env: { tokens: { color: () => 'red' } } } }],
@@ -601,24 +601,73 @@ describe('loader options that JSON cannot hold', () => {
       ['useCSSLayers', { useCSSLayers: () => true }],
       ['useCSSLayers.prefix', { useCSSLayers: { prefix: () => 'app' } }],
       ['extractionPackages.0', { extractionPackages: [() => 'design-system'] }],
-    ])('refuses the function %s, and names it', (name, options) => {
-      expect(() => withStyleX({ ...options, cssExtraction })).toThrow(
+    ])('stops the config, and the error names %s', (name, options) => {
+      expect(() => withStyleX({ ...options, cssExtraction: 'carrier' })).toThrow(
         `@stylexswc/nextjs-plugin/turbopack: ${name} is a function,`
       );
     });
 
-    test('finds a function next to a circular value', () => {
+    test('is found next to a circular value', () => {
       const env: Record<string, unknown> = { last: () => '' };
 
       env.self = env;
 
-      expect(() => withStyleX({ rsOptions: { env }, cssExtraction })).toThrow(/env\.last is a/);
+      expect(() => withStyleX({ rsOptions: { env }, cssExtraction: 'carrier' })).toThrow(
+        /env\.last is a/
+      );
     });
   });
 
-  // `transformCss` is not an option of this entry, so no loader gets it.
-  test('ignores a function in an option that this entry does not have', () => {
-    expect(buildWithUnsupportedValue({ transformCss: () => '' })).not.toThrow();
+  // An upgrade of the plugin must not stop a build that worked without the option.
+  describe('a function in the PostCSS setup', () => {
+    const warn = vi.spyOn(console, 'warn');
+
+    beforeEach(() => {
+      warn.mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warn.mockReset();
+    });
+
+    test('gives one warning with the name of each option, and the loader gets the other options', () => {
+      const rules = buildRules(
+        {},
+        {
+          rsOptions: { dev: true, debugFilePath: () => '', env: { color: () => 'red', size: 4 } },
+          stylexImports: ['stylex'],
+        }
+      );
+
+      expect(warn.mock.calls).toEqual([
+        [expect.stringMatching(/turbopack: .*: rsOptions\.debugFilePath, rsOptions\.env\.color\./)],
+      ]);
+      expect(loaderOptionsAt(rules, '*.js')).toEqual({
+        rsOptions: { dev: true, env: { size: 4 } },
+        stylexImports: ['stylex'],
+      });
+    });
+
+    test('names a function in a list', () => {
+      // @ts-expect-error -- a JavaScript config has no type check.
+      buildRules({}, { stylexImports: ['stylex', () => 'stylex'] });
+
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining('these values: stylexImports.1.')],
+      ]);
+    });
+
+    test.each<[string, Record<string, unknown>]>([
+      ['useCSSLayers', { useCSSLayers: { prefix: () => 'app' } }],
+      ['extractionPackages', { extractionPackages: [() => 'design-system'] }],
+      // It is not an option of this entry.
+      ['transformCss', { transformCss: () => '' }],
+    ])('gives no warning in %s, which the loader does not get', (_name, options) => {
+      const rules = buildRules({}, { ...options, rsOptions: { dev: true } });
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
+    });
   });
 
   test('reports a value that is too deep for JSON against this plugin', () => {

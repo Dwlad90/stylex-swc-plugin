@@ -13,8 +13,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { runPnpm } from '../turbopack-probes/lib/process.mjs';
-import { createWorkDir } from '../turbopack-probes/lib/work-dir.mjs';
+import { runPnpm } from '../lib/process.mjs';
+import { createWorkDir } from '../lib/work-dir.mjs';
 import { parseOptions } from './options.mjs';
 import { copyWorkspace } from './workspace-copy.mjs';
 

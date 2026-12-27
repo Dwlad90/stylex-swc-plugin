@@ -47,8 +47,8 @@ it into dash on Linux, where its bashisms fail.
   because they need `pnpm exec playwright install chromium firefox webkit`. CI
   runs them in the `visual-tests` job.
 - `pnpm test:scripts` -- `node --test` over `.github/scripts`, `scripts/git`,
-  `scripts/next-suites`, `scripts/packages/check`, `scripts/speed-fixture` and
-  `scripts/turbopack-probes`.
+  `scripts/lib`, `scripts/next-suites`, `scripts/packages/check`,
+  `scripts/speed-fixture` and `scripts/turbopack-probes`.
   It runs outside Turbo: CI runs it as the `ci-script-tests` leg of
   `basic-checks`, and `pre-push` runs it when the push touches those
   directories.

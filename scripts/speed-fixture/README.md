@@ -136,5 +136,4 @@ CPU time in full seconds, so the check of the load is less exact there.
 
 To add a leg, add it to `LEGS` and to the config files in `setup.mjs`. If it
 needs one more of our packages, add that to `lib/install.mjs`. The processes,
-the dev server and the command line helpers come from
-[`scripts/turbopack-probes/lib`](../turbopack-probes/README.md).
+the dev server and the command line helpers come from `scripts/lib`.

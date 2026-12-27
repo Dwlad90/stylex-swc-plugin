@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 import { failWithErrors } from '../../../.github/scripts/lib/ci.mjs';
+import { PNPM_NEEDS_SHELL } from '../../lib/pnpm.mjs';
 
 /** The fields of a manifest that name files of the package. */
 const ENTRY_FIELDS = ['main', 'module', 'types', 'typings', 'bin', 'exports'];
@@ -53,8 +54,7 @@ function packedFiles() {
   const args = ['pack', '--dry-run', '--json', '--config.ignore-scripts=true'];
   const output = execFileSync('pnpm', args, {
     encoding: 'utf8',
-    // On Windows, `pnpm` is a `.cmd` file and only a shell can start it.
-    shell: process.platform === 'win32',
+    shell: PNPM_NEEDS_SHELL,
   });
 
   return JSON.parse(output).files.map(({ path }) => path);

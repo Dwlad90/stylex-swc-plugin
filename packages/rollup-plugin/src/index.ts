@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
+import { readCombinedSourceMap } from '@stylexswc/plugin-shared/source-map-options';
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import {
@@ -53,18 +54,6 @@ export default function stylexPlugin({
     exclude: undefined,
   });
 
-  // The compiler reads an input source map only for debug annotations
-  // (`debug` and `enableDebugDataProp`). Plain map chaining is done by Rollup
-  // when the plugin returns its own map. The map is fetched only when it is
-  // needed, because with no previous maps Rollup makes a hi-res map of the
-  // whole module, which is then stringified, parsed again and cloned. Rollup
-  // resets the source map chain when `getCombinedSourcemap` is used, so the
-  // plugin returns the chained map.
-  const fetchCombinedMap =
-    (compilerRsOptions.debug ?? compilerRsOptions.dev) === true &&
-    compilerRsOptions.enableDebugDataProp !== false &&
-    compilerRsOptions.inputSourceMap === undefined;
-
   return {
     name: 'rollup-plugin-stylex',
     buildStart() {
@@ -115,22 +104,13 @@ export default function stylexPlugin({
         return null;
       }
 
+      // Rollup starts a new source map chain when the joined map is read, so the plugin
+      // returns the map of the full chain.
+      const inputSourceMap = readCombinedSourceMap(this, compilerRsOptions);
       // A module that gets a source map gets its own copy of the options, so
       // its map does not reach the next module.
-      let moduleRsOptions = compilerRsOptions;
-
-      if (fetchCombinedMap) {
-        try {
-          const combinedMap = this.getCombinedSourcemap();
-
-          if (combinedMap?.mappings) {
-            moduleRsOptions = { ...compilerRsOptions, inputSourceMap: JSON.stringify(combinedMap) };
-          }
-        } catch {
-          // No usable source map for this module - annotations fall back to
-          // locating positions in the source text.
-        }
-      }
+      const moduleRsOptions =
+        inputSourceMap === undefined ? compilerRsOptions : { ...compilerRsOptions, inputSourceMap };
 
       const result = stylexTransform(id, inputCode, moduleRsOptions);
 

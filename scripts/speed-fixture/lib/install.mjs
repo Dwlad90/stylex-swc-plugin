@@ -3,7 +3,7 @@
 import { copyFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { runPnpm } from '../../turbopack-probes/lib/process.mjs';
+import { runPnpm } from '../../lib/process.mjs';
 
 const REPOSITORY = path.join(import.meta.dirname, '..', '..', '..');
 const COMPILER = path.join(REPOSITORY, 'crates', 'stylex-rs-compiler');

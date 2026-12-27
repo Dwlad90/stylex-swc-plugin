@@ -399,10 +399,12 @@ With a different glob, the build stops with an error.
 > and are not available in the official StyleX Babel plugin.
 
 > [!IMPORTANT]
-> With the `/turbopack` export, the options must have no function, for example
-> in `rsOptions.debugFilePath` or `rsOptions.env`. Next.js gives the options to
-> the loader as JSON, which cannot hold a function. The plugin stops with an
-> error that names the option.
+> The loader of the `/turbopack` export cannot use a function, for example in
+> `rsOptions.debugFilePath` or `rsOptions.env`. Next.js gives the options to
+> the loader as JSON, which cannot hold a function. In the PostCSS setup, the
+> loader does not get the function, and a warning names the option. With
+> `cssExtraction: 'carrier'`, the plugin stops with an error that names the
+> option.
 
 ##### `rsOptions.include`
 

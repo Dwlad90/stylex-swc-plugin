@@ -51,3 +51,45 @@ export function resolveSourceMapOptions(
 
   return { sourceMap, inlineSourcesContent };
 }
+
+/** A Rollup-compatible host, which can join the source maps of the earlier plugins. */
+interface CombinedSourceMapHost {
+  getCombinedSourcemap(): { mappings?: string } | null | undefined;
+}
+
+const canCombineSourceMaps = (host: object): host is CombinedSourceMapHost =>
+  'getCombinedSourcemap' in host && typeof host.getCombinedSourcemap === 'function';
+
+/**
+ * Gives the joined source map of the earlier plugins as JSON, if the compiler reads it.
+ *
+ * The compiler reads an input source map only for the debug annotations. The host joins the
+ * other maps itself. With no earlier map, Rollup makes a detailed map of the full module, so
+ * the function asks for the map only if it is necessary.
+ *
+ * @param host the `this` of the transform hook. Only Rollup and Vite can join the maps
+ * @param rsOptions the options that the compiler gets. An `inputSourceMap` in them wins
+ * @returns `undefined` if there is no map to give. The annotations then use the positions
+ *   in the source text
+ */
+export function readCombinedSourceMap(
+  host: object,
+  rsOptions: Pick<StyleXOptions, 'debug' | 'dev' | 'enableDebugDataProp' | 'inputSourceMap'>
+): string | undefined {
+  const isUsed =
+    (rsOptions.debug ?? rsOptions.dev) === true &&
+    rsOptions.enableDebugDataProp !== false &&
+    rsOptions.inputSourceMap === undefined;
+
+  if (!isUsed || !canCombineSourceMaps(host)) {
+    return undefined;
+  }
+
+  try {
+    const map = host.getCombinedSourcemap();
+
+    return map?.mappings ? JSON.stringify(map) : undefined;
+  } catch {
+    return undefined;
+  }
+}

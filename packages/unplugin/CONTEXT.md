@@ -88,6 +88,28 @@ request; one hot event asks the browser to refetch it. Only exists when
 the module graph.
 _Avoid_: virtual stylesheet, external CSS, link mode
 
+**Rules revision**:
+A number that the dev sheet of Vite increases when browsers need the stylesheet
+again, which is mostly after a change of the collected rules. The server
+compares it with the revision that a page has, to tell if the page has old
+rules.
+_Avoid_: version, generation, timestamp
+
+**Stylesheet report**:
+The message in which a marker stylesheet that is JavaScript tells the dev server
+that a page runs it, with its rules revision. The server answers one page with
+an update if the rules are old.
+_Avoid_: ack, ping, handshake
+
+**Page report**:
+The message that a script in the dev HTML sends when the socket of the page
+opens, with the number of that HTML. It is for a stylesheet behind a `<link>`,
+which runs no code. The server knows the rules revision of each number. If the
+rules are old, it answers with an update, or with a page reload after a step
+back in the browser. HTML that does not go through `transformIndexHtml` has no
+script, and a bundled dev server has none.
+_Avoid_: link report, page ping, handshake
+
 **Bundler source**:
 An asset's content object. webpack and Rspack each declare their own
 incompatible `Source`, so the shared injection helper is generic over it: under

@@ -605,6 +605,7 @@ export const styles = stylex.create({
     const built = await buildIndexHtml('/app/');
 
     expect(built['index.html']).toContain('href="/app/stylex.css"');
+    expect(built['index.html']).not.toContain('stylexswc');
   });
 
   test('should inject the stylesheet link under a full-URL base', async () => {
@@ -967,6 +968,10 @@ export const styles = stylex.create({
     const html = await transformDevIndexHtml('/app/');
 
     expect(html).toContain('href="/app/stylex.css"');
+    // No code in the HTML, because a Content-Security-Policy can refuse it.
+    expect(html).toMatch(
+      /<script type="module" src="\/app\/@stylexswc\/page-report" data-stylexswc-page="1"><\/script>/
+    );
   });
 
   // The rules go in after the host has already named and hashed the

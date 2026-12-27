@@ -5,7 +5,7 @@ import type { ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { normalizePath } from '../src/utils/bundledDevCss';
-import { STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
+import { PAGE_REPORT_EVENT, STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
 import createViteDevSheet from '../src/utils/viteDevSheet';
 import type { StyleXRules } from '../src/utils/viteDevSheet';
 import { placeholder, removeFixtureRoots, writeFixtureRoot } from './viteFixtures';
@@ -62,6 +62,27 @@ function createSheet({ isBundled = false, hasMarker = false, onBundledRefresh = 
     linkPath: () => STYLESHEET,
     rules: {},
   });
+}
+
+type SendToPage = (payload: unknown) => void;
+
+/** Lets a test do what a page does: open its socket, and report its stylesheet. */
+function capturePage(server: ViteDevServer) {
+  const handlers = new Map<string, (data?: unknown, page?: { send: SendToPage }) => void>();
+  const send = vi.fn<SendToPage>();
+
+  Object.assign(server.ws, {
+    on(event: string, handler: (data?: unknown, page?: { send: SendToPage }) => void) {
+      handlers.set(event, handler);
+    },
+  });
+
+  return {
+    send,
+    connect: () => handlers.get('connection')?.(),
+    report: (data: unknown) => handlers.get(STYLESHEET_REPORT_EVENT)?.(data, { send }),
+    reportPage: (data: unknown) => handlers.get(PAGE_REPORT_EVENT)?.(data, { send }),
+  };
 }
 
 const passTime = () => vi.advanceTimersByTimeAsync(1000);
@@ -154,14 +175,8 @@ describe('the dev stylesheet', () => {
       const root = await writeFixtureRoot('.stylex-dev-sheet-', { 'global.css': placeholder });
       const server = await startServer(() => {}, root);
       const sheet = createSheet({ hasMarker: true });
-      const send = vi.fn<(payload: unknown) => void>();
-      let report: (data: unknown, page: { send: typeof send }) => void = () => {};
+      const page = capturePage(server);
 
-      Object.assign(server.ws, {
-        on(event: string, handler: typeof report) {
-          if (event === STYLESHEET_REPORT_EVENT) report = handler;
-        },
-      });
       sheet.configureServer(server);
       await server.transformRequest('/global.css');
 
@@ -173,7 +188,7 @@ describe('the dev stylesheet', () => {
         id,
         server,
         sheet,
-        send,
+        ...page,
         revision: sheet.stylesheetRevisionOf(id),
         /** Adds a module with StyleX and waits for the refresh. */
         addRules: async (name: string) => {
@@ -185,7 +200,6 @@ describe('the dev stylesheet', () => {
           await Promise.resolve();
           sent.mockRestore();
         },
-        report: (data: unknown) => report(data, { send }),
       };
     }
 
@@ -225,6 +239,20 @@ describe('the dev stylesheet', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    test('sends an update to a page with old HTML only if a page links the stylesheet', async () => {
+      const { addRules, id, reportPage, send, server, sheet } = await startPage();
+      const oldPage = { page: sheet.notePage(), isRestored: false };
+
+      await server.transformRequest('/global.css?direct');
+      await addRules('a');
+      reportPage(oldPage);
+      expect(send).not.toHaveBeenCalled();
+
+      sheet.noteLinkedStylesheet(`${id}?direct`);
+      reportPage(oldPage);
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
     test('ignores a report that is not correct, or that comes after the server closes', async () => {
       const { addRules, id, report, revision, send, server } = await startPage();
 
@@ -242,6 +270,120 @@ describe('the dev stylesheet', () => {
       }
       server.watcher.emit('close');
       report({ id, revision });
+
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  // A page asks for a stylesheet behind a `<link>` before its socket opens.
+  describe('when a page reports its HTML', () => {
+    async function startPage() {
+      const broadcast = vi.fn<(paths: string[]) => void>();
+      const server = await startServer(broadcast);
+      const sheet = createSheet();
+      const page = capturePage(server);
+
+      sheet.configureServer(server);
+
+      const oldPage = { page: sheet.notePage(), isRestored: false };
+
+      vi.useFakeTimers();
+      sheet.recordRules('a', rulesOf('a'));
+      await passTime();
+      broadcast.mockClear();
+
+      return { ...page, broadcast, oldPage, server, sheet };
+    }
+
+    test('sends an update to a page that has old rules', async () => {
+      const { oldPage, reportPage, send } = await startPage();
+
+      reportPage(oldPage);
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[0]).toMatchObject({
+        type: 'update',
+        updates: [{ type: 'css-update', path: STYLESHEET }],
+      });
+    });
+
+    test('sends nothing to a page that has the newest rules', async () => {
+      const { reportPage, send, sheet } = await startPage();
+
+      reportPage({ page: sheet.notePage(), isRestored: false });
+
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    // The Vite client can load the page again for each answer.
+    test('answers HTML that the host keeps one time for each change of the rules', async () => {
+      const { oldPage, reportPage, send, sheet } = await startPage();
+
+      reportPage(oldPage);
+      reportPage(oldPage);
+      expect(send).toHaveBeenCalledTimes(1);
+
+      sheet.recordRules('b', rulesOf('b'));
+      await passTime();
+      reportPage(oldPage);
+      reportPage(oldPage);
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    // Vite can give an old stylesheet from its cache until the refresh.
+    test('sends an update to a page whose HTML is newer than the last refresh', async () => {
+      const { reportPage, send, sheet } = await startPage();
+
+      sheet.recordRules('b', rulesOf('b'));
+
+      const page = { page: sheet.notePage(), isRestored: false };
+
+      await passTime();
+      reportPage(page);
+
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    // The browser can show old code and an old stylesheet from its cache.
+    test('loads a page again after a step back if the rules changed', async () => {
+      const { oldPage, reportPage, send, sheet } = await startPage();
+
+      reportPage({ page: sheet.notePage(), isRestored: true });
+      expect(send).not.toHaveBeenCalled();
+
+      // Also if the page got an update before the user left it.
+      reportPage(oldPage);
+      reportPage({ ...oldPage, isRestored: true });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenLastCalledWith({ type: 'full-reload', path: '*' });
+    });
+
+    test('sends one update to the first page, which got no message before', async () => {
+      const { broadcast, connect, oldPage, reportPage, send } = await startPage();
+
+      connect();
+      reportPage(oldPage);
+      await passTime();
+
+      expect(send).not.toHaveBeenCalled();
+      expect(broadcast.mock.calls).toEqual([[[STYLESHEET]]]);
+    });
+
+    test('ignores a report that is not correct, or that comes after the server closes', async () => {
+      const { oldPage, reportPage, send, server } = await startPage();
+
+      for (const data of [
+        undefined,
+        null,
+        1,
+        { page: oldPage.page },
+        { ...oldPage, page: '1' },
+        { ...oldPage, page: 99 },
+      ]) {
+        reportPage(data);
+      }
+      server.watcher.emit('close');
+      reportPage(oldPage);
 
       expect(send).not.toHaveBeenCalled();
     });

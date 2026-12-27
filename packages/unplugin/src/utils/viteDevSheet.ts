@@ -20,7 +20,12 @@ import type {
 import { normalizePath } from './bundledDevCss';
 import type { BundledDevCss } from './bundledDevCss';
 import type { NormalizedOptions } from './normalizeOptions';
-import { STYLESHEET_REPORT_EVENT, isStylesheetReport } from './stylesheetReport';
+import {
+  PAGE_REPORT_EVENT,
+  STYLESHEET_REPORT_EVENT,
+  isPageReport,
+  isStylesheetReport,
+} from './stylesheetReport';
 import { environmentOf, hasDevEnvironment, isServerCompile } from './viteEnvironment';
 
 export type StyleXRules = Record<string, StyleXMetadata['stylex']>;
@@ -278,8 +283,12 @@ export interface ViteDevSheet {
   ) => boolean;
   /** Notes that a stylesheet with the marker takes the rules at this moment. */
   readonly noteStylesheetRules: (id: string) => void;
+  /** Notes that a page has a stylesheet with the marker behind a `<link>`. */
+  readonly noteLinkedStylesheet: (id: string) => void;
   /** The revision of the rules in the newest answer for a marker stylesheet. */
   readonly stylesheetRevisionOf: (id: string) => number | undefined;
+  /** Notes that the server makes the HTML of a page. Gives the number of that HTML. */
+  readonly notePage: () => number;
   /** Writes an error of a module to the log, if it is not the last one of that module. */
   readonly logError: (id: string, message: string, error: unknown) => void;
   /** Notes that the module has no error now. */
@@ -328,6 +337,12 @@ export default function createViteDevSheet({
   let isStylesheetUnannounced = false;
   // The revision of the rules in the newest answer for each marker stylesheet, by module id.
   const stylesheetRevisions = new Map<string, number>();
+  // The marker stylesheets that a page has behind a `<link>`, by module id.
+  const linkedStylesheets = new Set<string>();
+  // For each HTML, by its number: the revision of the rules when the server made it, and the
+  // revision of the last answer. The server keeps them, because a browser can send anything.
+  let lastPage = 0;
+  const pages = new Map<number, { readonly madeAt: number; answeredAt: number }>();
 
   // Both kinds go out for each marker stylesheet: one reached through `<link>` is
   // swapped in place by a `css-update`, while one imported from JavaScript lives
@@ -416,15 +431,57 @@ export default function createViteDevSheet({
     }, 50);
   }
 
+  // Tells if a page with an open socket has old rules, and no message to it is due. If a
+  // refresh is due, the page gets that one. A second message could load the page again.
+  function missedUpdate(server: ViteDevServer, revision: number): boolean {
+    return currentServer === server && !cssRefreshTimer && revision < refreshedRulesRevision;
+  }
+
   // A page runs a marker stylesheet. If the last update came before that, the page did not
-  // use it and has old rules. If an update is still due, the page will use that one.
-  function answerReport(server: ViteDevServer, report: unknown, page: WebSocketClient): void {
-    if (currentServer !== server || !isStylesheetReport(report)) return;
-    if (!stylesheetRevisions.has(report.id) || report.revision >= refreshedRulesRevision) return;
+  // use it.
+  function answerStylesheet(server: ViteDevServer, report: unknown, client: WebSocketClient): void {
+    if (!isStylesheetReport(report) || !missedUpdate(server, report.revision)) return;
+    if (!stylesheetRevisions.has(report.id)) return;
 
     const module = server.moduleGraph.getModuleById(report.id);
 
-    if (module) page.send(stylesheetUpdate([module.url]));
+    if (module) client.send(stylesheetUpdate([module.url]));
+  }
+
+  // The paths of the stylesheets that a page can have behind a `<link>`. The client can
+  // update these at any time after its socket opens.
+  function linkedPaths(server: ViteDevServer): string[] {
+    const paths = cssPlaceholder
+      ? Array.from(linkedStylesheets, id => server.moduleGraph.getModuleById(id)?.url)
+      : [linkPath()];
+
+    return paths.filter(url => typeof url === 'string');
+  }
+
+  // A page opened its socket. The last update can be from before that.
+  function answerPage(server: ViteDevServer, report: unknown, client: WebSocketClient): void {
+    if (currentServer !== server || !isPageReport(report)) return;
+
+    const page = pages.get(report.page);
+
+    if (!page) return;
+
+    // The code, the stylesheet and the HTML can each be an old copy from the cache of the
+    // browser. A new stylesheet does not have the classes of old code, so the page must get
+    // all of them again. This occurs one time, because a reload is not a step back.
+    if (report.isRestored) {
+      if (page.madeAt < rulesRevision) client.send({ type: 'full-reload', path: '*' });
+      return;
+    }
+
+    const paths = linkedPaths(server);
+
+    if (paths.length === 0 || !missedUpdate(server, page.answeredAt)) return;
+
+    // The Vite client can load the page again for an update. If the host keeps the HTML, the
+    // page then sends the same report. Without this, each answer would start the next load.
+    page.answeredAt = refreshedRulesRevision;
+    client.send(stylesheetUpdate(paths));
   }
 
   // The collected rules changed, so the browser needs the stylesheet again.
@@ -594,6 +651,8 @@ export default function createViteDevSheet({
     requestStarts.clear();
     runningCompiles.clear();
     stylesheetRevisions.clear();
+    linkedStylesheets.clear();
+    pages.clear();
     isStylesheetUnannounced = false;
 
     bundledDevCss.configureServer(server);
@@ -612,8 +671,11 @@ export default function createViteDevSheet({
       if (isStylesheetUnannounced && currentServer === server) announceRulesChange();
     });
 
-    server.ws.on(STYLESHEET_REPORT_EVENT, (report: unknown, page) => {
-      answerReport(server, report, page);
+    server.ws.on(STYLESHEET_REPORT_EVENT, (report: unknown, client) => {
+      answerStylesheet(server, report, client);
+    });
+    server.ws.on(PAGE_REPORT_EVENT, (report: unknown, client) => {
+      answerPage(server, report, client);
     });
 
     server.watcher.once('close', () => {
@@ -691,6 +753,17 @@ export default function createViteDevSheet({
     logError,
     noteCompile,
     noteLoad,
+    noteLinkedStylesheet(id) {
+      linkedStylesheets.add(id);
+    },
+    notePage() {
+      lastPage += 1;
+      // Not the newest revision: until the next refresh, Vite can give the stylesheet with
+      // the marker from its cache. The page thus never has older rules than this.
+      pages.set(lastPage, { madeAt: refreshedRulesRevision, answeredAt: refreshedRulesRevision });
+
+      return lastPage;
+    },
     noteStylesheetRules(id) {
       stylesheetRevisions.set(id, rulesRevision);
     },

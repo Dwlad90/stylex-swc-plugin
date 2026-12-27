@@ -37,7 +37,13 @@ import {
   toPosixPath,
 } from './utils/stylesheetName';
 import type { StylesheetRename } from './utils/stylesheetName';
-import { addStylesheetReporter, createStylesheetReporter } from './utils/stylesheetReport';
+import {
+  PAGE_REPORT_CODE,
+  PAGE_REPORT_PATH,
+  addStylesheetReporter,
+  createPageReportTag,
+  createStylesheetReporter,
+} from './utils/stylesheetReport';
 import createViteDevSheet, { extensionOf, stopIfOnlyForRules } from './utils/viteDevSheet';
 import type { StyleXRules } from './utils/viteDevSheet';
 import { environmentOf } from './utils/viteEnvironment';
@@ -810,6 +816,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       resolveId: {
         order: 'pre',
         handler(id, importer) {
+          if (id === PAGE_REPORT_PATH) return id;
           // Gated synchronously: this runs for every import in every mode.
           if (!bundledDevCss.enabled) return null;
           return bundledDevCss.resolveId.call(this, id, importer);
@@ -818,6 +825,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
       // Load CSS files to replace placeholder before Vite's CSS processing
       async load(id, hostOptions) {
+        if (id === PAGE_REPORT_PATH) return PAGE_REPORT_CODE;
         if (devSheet.server) devSheet.noteLoad(this, id, hostOptions);
 
         // The runtime that links a served stylesheet under bundled serve. Any
@@ -880,7 +888,10 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           collectedCSS = getStyleXRules(stylexRules, transformedOptions);
         }
         // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
-        if (isForPage && queryStart === -1) devSheet.noteStylesheetRules(id);
+        if (isForPage) {
+          if (queryStart === -1) devSheet.noteStylesheetRules(id);
+          else devSheet.noteLinkedStylesheet(id);
+        }
 
         return replaceFirstMarker(
           cssContent,
@@ -954,14 +965,22 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         );
       },
       handleHotUpdate: devSheet.handleHotUpdate,
-      transformIndexHtml: async (html, ctx) => {
-        // Skip HTML injection when using useCssPlaceholder
-        // CSS is injected into the specified CSS file
-        if (normalizedOptions.useCssPlaceholder) {
-          return html;
-        }
-
+      transformIndexHtml: async (_html, ctx) => {
         const isDev = !!ctx.server;
+        // A bundled dev server does not compile the script of the report. This is not
+        // `bundledDevCss.enabled`, which is true only with a marker.
+        const reportTags =
+          isDev && !ctx.server?.environments?.client.config.isBundled
+            ? [
+                createPageReportTag(
+                  resolveStylesheetHref(viteResolvedBase, PAGE_REPORT_PATH),
+                  devSheet.notePage()
+                ),
+              ]
+            : [];
+
+        // The CSS goes into the stylesheet with the marker, so the HTML gets no link.
+        if (normalizedOptions.useCssPlaceholder) return reportTags;
 
         const { processedFileName } = await generateCSSAssets(
           stylexRules,
@@ -970,9 +989,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           viteUserAssetsDir
         );
 
-        if (!processedFileName) {
-          return html;
-        }
+        if (!processedFileName) return reportTags;
 
         const normalizedFileName = ensureLeadingSlash(processedFileName);
 
@@ -994,6 +1011,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
             },
             injectTo: 'head',
           },
+          ...reportTags,
         ];
       },
     },

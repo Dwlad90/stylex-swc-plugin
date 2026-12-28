@@ -1,5 +1,5 @@
 import { promises } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { build, createServer } from 'vite';
@@ -8,55 +8,18 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
 import stylexSwc from '../src/vite';
+import {
+  NO_FILE_EVENTS,
+  buildFixtureHtml,
+  placeholder,
+  removeFixtureRoots,
+  settle,
+  stylexRuntimeStub,
+  waitUntilSteady,
+  writeFixtureRoot,
+} from './viteFixtures';
 
-const roots: string[] = [];
-const placeholder = '/* @stylex-placeholder */';
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
-});
-
-// Stands in for the runtime so the fixtures never need the real package
-// installed; the compiler only cares that the import resolves.
-const stylexRuntimeStub = {
-  name: 'stylex-runtime-stub',
-  resolveId(id) {
-    return id === '@stylexjs/stylex' ? '\0stylex-runtime-stub' : null;
-  },
-  load(id) {
-    return id === '\0stylex-runtime-stub' ? 'export const create = value => value;' : null;
-  },
-} satisfies Plugin;
-
-/**
- * Turns Vite's file watcher off, which every dev-server fixture below passes.
- *
- * A fixture writes its files and starts a server on the same directory a
- * moment later. The operating system can report those writes to the fresh
- * watcher, and the plugin then runs a hot update nobody asked for: under load
- * that update lands inside the test and transforms the stylesheet a second
- * time. Without a watcher the only events are the ones a test emits itself,
- * which is what these tests mean to measure.
- */
-const NO_FILE_EVENTS = null;
-
-// Each fixture gets its own root so the temp directories cannot collide, and
-// every root is registered for the afterEach cleanup.
-async function writeFixtureRoot(prefix: string, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(path.join(process.cwd(), prefix));
-  roots.push(root);
-
-  await Promise.all([
-    writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module' })),
-    ...Object.entries(files).map(async ([file, source]) => {
-      const filePath = path.join(root, file);
-      await mkdir(path.dirname(filePath), { recursive: true });
-      await writeFile(filePath, source);
-    }),
-  ]);
-
-  return root;
-}
+afterEach(removeFixtureRoots);
 
 async function transformFixture(
   files: Record<string, string>,
@@ -103,9 +66,6 @@ export const styles = stylex.create({
 });
 `;
 
-const buildFixtureHtml =
-  '<!doctype html><html><head></head><body><script type="module" src="/main.js"></script></body></html>\n';
-
 // One document pulling in one StyleX module is all either host below needs to
 // reach the link injection.
 const linkFixtureFiles: Record<string, string> = {
@@ -113,13 +73,13 @@ const linkFixtureFiles: Record<string, string> = {
   'main.js': buildFixtureSource,
 };
 
-// The host is the only thing the two fixtures disagree about, so `dev` is the
-// only knob: everything that decides the injected href is shared.
-function linkFixturePlugins(dev: boolean): PluginOption[] {
+// The fixtures differ in the host and in the name of the stylesheet only. All other
+// things that decide the injected href are the same.
+function linkFixturePlugins(dev: boolean, fileName = 'stylex.css'): PluginOption[] {
   return [
     stylexRuntimeStub,
     stylexSwc({
-      fileName: 'stylex.css',
+      fileName,
       rsOptions: { dev, unstable_moduleResolution: { type: 'commonJS' } },
     }),
   ];
@@ -385,58 +345,6 @@ const eatBuildPlaceholder: Plugin = {
   },
 };
 
-// Comfortably past the plugin's 50ms debounce, and past the retry that follows
-// a refresh whose update could not be sent.
-async function settle(): Promise<void> {
-  await new Promise(resolve => {
-    setTimeout(resolve, 200);
-  });
-}
-
-/**
- * Waits until a count of work the dev server did is above zero and stops
- * moving.
- *
- * A refresh is debounced, and it arms another one when rules arrive while it
- * runs or when its update could not be sent, so the work does not all land
- * inside one fixed pause. Under load a pause expires between two steps of that
- * chain, and the caller then measures the machine instead of the behaviour.
- * Two quiet windows in a row say the chain has ended.
- *
- * Two is enough only because a window is longer than a step of the chain:
- * `settle` waits 200 ms and the re-arm in `src/index.ts` fires at 50 ms, so a
- * chain still running cannot stay quiet across one window, let alone two. Move
- * either number towards the other and this needs more windows, or a longer one.
- */
-async function waitUntilSteady(count: () => number, work: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  let previous = -1;
-
-  for (let steady = 0; steady < 2;) {
-    if (Date.now() >= deadline) {
-      // Returning here would compare whatever counts happened to be current,
-      // so the test could pass on a server that never settles. The two cases
-      // read the same from the count alone, so the message tells them apart.
-      const total = count();
-
-      throw new Error(
-        total === 0
-          ? `The dev server did not start ${work} within 10s.`
-          : `The dev server did not stop ${work} within 10s. Count: ${total}.`
-      );
-    }
-
-    await settle();
-
-    const current = count();
-
-    // Zero is work that has not started, not work that has ended, and two
-    // quiet windows over it would read as settled.
-    steady = current > 0 && current === previous ? steady + 1 : 0;
-    previous = current;
-  }
-}
-
 // The dev server every placeholder refresh test runs against. Request
 // pre-transform is off so each test decides exactly when a module is
 // transformed, which is what the refresh behaviour turns on.
@@ -697,6 +605,7 @@ export const styles = stylex.create({
     const built = await buildIndexHtml('/app/');
 
     expect(built['index.html']).toContain('href="/app/stylex.css"');
+    expect(built['index.html']).not.toContain('stylexswc');
   });
 
   test('should inject the stylesheet link under a full-URL base', async () => {
@@ -1059,6 +968,37 @@ export const styles = stylex.create({
     const html = await transformDevIndexHtml('/app/');
 
     expect(html).toContain('href="/app/stylex.css"');
+    // No code in the HTML, because a Content-Security-Policy can refuse it.
+    expect(html).toMatch(
+      /<script type="module" src="\/app\/@stylexswc\/page-report" data-stylexswc-page="1"><\/script>/
+    );
+  });
+
+  // The server and its messages know one path, so each page must have the same one.
+  test('should keep the name of the stylesheet in dev when the rules change', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-hashed-', linkFixtureFiles);
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: linkFixturePlugins(true, 'stylex.[hash].css'),
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+    const hrefOf = async () =>
+      /href="([^"]+)"/.exec(await server.transformIndexHtml('/index.html', buildFixtureHtml))?.[1];
+
+    try {
+      const firstHref = await hrefOf();
+
+      await server.transformRequest('/main.js');
+
+      expect(firstHref).toMatch(/^\/stylex\.[0-9a-f]+\.css$/);
+      expect(await hrefOf()).toBe(firstHref);
+      expect((await server.transformRequest('/main.js'))?.code).toContain('main__styles.root');
+    } finally {
+      await server.close();
+    }
   });
 
   // The rules go in after the host has already named and hashed the

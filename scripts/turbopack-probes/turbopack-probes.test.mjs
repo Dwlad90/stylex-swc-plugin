@@ -1,6 +1,6 @@
 /**
  * Tests the parts of the probes that need no Next.js: the command line, the
- * report, the processes and the loaders. `pnpm probe:turbopack` runs the probes themselves.
+ * report and the loaders. `pnpm probe:turbopack` runs the probes themselves.
  */
 
 import assert from 'node:assert/strict';
@@ -14,7 +14,6 @@ import { promisify } from 'node:util';
 import { describeDifference } from './lib/checks.mjs';
 import { mapWithLimit } from './lib/concurrency.mjs';
 import { parseOptions } from './lib/options.mjs';
-import { hasEnded, run, runPnpm, start } from './lib/process.mjs';
 import { buildFailure, firstLine, formatMarkdown, formatText } from './lib/report.mjs';
 import graphCarrier from './loaders/graph-carrier.mjs';
 import ledgerCarrier from './loaders/ledger-carrier.mjs';
@@ -24,16 +23,6 @@ import ledgerSource from './loaders/ledger-source.mjs';
 const idOf = config => config.turbopack.rules['*.js'].loaders[0].options.ledgerId;
 
 const causeOf = output => firstLine(buildFailure({ code: 1, output }));
-
-/** Signal 0 sends nothing. It only asks if the process exists. */
-const isAlive = pid => {
-  try {
-    return process.kill(pid, 0);
-  } catch (error) {
-    if (error.code === 'ESRCH') return false;
-    throw error;
-  }
-};
 
 const parse = args => parseOptions(args, ['graph', 'ledger']);
 
@@ -161,145 +150,6 @@ void describe('mapWithLimit', () => {
 
   void it('accepts no items', async () => {
     assert.deepEqual(await mapWithLimit([], 3, assert.fail), []);
-  });
-});
-
-void describe('run', () => {
-  void it('returns the exit code and both output streams', async () => {
-    const script = 'console.log("out"); console.error("err"); process.exitCode = 3';
-    const { code, output } = await run(process.execPath, ['-e', script], { timeoutMs: 30_000 });
-
-    assert.equal(code, 3);
-    assert.match(output, /out/);
-    assert.match(output, /err/);
-  });
-
-  void it('stops a command that does not end, and says so', async () => {
-    const script = 'setInterval(() => {}, 1000)';
-    const { code, timedOut, output } = await run(process.execPath, ['-e', script], {
-      timeoutMs: 200,
-    });
-
-    assert.notEqual(code, 0);
-    assert.equal(timedOut, true);
-    assert.match(output, /was stopped after 200 ms/);
-  });
-
-  void it('stops the processes that the command started', async () => {
-    const file = path.join(mkdtempSync(path.join(tmpdir(), 'probe-run-')), 'pid');
-    const child = `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000)`;
-    const script = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'inherit' }); setInterval(() => {}, 1000)`;
-
-    await run(process.execPath, ['-e', script], { timeoutMs: 1_500 });
-
-    const pid = Number(readFileSync(file, 'utf8'));
-
-    rmSync(path.dirname(file), { recursive: true });
-
-    // The system can need a moment to remove a process that was killed.
-    const deadline = Date.now() + 5_000;
-
-    while (isAlive(pid) && Date.now() < deadline) await sleep(20);
-    assert.equal(isAlive(pid), false);
-  });
-
-  // A timer with no time ends after 1 ms.
-  for (const timeoutMs of [undefined, 0, -1, Number.NaN, Infinity, '100']) {
-    void it(`refuses the time limit ${String(timeoutMs)}, and starts no command`, async () => {
-      const file = path.join(mkdtempSync(path.join(tmpdir(), 'probe-run-')), 'started');
-      const script = `require('node:fs').writeFileSync(${JSON.stringify(file)}, '')`;
-
-      await assert.rejects(
-        run(process.execPath, ['-e', script], { timeoutMs }),
-        /timeoutMs must be a positive number/
-      );
-      await sleep(100);
-      assert.equal(fs.existsSync(file), false);
-      rmSync(path.dirname(file), { recursive: true });
-    });
-  }
-
-  void it('runs pnpm with its arguments', async () => {
-    const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });
-
-    assert.equal(code, 0);
-    assert.match(output, /^\d+\.\d+\.\d+/);
-  });
-
-  void it('rejects if the command does not exist', async () => {
-    await assert.rejects(run('no-such-command-here', [], { timeoutMs: 5_000 }), /ENOENT/);
-  });
-});
-
-void describe('hasEnded', () => {
-  void it('is false while the process runs, and true after an exit code', async () => {
-    const { child, exited } = start(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
-
-    assert.equal(hasEnded(child), false);
-    await exited;
-    assert.equal(hasEnded(child), true);
-  });
-
-  // Such a process has no exit code, and a server that waits for one would wait to its limit.
-  void it('is true after a signal', async () => {
-    const { child, exited } = start(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
-
-    child.kill('SIGKILL');
-    await exited;
-
-    assert.equal(child.exitCode, null);
-    assert.equal(hasEnded(child), true);
-  });
-});
-
-void describe('createWorkDir', () => {
-  const module = JSON.stringify(path.join(import.meta.dirname, 'lib', 'work-dir.mjs'));
-
-  /** Makes a directory in a different process, which then ends in the way of `ending`. */
-  async function makeIn(options, ending = '') {
-    const script = [
-      "const { pathToFileURL } = require('node:url');",
-      `import(pathToFileURL(${module})).then(({ createWorkDir }) => {`,
-      `  const dir = createWorkDir('work-dir-test-', ${JSON.stringify(options)});`,
-      "  require('node:fs').writeFileSync(require('node:path').join(dir, 'file'), 'x');",
-      '  console.log(`DIR=${dir}`);',
-      `  ${ending}`,
-      '});',
-    ].join('\n');
-    const { code, output } = await run(process.execPath, ['-e', script], { timeoutMs: 30_000 });
-    const dir = /^DIR=(.+)$/m.exec(output)?.[1] ?? '';
-
-    assert.notEqual(dir, '', output);
-
-    return { code, output, dir };
-  }
-
-  for (const [name, ending, expected] of [
-    ['a usual end', '', 0],
-    ['an error', "throw new Error('failed');", 1],
-    ['process.exit', 'process.exit(7);', 7],
-  ]) {
-    void it(`removes the directory after ${name}, and keeps the exit code`, async () => {
-      const { code, dir } = await makeIn({ kept: 'Kept in' }, ending);
-
-      assert.equal(code, expected);
-      assert.equal(fs.existsSync(dir), false);
-    });
-  }
-
-  void it('keeps the directory and gives its path when asked', async () => {
-    const { code, output, dir } = await makeIn({ keep: true, kept: 'The files are in' });
-
-    assert.equal(code, 0);
-    assert.ok(output.includes(`The files are in ${dir}`));
-    assert.equal(readFileSync(path.join(dir, 'file'), 'utf8'), 'x');
-    rmSync(dir, { recursive: true });
-  });
-
-  void it('gives a path that has no link', async () => {
-    const { dir } = await makeIn({ kept: 'Kept in' });
-
-    assert.equal(path.dirname(dir), fs.realpathSync.native(tmpdir()));
   });
 });
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { rspack } from '@rspack/core';
@@ -6,6 +6,8 @@ import type { Configuration } from '@rspack/core';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import stylexRspack from '../src/rspack';
+import { readBuiltCss, testWarmDiskCache } from './warmDiskCache';
+import type { BuildSettings, BuiltCssFile } from './warmDiskCache';
 
 const roots: string[] = [];
 const placeholder = '/* @stylex-placeholder */';
@@ -26,8 +28,6 @@ export const styles = stylex.create({ root: { color: '${color}' } });
 `;
 }
 
-type BuiltCssFile = { name: string; source: string };
-
 /**
  * Builds a fixture the way a production Rspack app is built, with a
  * content-hashed stylesheet name.
@@ -37,6 +37,10 @@ type BuiltCssFile = { name: string; source: string };
  * build says whether it runs after this plugin's injection.
  */
 async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
+  return buildFixture(await writePlaceholderFixture(color));
+}
+
+async function writePlaceholderFixture(color: string): Promise<string> {
   const root = await mkdtemp(path.join(process.cwd(), '.stylex-rspack-'));
   roots.push(root);
 
@@ -60,8 +64,18 @@ async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
     })
   );
 
+  return root;
+}
+
+function createCompiler(root: string, { keepsCache = false, options }: BuildSettings = {}) {
   const config: Configuration = {
     context: root,
+    cache: keepsCache
+      ? {
+          type: 'persistent',
+          storage: { type: 'filesystem', directory: path.join(root, 'cache') },
+        }
+      : false,
     entry: { main: path.join(root, 'main.js') },
     mode: 'production',
     // A plain stylesheet, which is the only shape the marker is supported in.
@@ -71,34 +85,38 @@ async function buildPlaceholderFixture(color: string): Promise<BuiltCssFile[]> {
     // stylesheet import has an effect, and would drop it. A real app declares
     // `sideEffects` and keeps it.
     optimization: { minimize: false, sideEffects: false },
-    output: { cssFilename: '[name].[contenthash].css', path: path.join(root, 'dist') },
+    output: { clean: true, cssFilename: '[name].[contenthash].css', path: path.join(root, 'dist') },
     plugins: [
       stylexRspack({
         useCssPlaceholder: placeholder,
         rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } },
+        ...options,
       }),
     ],
     target: 'web',
   };
 
-  await new Promise<void>((resolve, reject) => {
-    rspack(config, (error, stats) => {
-      if (error) return reject(error);
-      if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true })));
+  return rspack(config);
+}
 
-      return resolve();
+async function buildFixture(root: string, settings?: BuildSettings): Promise<BuiltCssFile[]> {
+  const compiler = createCompiler(root, settings);
+
+  await new Promise<void>((resolve, reject) => {
+    compiler.run((error, stats) => {
+      // The compiler writes its cache to the disk when it closes.
+      compiler.close(closeError => {
+        const failure = error ?? closeError;
+
+        if (failure) return reject(failure);
+        if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true })));
+
+        return resolve();
+      });
     });
   });
 
-  const outDir = path.join(root, 'dist');
-  const names = (await readdir(outDir)).filter(name => name.endsWith('.css'));
-
-  return Promise.all(
-    names.toSorted().map(async name => ({
-      name,
-      source: await readFile(path.join(outDir, name), 'utf8'),
-    }))
-  );
+  return readBuiltCss(root);
 }
 
 describe('@stylexswc/unplugin/rspack', () => {
@@ -126,5 +144,11 @@ describe('@stylexswc/unplugin/rspack', () => {
     const [second] = await buildPlaceholderFixture('red');
 
     expect(first?.name).toBe(second?.name);
+  });
+
+  testWarmDiskCache({
+    build: buildFixture,
+    createCompiler,
+    writeFixture: writePlaceholderFixture,
   });
 });

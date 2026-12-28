@@ -4,6 +4,8 @@ import { existsSync, globSync, readFileSync, rmSync, statSync, writeFileSync } f
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { buildProject, withDevServer } from '../lib/next.mjs';
+import { writeProject } from '../lib/project-files.mjs';
 import {
   EDITED_FILE,
   HOME_DATA,
@@ -14,9 +16,8 @@ import {
 } from './ledger-fixture.mjs';
 import { check, observe } from './lib/checks.mjs';
 import { openPage } from './lib/dev-page.mjs';
-import { buildProject, withDevServer } from './lib/next.mjs';
 import { RUNTIMES } from './lib/runtimes.mjs';
-import { projectDir, writeProject } from './lib/workspace.mjs';
+import { projectDir } from './lib/workspace.mjs';
 
 /** The time in which a stamp write that must not occur would become visible. */
 const QUIET_MS = 1_000;

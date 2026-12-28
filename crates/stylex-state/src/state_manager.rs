@@ -8,7 +8,7 @@ use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
 use stylex_path_resolver::{
   package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json},
-  resolvers::{EXTENSIONS, resolve_file_path},
+  resolvers::{Aliases, EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
 use swc_core::{
@@ -2180,13 +2180,14 @@ impl StateManager {
         let (_, root_dir) = StateManager::get_package_name_and_path(filename, package_json_seen)
           .unwrap_or_else(|| stylex_panic!("Cannot get package name and path for: {}", filename));
 
-        let aliases = self.options.aliases.as_ref().cloned().unwrap_or_default();
+        let no_aliases = Aliases::default();
+        let aliases = self.options.aliases.as_ref().unwrap_or(&no_aliases);
 
         let resolved_file_path = match file_path_resolver(
           import_path,
           source_file_path,
           &root_dir,
-          &aliases,
+          aliases,
           self.options.unstable_module_resolution.root_dir(),
           package_json_seen,
         ) {
@@ -3418,7 +3419,7 @@ fn file_path_resolver(
   relative_file_path: &str,
   source_file_path: &str,
   root_path: &str,
-  aliases: &FxHashMap<String, Vec<String>>,
+  aliases: &Aliases,
   root_dir: Option<&str>,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> anyhow::Result<String> {

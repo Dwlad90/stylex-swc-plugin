@@ -13,8 +13,8 @@ import path from 'node:path';
 
 import { chromium } from 'playwright';
 
-import { createWorkDir } from '../turbopack-probes/lib/work-dir.mjs';
-import { writeProject } from '../turbopack-probes/lib/workspace.mjs';
+import { writeProject } from '../lib/project-files.mjs';
+import { createWorkDir } from '../lib/work-dir.mjs';
 import { createApplication } from './application.mjs';
 import { installApplication } from './lib/install.mjs';
 import { measureLegs, openApplication } from './lib/measure.mjs';

@@ -51,7 +51,7 @@ export interface BundledDevCss {
 
 // What Vite's `normalizePath` does: the watcher reports native paths, while
 // resolver ids and the CSS pipeline's dependency list use forward slashes.
-function normalizePath(file: string): string {
+export function normalizePath(file: string): string {
   return path.sep === '\\' ? file.replaceAll('\\', '/') : file;
 }
 

@@ -352,8 +352,9 @@ function createBuilder() {
       }
     }
 
-    // A new version of a SWC plugin can change the rules of files that did not change.
-    const pluginRecord = resolve(cwd || process.cwd(), SWC_PLUGIN_RECORD);
+    // A new version of a SWC plugin can change the rules of files that did not change. The
+    // Next.js plugin writes this record in the directory of the process, not in `cwd`.
+    const pluginRecord = resolve(SWC_PLUGIN_RECORD);
 
     if (rsOptions.swcPlugins?.length && fs.existsSync(pluginRecord)) {
       dependencies.push({ type: 'dependency', file: pluginRecord });

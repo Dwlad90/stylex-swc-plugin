@@ -3,7 +3,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { buildProject } from '../../turbopack-probes/lib/next.mjs';
+import { buildProject } from '../../lib/next.mjs';
 import { missingMarkers } from '../application.mjs';
 import { commandOf, distDirOf } from '../setup.mjs';
 import { prepareLeg } from './prepare.mjs';

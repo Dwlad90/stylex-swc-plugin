@@ -1,7 +1,7 @@
 {
   "name": "@stylexswc/plugin-shared",
   "description": "Shared core for StyleX webpack and Rspack plugins powered by a Rust NAPI-RS/SWC compiler: loaders, plugin core, and CSS extraction logic.",
-  "version": "0.20.4-rc.1",
+  "version": "0.20.4-rc.2",
   "private": false,
   "license": "MIT",
   "sideEffects": [
@@ -47,6 +47,11 @@
       "types": "./dist/rules-json.d.ts",
       "import": "./dist/rules-json.js",
       "require": "./dist/rules-json.js"
+    },
+    "./run-loader": {
+      "types": "./dist/run-loader.d.ts",
+      "import": "./dist/run-loader.js",
+      "require": "./dist/run-loader.js"
     },
     "./source-map-options": {
       "types": "./dist/source-map-options.d.ts",

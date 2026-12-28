@@ -2,7 +2,7 @@
 
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { withDevServer } from '../../turbopack-probes/lib/next.mjs';
+import { withDevServer } from '../../lib/next.mjs';
 import { missingMarkers } from '../application.mjs';
 import { READY_FILE, canCompileAllRoutes, commandOf } from '../setup.mjs';
 import { prepareLeg } from './prepare.mjs';

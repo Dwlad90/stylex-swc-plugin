@@ -73,7 +73,8 @@ you need these numbers.
 | `graph-probe.mjs`, `graph-fixtures.mjs`  | The graph checks and their projects                |
 | `ledger-probe.mjs`, `ledger-fixture.mjs` | The ledger checks and their project                |
 | `loaders/`                               | The loaders and the config that run in Next.js     |
-| `lib/`                                   | Install, processes, dev server, browser and report |
+| `lib/`                                   | Install, options, browser and report               |
 | `turbopack-probes.test.mjs`              | Tests that need no Next.js, in `pnpm test:scripts` |
 
-The [speed fixture](../speed-fixture/README.md) also uses the helpers in `lib/`.
+The processes, the dev server and the project files come from `scripts/lib`,
+which the [speed fixture](../speed-fixture/README.md) also uses.

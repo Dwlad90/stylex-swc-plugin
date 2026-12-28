@@ -15,11 +15,8 @@ doctest = false
 [dependencies]
 indexmap.workspace = true
 log.workspace = true
-path-clean.workspace = true
 phf = { workspace = true, features = ["macros"] }
 rustc-hash.workspace = true
-serde.workspace = true
-serde_json = { workspace = true, features = ["preserve_order"] }
 stylex_ast = { path = "../stylex-ast" }
 stylex_atoms = { path = "../stylex-atoms" }
 stylex_constants = { path = "../stylex-constants" }
@@ -39,8 +36,6 @@ stylex_structures = { path = "../stylex-structures" }
 stylex_styleq = { path = "../stylex-styleq" }
 stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
-swc_compiler_base = { workspace = true, features = ["node"] }
-swc_config.workspace = true
 swc_core = { workspace = true, features = [
   "common",
   "ecma_codegen",
@@ -49,7 +44,6 @@ swc_core = { workspace = true, features = [
   "ecma_transforms_typescript",
   "ecma_utils",
 ] }
-swc_ecma_parser = { workspace = true, features = ["verify"] }
 swc_sourcemap.workspace = true
 
 [dev-dependencies]
@@ -59,11 +53,13 @@ criterion.workspace = true
 ctor.workspace = true
 insta = { workspace = true, features = ["yaml"] }
 pretty_env_logger.workspace = true
+swc_compiler_base = { workspace = true, features = ["node"] }
 swc_core = { workspace = true, features = [
   "ecma_parser",
   "ecma_utils",
   "testing_transform",
 ] }
+swc_ecma_parser = { workspace = true, features = ["verify"] }
 # The shipped `.node` runs mimalloc on every published target, so a bench that
 # does not link this measures the system allocator, and a change that reduces
 # allocation reads larger there than it does in production. Rust links a

@@ -494,10 +494,9 @@ mod resolve_path_exports_tests {
   use serial_test::serial;
 
   use crate::resolvers::{
-    resolve_file_path, resolve_path,
+    Aliases, resolve_file_path, resolve_path,
     tests::{fixture, get_root_dir},
   };
-  use rustc_hash::FxHashMap;
 
   use std::{collections::HashMap, path::PathBuf};
 
@@ -659,7 +658,7 @@ mod resolve_path_exports_tests {
     let test_path = PathBuf::from("exports");
     let root_path = get_root_dir(&test_path).display().to_string();
     let source_file_path = format!("{}/test.js", root_path);
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     // Test root entry point (. -> ./src/index.ts)
     let expected_root = format!(
@@ -1059,8 +1058,8 @@ mod resolve_path_exports_tests {
 mod resolve_path_application_pnpm_tests {
   use serial_test::serial;
 
+  use crate::resolvers::Aliases;
   use path_clean::PathClean;
-  use rustc_hash::FxHashMap;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
@@ -1139,7 +1138,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("@/*".to_string(), vec![format!("{}/src/*", root_path)]);
 
     let expected_result = format!("{}/{}", root_path, "src/components/button.js");
@@ -1201,7 +1200,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("/*".to_string(), vec![format!("{root_path}/*")]);
 
     let expected_result = format!("{root_path}/src/colors.stylex.js");
@@ -1233,7 +1232,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("/*".to_string(), vec![format!("{root_path}/src/*")]);
 
     let expected_result = format!("{root_path}/src/colors.stylex.js");
@@ -1265,7 +1264,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert(
       "@/*".to_string(),
       vec![format!(
@@ -1312,7 +1311,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1346,7 +1345,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1379,7 +1378,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1414,7 +1413,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1449,7 +1448,7 @@ mod resolve_path_application_pnpm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1478,8 +1477,8 @@ mod resolve_path_application_pnpm_tests {
 mod resolve_path_application_npm_tests {
   use serial_test::serial;
 
+  use crate::resolvers::Aliases;
   use path_clean::PathClean;
-  use rustc_hash::FxHashMap;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
@@ -1558,7 +1557,7 @@ mod resolve_path_application_npm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("@/*".to_string(), vec![format!("{}/src/*", root_path)]);
 
     let expected_result = format!("{}/{}", root_path, "src/components/button.js");
@@ -1590,7 +1589,7 @@ mod resolve_path_application_npm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert(
       "@/*".to_string(),
       vec![format!(
@@ -1637,7 +1636,7 @@ mod resolve_path_application_npm_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1675,7 +1674,7 @@ mod resolve_path_application_npm_tests {
       .display()
       .to_string()
       .replace("/apps/web", "");
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1702,7 +1701,7 @@ mod resolve_path_application_npm_tests {
 mod resolve_path_aliases_tests {
   use serial_test::serial;
 
-  use rustc_hash::FxHashMap;
+  use crate::resolvers::Aliases;
 
   use crate::resolvers::possible_aliased_paths;
 
@@ -1712,7 +1711,7 @@ mod resolve_path_aliases_tests {
   #[serial]
   fn get_import_path_when_no_aliases() {
     assert_eq!(
-      possible_aliased_paths("@stylexjs/stylex", &FxHashMap::default()),
+      possible_aliased_paths("@stylexjs/stylex", &Aliases::default()),
       vec![PathBuf::from("@stylexjs/stylex")]
     );
   }
@@ -1726,7 +1725,7 @@ mod resolve_path_aliases_tests {
         &[("#/app/*".to_string(), vec![format!("{}/src/*", "root")])]
           .iter()
           .cloned()
-          .collect::<FxHashMap<String, Vec<String>>>()
+          .collect::<Aliases>()
       ),
       vec![PathBuf::from("@/components/button")]
     );
@@ -1741,7 +1740,7 @@ mod resolve_path_aliases_tests {
         &[("@/*".to_string(), vec!["/src/*".to_string()])]
           .iter()
           .cloned()
-          .collect::<FxHashMap<String, Vec<String>>>()
+          .collect::<Aliases>()
       ),
       vec![
         PathBuf::from("@/components/button"),
@@ -1755,7 +1754,7 @@ mod resolve_path_aliases_tests {
         &[("@/*".to_string(), vec!["../../buttons/*".to_string()])]
           .iter()
           .cloned()
-          .collect::<FxHashMap<String, Vec<String>>>()
+          .collect::<Aliases>()
       ),
       vec![
         PathBuf::from("@/components/button"),
@@ -1773,7 +1772,7 @@ mod resolve_path_aliases_tests {
         &[("@/*".to_string(), vec!["/src/*".to_string()])]
           .iter()
           .cloned()
-          .collect::<FxHashMap<String, Vec<String>>>()
+          .collect::<Aliases>()
       ),
       vec![
         PathBuf::from("@/components/button.js"),
@@ -1791,7 +1790,7 @@ mod resolve_path_aliases_tests {
         &[("@/*".to_string(), vec!["/src/*".to_string()])]
           .iter()
           .cloned()
-          .collect::<FxHashMap<String, Vec<String>>>()
+          .collect::<Aliases>()
       ),
       vec![
         PathBuf::from("@/colors.stylex"),
@@ -1805,7 +1804,7 @@ mod resolve_path_aliases_tests {
 mod resolve_file_path_aliases_tests {
   use serial_test::serial;
 
-  use rustc_hash::FxHashMap;
+  use crate::resolvers::Aliases;
   use std::{collections::HashMap, path::PathBuf};
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
@@ -1822,7 +1821,7 @@ mod resolve_file_path_aliases_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("@/*".to_string(), vec![format!("{}/src/*", root_path)]);
 
     let expected_result = format!("{}/{}", root_path, "src/colors.stylex.js");
@@ -1854,7 +1853,7 @@ mod resolve_file_path_aliases_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("@/*".to_string(), vec![format!("{}/src/*", root_path)]);
 
     let expected_result = format!("{}/{}", root_path, "src/components/button.js");
@@ -1887,7 +1886,7 @@ mod resolve_file_path_aliases_tests {
       get_root_dir(&test_path).as_path().display()
     );
     let root_path = get_root_dir(&test_path).display().to_string();
-    let mut aliases = FxHashMap::default();
+    let mut aliases = Aliases::default();
     aliases.insert("@/*".to_string(), vec![format!("{}/src/*", root_path)]);
 
     let expected_result = format!("{}/{}", root_path, "src/components/button.js");
@@ -1913,7 +1912,7 @@ mod resolve_file_path_aliases_tests {
 mod resolve_nested_external_imports_tests {
   use serial_test::serial;
 
-  use rustc_hash::FxHashMap;
+  use crate::resolvers::Aliases;
 
   use crate::{
     package_json::find_closest_node_modules,
@@ -1936,7 +1935,7 @@ mod resolve_nested_external_imports_tests {
       .display()
       .to_string()
       .replace("/node_modules/stylex-lib-dist-main", "");
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -1973,7 +1972,7 @@ mod resolve_nested_external_imports_tests {
       .display()
       .to_string()
       .replace("/node_modules/stylex-lib-dist-main", "");
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -2024,7 +2023,7 @@ mod resolve_nested_external_imports_tests {
       .display()
       .to_string()
       .replace("/node_modules/stylex-lib-dist-exports-commonjs-esm", "");
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",
@@ -2075,7 +2074,7 @@ mod resolve_nested_external_imports_tests {
       .display()
       .to_string()
       .replace("/node_modules/stylex-lib-dist-exports-commonjs-esm", "");
-    let aliases = FxHashMap::default();
+    let aliases = Aliases::default();
 
     let expected_result = format!(
       "{}/{}",

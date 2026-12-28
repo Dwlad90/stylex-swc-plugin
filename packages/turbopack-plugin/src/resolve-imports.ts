@@ -1,5 +1,6 @@
 /** Finds the files that a module imports. */
 
+import { statSync } from 'node:fs';
 import path from 'node:path';
 
 import { memoized } from '@stylexswc/plugin-shared/memoized';
@@ -73,6 +74,12 @@ export const COMPILER_RESOLVE_OPTIONS: ResolveOptions = {
   aliasFields: [],
 };
 
+/**
+ * The code extensions of a token file, in the order of the compiler: `CODE_EXTENSIONS` in
+ * the same crate.
+ */
+export const COMPILER_EXTENSIONS = ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'];
+
 type GetResolve = LoaderContext<unknown>['getResolve'];
 
 /**
@@ -115,6 +122,45 @@ export async function resolveImports(
         return { specifier };
       }
     })
+  );
+}
+
+/**
+ * Gives the files that can have the variables of a token import: the answer of Turbopack,
+ * and the file beside it that the compiler takes, if that is a different one.
+ *
+ * If a directory has `t.stylex.js` and `t.stylex.ts`, Turbopack finds the second one, also
+ * for `./t.stylex.js`. The compiler takes the first one, so the stylesheet would have no
+ * value for the variables in the code. But if a package or an alias names the exact file,
+ * the compiler takes that one too. Only the compiler knows which case it is, and the rules
+ * of one more token file do no harm.
+ *
+ * Turbopack does not see this search. If a second file appears or disappears, the result
+ * changes with the next edit of the module.
+ */
+export function tokenFilesOf(specifier: string, file: string): string[] {
+  const extensionOf = (name: string) =>
+    COMPILER_EXTENSIONS.find(extension => name.endsWith(extension)) ?? '';
+  const stem = file.slice(0, file.length - extensionOf(file).length);
+  const compilerFile = [extensionOf(specifier), ...COMPILER_EXTENSIONS]
+    .filter(Boolean)
+    .map(extension => stem + extension)
+    .find(name => statSync(name, { throwIfNoEntry: false })?.isFile());
+
+  return compilerFile === undefined || compilerFile === file ? [file] : [file, compilerFile];
+}
+
+/** Finds the token files of each import. An import can have two, or one with no file. */
+export async function resolveTokenImports(
+  loader: Pick<LoaderContext<unknown>, 'context' | 'getResolve'>,
+  specifiers: readonly string[]
+): Promise<ResolvedImport[]> {
+  const found = await resolveImports(loader, specifiers, COMPILER_RESOLVE_OPTIONS);
+
+  return found.flatMap(({ specifier, file }) =>
+    file === undefined
+      ? [{ specifier }]
+      : tokenFilesOf(specifier, file).map(tokenFile => ({ specifier, file: tokenFile }))
   );
 }
 

@@ -8,7 +8,7 @@ import type { LoaderContext } from 'webpack';
 
 import { memoizeCompile, recordRules } from './compile-memo';
 import { nearestPackageOf, packageFingerprintOf } from './package-of';
-import { COMPILER_RESOLVE_OPTIONS, canRead, resolveImports } from './resolve-imports';
+import { canRead, resolveTokenImports } from './resolve-imports';
 import type { ResolvedImport } from './resolve-imports';
 import type {
   CarrierSetupLoaderOptions,
@@ -47,6 +47,20 @@ async function watchPackages(loader: Context, files: readonly string[]): Promise
 }
 
 /**
+ * Tells if an import can be of a token file. The compiler looks at the end of the specifier.
+ * One more match here only costs time, or adds rules that no element uses.
+ */
+export function isTokenImport(
+  specifier: string,
+  { unstable_moduleResolution: resolution }: Partial<StyleXOptions>
+): boolean {
+  return (
+    specifier.includes(resolution?.themeFileExtension ?? '.stylex') ||
+    specifier.includes('.transformed')
+  );
+}
+
+/**
  * Finds the token files that a module imports.
  *
  * The class name of a style can have the path of a token file in it, and the name
@@ -60,14 +74,10 @@ async function resolveTokenFiles(
   options: Partial<StyleXOptions>,
   imports: readonly string[] = []
 ): Promise<ResolvedImport[]> {
-  const extension = options.unstable_moduleResolution?.themeFileExtension ?? '.stylex';
-  // The compiler looks at the end of the specifier. One more match here only costs time,
-  // or adds rules to the sheet of dev that no element uses.
-  const tokenImports = imports.filter(
-    specifier => specifier.includes(extension) || specifier.includes('.transformed')
+  const found = await resolveTokenImports(
+    loader,
+    imports.filter(specifier => isTokenImport(specifier, options))
   );
-
-  const found = await resolveImports(loader, tokenImports, COMPILER_RESOLVE_OPTIONS);
 
   await watchPackages(loader, filesOf(found));
 

@@ -236,22 +236,22 @@ describe('stylex-virtual-css-loader', () => {
     stylex: JSON.stringify([['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]]),
   }).toString()}`;
 
-  test('appends a content-hashed dummy rule in development', () => {
+  test('appends a content-hashed dummy rule in development', async () => {
     const { context, result, cacheable } = createVirtualCssLoaderContext(
       'development',
       stylexQuery
     );
 
-    stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
+    await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
 
     expect(cacheable).toHaveBeenCalledWith(false);
     expect(String(result.code)).toMatch(/\.stylex-hashed-[A-Za-z0-9]+ \{\}/);
   });
 
-  test('passes through in production and stays cacheable', () => {
+  test('passes through in production and stays cacheable', async () => {
     const { context, result, cacheable } = createVirtualCssLoaderContext('production', stylexQuery);
 
-    stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
+    await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
 
     expect(result.code).toBe('/* dummy */');
     // the pass-through output is stable — it must not defeat the fs cache
@@ -261,22 +261,22 @@ describe('stylex-virtual-css-loader', () => {
   test.each([
     ['with', stylexQuery],
     ['without', '?foo=bar'],
-  ])('calls back one time %s a stylex query when the callback throws', (_name, query) => {
+  ])('calls back one time %s a stylex query when the callback throws', async (_name, query) => {
     const { context } = createVirtualCssLoaderContext('development', query);
     const callback = callbackThatThrows();
 
     context.async = () => callback;
 
-    expect(() => stylexVirtualCssLoader.call(context, '/* dummy */', undefined)).toThrow(
+    await expect(stylexVirtualCssLoader.call(context, '/* dummy */', undefined)).rejects.toThrow(
       'from the next loader'
     );
     expect(callback).toHaveBeenCalledOnce();
   });
 
-  test('passes through without a stylex query', () => {
+  test('passes through without a stylex query', async () => {
     const { context, result } = createVirtualCssLoaderContext('development', '?foo=bar');
 
-    stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
+    await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
 
     expect(result.code).toBe('/* dummy */');
   });

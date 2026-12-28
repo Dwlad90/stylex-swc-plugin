@@ -152,10 +152,13 @@ describe('PostCSS builder file results', () => {
     expect(await build()).toBe('');
   });
 
-  // The Next.js plugin changes this file when the file of a plugin changes.
-  test('watches the record of the SWC plugins, if there is one', () => {
+  // The Next.js plugin changes this file when the file of a plugin changes. It knows only the
+  // directory of the process, and the `cwd` option can name a different one.
+  test('watches the record of the SWC plugins in the directory of the process', () => {
     const builder = createBuilder();
-    const record = path.join(cwd, '.stylexswc', 'swc-plugins');
+    const projectDir = path.join(cwd, 'apps', 'web');
+    const record = path.join(projectDir, '.stylexswc', 'swc-plugins');
+    vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
     const watchedWith = (swcPlugins?: [string, Record<string, unknown>][]) => {
       builder.configure({ cwd, include: ['*.js'], rsOptions: { swcPlugins } });
 
@@ -164,7 +167,7 @@ describe('PostCSS builder file results', () => {
 
     expect(watchedWith([['a-plugin', {}]])).toEqual([]);
 
-    fs.mkdirSync(path.dirname(record));
+    fs.mkdirSync(path.dirname(record), { recursive: true });
     fs.writeFileSync(record, 'hash');
     expect(watchedWith([['a-plugin', {}]])).toEqual([{ type: 'dependency', file: record }]);
     expect(watchedWith()).toEqual([]);

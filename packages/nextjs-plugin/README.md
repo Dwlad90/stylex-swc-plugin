@@ -324,6 +324,10 @@ plugin runs with the `@swc/core` of your project, so add that package to your
 In the PostCSS setup, `@stylexswc/postcss-plugin` reads the source files itself.
 Set the same `rsOptions.swcPlugins` in the PostCSS config too.
 
+Start Next.js in the directory of the project. If you run `next build <dir>` from a
+different directory, a new version of the plugin does not update the stylesheet
+until you delete `.next`.
+
 #### Speed under Turbopack
 
 Median of 5 runs, with 5,000 StyleX modules and Next.js 16.5.3:
@@ -399,10 +403,12 @@ With a different glob, the build stops with an error.
 > and are not available in the official StyleX Babel plugin.
 
 > [!IMPORTANT]
-> With the `/turbopack` export, the options must have no function, for example
-> in `rsOptions.debugFilePath` or `rsOptions.env`. Next.js gives the options to
-> the loader as JSON, which cannot hold a function. The plugin stops with an
-> error that names the option.
+> The loader of the `/turbopack` export cannot use a function, for example in
+> `rsOptions.debugFilePath` or `rsOptions.env`. Next.js gives the options to
+> the loader as JSON, which cannot hold a function. In the PostCSS setup, the
+> loader does not get the function, and a warning names the option. With
+> `cssExtraction: 'carrier'`, the plugin stops with an error that names the
+> option.
 
 ##### `rsOptions.include`
 

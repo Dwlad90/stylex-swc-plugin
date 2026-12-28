@@ -1,7 +1,7 @@
 {
   "name": "@stylexswc/unplugin",
   "description": "Universal StyleX plugin for Vite, webpack, Rspack, Rollup, esbuild, Farm, Rsbuild, Nuxt, and Astro, powered by a Rust NAPI-RS/SWC compiler.",
-  "version": "0.20.4-rc.1",
+  "version": "0.20.4-rc.2",
   "private": false,
   "license": "MIT",
   "sideEffects": false,
@@ -149,6 +149,7 @@
     "@rollup/plugin-node-resolve": "catalog:bundlers",
     "@rspack/core": "catalog:bundlers",
     "@types/node": "catalog:types",
+    "@vitejs/plugin-vue": "catalog:bundlers",
     "esbuild": "catalog:bundlers",
     "esno": "catalog:tooling",
     "publint": "catalog:tooling",
@@ -156,6 +157,7 @@
     "tsdown": "catalog:bundlers",
     "typescript": "catalog:types",
     "vitest": "catalog:testing",
+    "vue": "catalog:frameworks",
     "webpack": "catalog:bundlers"
   },
   "peerDependencies": {

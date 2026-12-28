@@ -104,6 +104,8 @@ export default defineNuxtConfig({
 });
 ```
 
+You can also write the options at the key `stylexswc` of the Nuxt config.
+
 > This module works for both Nuxt 2 and
 > [Nuxt Vite](https://github.com/nuxt/vite)
 
@@ -543,10 +545,26 @@ Either pass a `transformCss` function, or enable `useCssPlaceholder` so the
 generated CSS lands in a real CSS file and flows through your bundler's normal
 CSS pipeline.
 
+### Can I use the disk cache of webpack or Rspack?
+
+Yes. The plugin keeps the rules of each module in the cache of the bundler. Rspack
+must be version 1.4.0 or later. Delete the cache one time if a version of this
+plugin before 0.20.4 made it, because it has no rules.
+
 ### Does hot module replacement work?
 
 Yes. The plugin participates in each bundler's standard transform pipeline, so
 style changes update through the dev server like any other module.
+
+With Vite, a hot update also uses the output of the plugins that run before this
+one. Thus you can edit a file that has compile-time macros.
+
+The stylesheet usually has the new rules before the browser hears of the edit. In
+these cases, the rules come when the browser asks for the module:
+
+- The edited file is a Vue, Svelte or Astro file.
+- A macro adds the first StyleX code of a file.
+- The edited file is only an input of a macro.
 
 ### Is this an official StyleX package?
 

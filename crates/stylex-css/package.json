@@ -1,7 +1,7 @@
 {
   "name": "@stylexswc/css",
   "description": "CSS generation, normalization and validation for StyleX SWC plugin",
-  "version": "0.20.4-rc.1",
+  "version": "0.20.4-rc.2",
   "private": true,
   "sideEffects": false,
   "files": [
@@ -33,7 +33,6 @@
   },
   "devDependencies": {
     "@stylexswc/constants": "catalog:internal",
-    "@stylexswc/css-parser": "catalog:internal",
     "@stylexswc/enums": "catalog:internal",
     "@stylexswc/macros": "catalog:internal",
     "@stylexswc/postcss-value-parser": "catalog:internal",

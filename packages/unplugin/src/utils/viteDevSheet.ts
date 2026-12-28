@@ -20,6 +20,7 @@ import type {
 import { normalizePath } from './bundledDevCss';
 import type { BundledDevCss } from './bundledDevCss';
 import type { NormalizedOptions } from './normalizeOptions';
+import createReplacedRules from './replacedRules';
 import {
   PAGE_REPORT_EVENT,
   STYLESHEET_REPORT_EVENT,
@@ -267,6 +268,8 @@ export interface ViteDevSheet {
   /** The running dev server, or `null` in a build and on other hosts. */
   readonly server: ViteDevServer | null;
   readonly configureServer: (server: ViteDevServer) => void;
+  /** The rules for a stylesheet, with the ones that the last edits replaced. */
+  readonly servedRules: () => StyleXRules;
   /** Keeps the rules of a module, or drops them if it has none. */
   readonly recordRules: (id: string, moduleRules: StyleXMetadata['stylex'] | undefined) => void;
   /** Notes the start of a compile. Without it, an old compile can replace newer rules. */
@@ -343,6 +346,25 @@ export default function createViteDevSheet({
   // revision of the last answer. The server keeps them, because a browser can send anything.
   let lastPage = 0;
   const pages = new Map<number, { readonly madeAt: number; answeredAt: number }>();
+  // An old rule in the browser does no harm, so the browser gets no message about this.
+  const replacedRules = createReplacedRules(forgetClientStylesheets);
+
+  // Removes the marker stylesheets for the browser from the cache of Vite. The server keeps
+  // its own copies, because their removal would run the server code again. Vite 4 and 5 have
+  // one cache for both, so there the old rules stay until the next change.
+  function forgetClientStylesheets(): void {
+    const moduleGraph = currentServer?.environments?.client.moduleGraph;
+
+    if (!moduleGraph) return;
+
+    for (const [file, holdsMarker] of cssMarkerCache) {
+      if (!holdsMarker) continue;
+
+      for (const module of moduleGraph.getModulesByFile(file) ?? []) {
+        moduleGraph.invalidateModule(module);
+      }
+    }
+  }
 
   // Both kinds go out for each marker stylesheet: one reached through `<link>` is
   // swapped in place by a `css-update`, while one imported from JavaScript lives
@@ -365,70 +387,75 @@ export default function createViteDevSheet({
   }
 
   // Debounced so a burst of transforms costs one refresh, and re-armable so the
-  // next burst gets its own. `currentServer` is re-read inside the callback
-  // rather than captured: it is mutable and the server can be torn down during
-  // the wait.
+  // next burst gets its own.
   function scheduleCssRefresh(): void {
     if (cssRefreshTimer || rulesRevision === refreshedRulesRevision) return;
 
     cssRefreshTimer = setTimeout(() => {
-      cssRefreshTimer = null;
-
-      const server = currentServer;
-      if (!server) return;
-
-      const coveredRevision = rulesRevision;
-
-      // `setTimeout` expects a void-returning callback, so the async work is
-      // wrapped rather than handed to it directly. The `catch` is the part that
-      // matters: nothing awaits this, so without it a rejection would reach
-      // `unhandledRejection` and take the dev server down over a failed CSS
-      // refresh. `void` alone would silence the lint without handling anything.
-      void (async () => {
-        if (bundledDevCss.enabled) {
-          // No module graph to invalidate under bundled serve: the browser is
-          // told to refetch the served stylesheet instead.
-          bundledDevCss.refresh();
-        } else {
-          // Find all CSS modules that actually contain the placeholder
-          const cssModules = await invalidateAndCollectCssModules(
-            server,
-            cssPlaceholder,
-            cssMarkerCache
-          );
-          const paths = cssModules.map(mod => mod.url);
-
-          const standalonePath = cssPlaceholder ? null : linkPath();
-
-          if (standalonePath) paths.push(standalonePath);
-
-          if (paths.length > 0) {
-            // A page loads its modules before it opens its socket.
-            isStylesheetUnannounced = server.ws.clients.size === 0;
-            server.ws.send(stylesheetUpdate(paths));
-          }
-        }
-
-        // Only now is the revision genuinely covered. Recording it before the
-        // send would call a refresh done that the browser never heard about.
-        refreshedRulesRevision = coveredRevision;
-        cssRefreshFailures = 0;
-
-        // Rules that arrived while this refresh was in flight need their own.
-        if (currentServer === server) scheduleCssRefresh();
-      })().catch((error: unknown) => {
-        console.error('StyleX: failed to refresh the stylesheet in the browser', error);
-
-        // The revision is untouched, so the refresh is still owed. Re-arm it
-        // here because nothing else will, and stop once the budget is spent so
-        // a socket that never recovers cannot spin.
-        cssRefreshFailures += 1;
-
-        if (cssRefreshFailures < MAX_CSS_REFRESH_FAILURES && currentServer === server) {
-          scheduleCssRefresh();
-        }
-      });
+      // `setTimeout` expects a void-returning callback. The refresh handles its own errors.
+      void refreshCss();
     }, 50);
+  }
+
+  function cancelCssRefresh(): void {
+    if (cssRefreshTimer) clearTimeout(cssRefreshTimer);
+    cssRefreshTimer = null;
+  }
+
+  // Tells the browser to get the new rules, at this moment. `currentServer` is read here
+  // rather than passed: it is mutable and the server can be torn down during a wait.
+  async function refreshCss(): Promise<void> {
+    cancelCssRefresh();
+
+    const server = currentServer;
+    if (!server) return;
+
+    const coveredRevision = rulesRevision;
+
+    try {
+      if (bundledDevCss.enabled) {
+        // No module graph to invalidate under bundled serve: the browser is
+        // told to refetch the served stylesheet instead.
+        bundledDevCss.refresh();
+      } else {
+        // Find all CSS modules that actually contain the placeholder
+        const cssModules = await invalidateAndCollectCssModules(
+          server,
+          cssPlaceholder,
+          cssMarkerCache
+        );
+        const paths = cssModules.map(mod => mod.url);
+
+        const standalonePath = cssPlaceholder ? null : linkPath();
+
+        if (standalonePath) paths.push(standalonePath);
+
+        if (paths.length > 0) {
+          // A page loads its modules before it opens its socket.
+          isStylesheetUnannounced = server.ws.clients.size === 0;
+          server.ws.send(stylesheetUpdate(paths));
+        }
+      }
+
+      // Only now is the revision genuinely covered. Recording it before the
+      // send would call a refresh done that the browser never heard about.
+      refreshedRulesRevision = coveredRevision;
+      cssRefreshFailures = 0;
+
+      // Rules that arrived while this refresh was in flight need their own.
+      if (currentServer === server) scheduleCssRefresh();
+    } catch (error) {
+      console.error('StyleX: failed to refresh the stylesheet in the browser', error);
+
+      // The revision is untouched, so the refresh is still owed. Re-arm it
+      // here because nothing else will, and stop once the budget is spent so
+      // a socket that never recovers cannot spin.
+      cssRefreshFailures += 1;
+
+      if (cssRefreshFailures < MAX_CSS_REFRESH_FAILURES && currentServer === server) {
+        scheduleCssRefresh();
+      }
+    }
   }
 
   // Tells if a page with an open socket has old rules, and no message to it is due. If a
@@ -502,6 +529,7 @@ export default function createViteDevSheet({
     const nextRules = moduleRules?.length ? moduleRules : undefined;
 
     if (isDeepStrictEqual(rules[id], nextRules)) return;
+    if (currentServer) replacedRules.keep(rules[id] ?? []);
 
     if (nextRules) {
       rules[id] = nextRules;
@@ -637,10 +665,7 @@ export default function createViteDevSheet({
   }
 
   function configureServer(server: ViteDevServer): void {
-    if (cssRefreshTimer) {
-      clearTimeout(cssRefreshTimer);
-      cssRefreshTimer = null;
-    }
+    cancelCssRefresh();
 
     currentServer = server;
     refreshedRulesRevision = rulesRevision;
@@ -653,6 +678,7 @@ export default function createViteDevSheet({
     stylesheetRevisions.clear();
     linkedStylesheets.clear();
     pages.clear();
+    replacedRules.clear();
     isStylesheetUnannounced = false;
 
     bundledDevCss.configureServer(server);
@@ -683,10 +709,8 @@ export default function createViteDevSheet({
 
       currentServer = null;
       cssMarkerCache.clear();
-      if (cssRefreshTimer) {
-        clearTimeout(cssRefreshTimer);
-        cssRefreshTimer = null;
-      }
+      replacedRules.clear();
+      cancelCssRefresh();
     });
   }
 
@@ -734,8 +758,14 @@ export default function createViteDevSheet({
       if (rulesRevision === refreshedRulesRevision) return undefined;
     }
 
-    // The standalone stylesheet is no module. The refresh sends its update.
-    if (!cssPlaceholder) return undefined;
+    // The standalone stylesheet is no module, so Vite does not send it with the edit. The
+    // browser finishes one message before the next one, and thus has the new rules before
+    // the component uses them.
+    if (!cssPlaceholder) {
+      if (rulesRevision !== refreshedRulesRevision) await refreshCss();
+
+      return undefined;
+    }
 
     const cssModules = await invalidateAndCollectCssModules(server, cssPlaceholder, cssMarkerCache);
 
@@ -768,6 +798,7 @@ export default function createViteDevSheet({
       stylesheetRevisions.set(id, rulesRevision);
     },
     recordRules,
+    servedRules: () => replacedRules.addTo(rules),
     stylesheetRevisionOf: id => stylesheetRevisions.get(id),
   };
 }

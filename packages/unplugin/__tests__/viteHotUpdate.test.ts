@@ -9,6 +9,7 @@ import type { HotPayload, Plugin, PluginOption, ViteDevServer } from 'vite';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
+import { KEEP_REPLACED_RULES_MS } from '../src/utils/replacedRules';
 import stylexSwc from '../src/vite';
 import {
   NO_FILE_EVENTS,
@@ -221,8 +222,11 @@ async function startHotServer(
     async css() {
       return (await this.get(cssPath)).text();
     },
-    /** Waits until all messages are sent, also if there are none. */
-    quiet: () => waitUntilSteady(() => sent.length, 'sending messages', { allowZero: true }),
+    /** Waits until all messages are sent, also if there are none, and the old rules are gone. */
+    async quiet() {
+      await waitUntilSteady(() => sent.length, 'sending messages', { allowZero: true });
+      await wait(KEEP_REPLACED_RULES_MS);
+    },
     /** Opens the page: its modules, then the stylesheet. Forgets the messages of that. */
     async open(...urls: string[]) {
       for (const url of urls) await server.transformRequest(url);
@@ -256,7 +260,10 @@ async function startHotServer(
 
 interface MacroEdit {
   errors: HotPayload[];
+  /** The stylesheet immediately after the first message. */
   servedCss: string;
+  /** The stylesheet when the server no longer keeps the replaced rules. */
+  settledCss: string;
   updatedPaths: string[];
 }
 
@@ -270,15 +277,17 @@ async function editMacroModule(
     options = {},
     ssr = false,
     truncateFirst = false,
-    url = '/main.js',
+    file = 'main.js',
+    url = `/${file}`,
   }: {
+    file?: string;
     options?: UnpluginStylexRSOptions;
     ssr?: boolean;
     truncateFirst?: boolean;
     url?: string;
   } = {}
 ): Promise<MacroEdit> {
-  const hot = await startHotServer({ 'main.js': before }, { options, plugins: [expandBrandMacro] });
+  const hot = await startHotServer({ [file]: before }, { options, plugins: [expandBrandMacro] });
 
   try {
     await hot.server.environments[ssr ? 'ssr' : 'client'].transformRequest(url);
@@ -287,11 +296,11 @@ async function editMacroModule(
     // Some editors make the file empty before they write it, and the watcher
     // can report the empty file. Vite waits for the content up to 100 ms.
     if (truncateFirst) {
-      await hot.write('main.js', '');
+      await hot.write(file, '');
       await wait(30);
-      await writeFile(hot.pathOf('main.js'), after);
+      await writeFile(hot.pathOf(file), after);
     } else {
-      await hot.edit('main.js', after);
+      await hot.edit(file, after);
     }
 
     await hot.firstMessage();
@@ -303,6 +312,7 @@ async function editMacroModule(
     return {
       errors: hot.sent.filter(payload => payload.type === 'error'),
       servedCss,
+      settledCss: await hot.css(),
       updatedPaths: hot.updatedPaths(),
     };
   } finally {
@@ -325,7 +335,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       expect(edit.errors).toEqual([]);
       expect(edit.updatedPaths).toContain(cssPath);
       expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
+      expect(edit.settledCss).not.toMatch(/color:\s*red/);
     });
 
     test('drops the old rules of a module that has a query', async () => {
@@ -336,7 +346,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
       expect(edit.errors).toEqual([]);
       expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
+      expect(edit.settledCss).not.toMatch(/color:\s*red/);
     });
 
     test('updates the rules of a module that only the server uses', async () => {
@@ -347,7 +357,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
       expect(edit.errors).toEqual([]);
       expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
+      expect(edit.settledCss).not.toMatch(/color:\s*red/);
     });
 
     test('drops the rules of a module that loses its styles', async () => {
@@ -357,7 +367,31 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
       expect(edit.errors).toEqual([]);
       expect(edit.updatedPaths).toContain(cssPath);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
+      expect(edit.settledCss).not.toMatch(/color:\s*red/);
+    });
+
+    test('keeps the replaced rules until the page can have the new code', async () => {
+      const edit = await editMacroModule(macroSource('red'), macroSource('blue'), { options });
+
+      expect(edit.servedCss).toMatch(/color:\s*red/);
+      expect(edit.servedCss).toMatch(/color:\s*blue/);
+      expect(edit.settledCss).not.toMatch(/color:\s*red/);
+      expect(edit.settledCss).toMatch(/color:\s*blue/);
+    });
+
+    test('does not keep the old value of a variable', async () => {
+      // The value of a media query has its own rule, which the edit removes.
+      const tokens = (value: string) => `import * as stylex from '@stylexjs/stylex';
+export const tokens = stylex.defineVars({ text: ${value} });
+`;
+      const edit = await editMacroModule(
+        tokens("{ default: brand('red'), '@media (min-width: 1px)': 'blue' }"),
+        tokens("brand('red')"),
+        { options, file: 'tokens.stylex.js' }
+      );
+
+      expect(edit.servedCss).toMatch(/:\s*red/);
+      expect(edit.servedCss).not.toMatch(/:\s*blue/);
     });
 
     test('keeps the last good rules after an edit that does not compile', async () => {
@@ -378,7 +412,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
       expect(edit.errors).toEqual([]);
       expect(edit.servedCss).toMatch(/color:\s*blue/);
-      expect(edit.servedCss).not.toMatch(/color:\s*red/);
+      expect(edit.settledCss).not.toMatch(/color:\s*red/);
     });
 
     test('updates a very large module', async () => {
@@ -542,6 +576,68 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
         expect((await hot.get('/main.js')).ok).toBe(false);
         await hot.quiet();
         expect(hot.sent.some(payload => payload.type === 'error')).toBe(true);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // Without all the constants of its rules, the plugin gives no stylesheet.
+    test.each([
+      ['the user of the constant first', ['main.js', 'media.stylex.js'], 0],
+      ['the constant a long time before its user', ['media.stylex.js', 'main.js'], 1.5],
+    ])('gives a stylesheet after an edit of %s', async (_name, order, periods) => {
+      const sources = (name: string): Record<string, string> => ({
+        'media.stylex.js': `import * as stylex from '@stylexjs/stylex';
+export const media = stylex.defineConsts({ ${name}: '@media (min-width: 9px)' });
+`,
+        'main.js': `import * as stylex from '@stylexjs/stylex';
+import { media } from './media.stylex.js';
+export const styles = stylex.create({ s: { color: { default: 'red', [media.${name}]: 'blue' } } });
+${ACCEPT_UPDATES}`,
+      });
+      const renamed = sources('large');
+      const hot = await startHotServer(sources('wide'), { options });
+
+      try {
+        await hot.open('/media.stylex.js', '/main.js');
+
+        const [first = '', second = ''] = order;
+
+        await hot.edit(first, renamed[first] ?? '');
+        await wait(periods * KEEP_REPLACED_RULES_MS);
+        await hot.edit(second, renamed[second] ?? '');
+
+        expect(await hot.css()).toContain('@media (min-width: 9px)');
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // The server keeps data in its modules, and a second run of them loses it.
+    test('does not run the modules of the server again when it drops the old rules', async () => {
+      const acceptInBrowser = 'import.meta.hot?.accept();\n';
+      const hot = await startHotServer(
+        {
+          'main.js': styled('red', acceptInBrowser),
+          'entry.js': "import './global.css';\nimport './main.js';\nexport const run = {};\n",
+        },
+        { options }
+      );
+      const run = async (): Promise<unknown> => (await hot.server.ssrLoadModule('/entry.js')).run;
+
+      try {
+        await hot.open('/main.js');
+        await run();
+        await hot.edit('main.js', styled('blue', acceptInBrowser));
+        await hot.firstMessage();
+        await wait(KEEP_REPLACED_RULES_MS / 2);
+
+        const afterEdit = await run();
+
+        await hot.quiet();
+
+        expect(await run()).toBe(afterEdit);
+        expect(await hot.css()).not.toMatch(/color:\s*red/);
       } finally {
         await hot.close();
       }

@@ -784,9 +784,15 @@ export const styles = stylex.create({
       server.moduleGraph.invalidateAll();
       await server.transformRequest('/lazy.js');
 
-      const afterEdit = await server.transformRequest('/global.css');
+      // The dev server keeps the replaced rules for a short time.
+      await vi.waitFor(
+        async () => {
+          const afterEdit = await server.transformRequest('/global.css');
 
-      expect(afterEdit?.code).not.toContain('background-color:blue');
+          expect(afterEdit?.code).not.toContain('background-color:blue');
+        },
+        { timeout: 4000 }
+      );
     } finally {
       await server.close();
     }

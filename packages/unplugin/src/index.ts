@@ -600,7 +600,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   // plugin rather than bundled. Renders the rules collected so far for one
   // stylesheet; no-op everywhere else.
   const bundledDevCss = createBundledDevCss(normalizedOptions.useCssPlaceholder, file =>
-    renderDevRules(getStyleXRules(stylexRules, transformedOptions), file)
+    renderDevRules(collectDevCss(), file)
   );
   const devSheet = createViteDevSheet({
     bundledDevCss,
@@ -611,6 +611,17 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
     linkPath: () => cssFileName,
     rules: stylexRules,
   });
+
+  // The css of the dev server, with the rules that the last edits replaced. An old rule can
+  // use a constant that no file has now, and such css cannot be served.
+  function collectDevCss(): string | null {
+    const servedRules = devSheet.servedRules();
+    const css = getStyleXRules(servedRules, transformedOptions);
+
+    return servedRules !== stylexRules && css && hasUnresolvedDefineConstAtRule(css)
+      ? getStyleXRules(stylexRules, transformedOptions)
+      : css;
+  }
 
   // Only the Vite load hook can tell that the marker really is part of this
   // build, which is what separates a broken configuration from a build that
@@ -879,13 +890,13 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         if (isForPage) await devSheet.server.waitForRequestsIdle?.(id);
 
         // Get collected StyleX CSS
-        let collectedCSS = getStyleXRules(stylexRules, transformedOptions);
+        let collectedCSS = collectDevCss();
 
         if (collectedCSS && hasUnresolvedDefineConstAtRule(collectedCSS)) {
           // Static imports can be registered but not transformed when Vite's request
           // pre-transform is disabled, leaving defineConsts metadata unavailable.
           await transformStyleXDependencies(devSheet.server, stylexRules, normalizedOptions);
-          collectedCSS = getStyleXRules(stylexRules, transformedOptions);
+          collectedCSS = collectDevCss();
         }
         // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
         if (isForPage) {
@@ -949,7 +960,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
             // Connect does not forward async rejections, hence the explicit catch
             void (async () => {
-              const collectedCSS = getStyleXRules(stylexRules, transformedOptions);
+              const collectedCSS = collectDevCss();
               const finalCSS = collectedCSS
                 ? await transformStyleXCSS(collectedCSS, requestedCssFileName, normalizedOptions)
                 : collectedCSS;

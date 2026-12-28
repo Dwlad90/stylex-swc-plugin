@@ -19,6 +19,7 @@ const WATCHER_PAUSE_MS = 100;
 
 const RED = 'rgb(255, 0, 0)';
 const BLUE = 'rgb(0, 0, 255)';
+const GREEN = 'rgb(0, 128, 0)';
 
 /** A component that holds a state, so that a test can see if the state is lost. */
 const counter = (color: string): string => `
@@ -179,6 +180,40 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
       await expect(button).toHaveCSS('color', BLUE);
       await expect(button).toHaveText('1');
     });
+
+    // The browser runs the new stylesheet before the component renders its new class.
+    for (const delay of [0, 400]) {
+      test(`shows no element without its style when the module takes ${delay} ms`, async ({
+        page,
+        project,
+      }) => {
+        // The label is red too, so only a different color loses its rule.
+        await project.edit('counter.tsx', counter(BLUE));
+        await page.goto(project.url);
+
+        const button = page.getByRole('button');
+
+        await expect(button).toHaveCSS('color', BLUE);
+        await page.route(/\/counter\.tsx/, async route => {
+          await setTimeout(delay);
+          await route.continue();
+        });
+        await button.evaluate(element => {
+          const colors = new Set<string>();
+          const record = () => {
+            colors.add(getComputedStyle(element).color);
+            element.dataset.colors = Array.from(colors).join(' ');
+            requestAnimationFrame(record);
+          };
+
+          record();
+        });
+        await project.edit('counter.tsx', counter(GREEN));
+
+        await expect(button).toHaveCSS('color', GREEN);
+        await expect(button).toHaveAttribute('data-colors', `${BLUE} ${GREEN}`);
+      });
+    }
 
     test('reloads the page when a styles file gets its first component', async ({
       page,

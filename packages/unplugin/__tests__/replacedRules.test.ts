@@ -1,0 +1,88 @@
+import type { StyleXRule } from '@stylexswc/rs-compiler';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import createReplacedRules, { KEEP_REPLACED_RULES_MS } from '../src/utils/replacedRules';
+
+const rule = (name: string, ltr = `.${name}{color:red}`): StyleXRule => [name, { ltr }, 3000];
+
+const namesIn = (rules: Record<string, StyleXRule[]>): string[] =>
+  Object.values(rules).flatMap(own => own.map(([name]) => name));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('the replaced rules', () => {
+  test('gives the same rules if there was no edit', () => {
+    const rules = { a: [rule('x1')] };
+
+    expect(createReplacedRules(() => {}).addTo(rules)).toBe(rules);
+  });
+
+  test('adds each old rule one time and does not change the current rules', () => {
+    const replaced = createReplacedRules(() => {});
+    const rules = { a: [rule('x2')] };
+
+    replaced.keep([rule('x1'), rule('x2')]);
+    replaced.keep([rule('x1')]);
+
+    expect(namesIn(replaced.addTo(rules)).toSorted()).toEqual(['x1', 'x2']);
+    expect(namesIn(rules)).toEqual(['x2']);
+  });
+
+  test.each([
+    ['a class', rule('x1'), true],
+    ['a class in a media query', rule('x1', '@media print{.x1.x1{color:red}}'), true],
+    ['a theme in a media query', rule('x1-m', '@media print{.x1, .x1:root{--v:red;}}'), true],
+    ['a theme', rule('x1', '.x1, .x1:root{--v:red;}'), true],
+    ['a constant', ['x1', { constKey: 'x1', constVal: '9px', ltr: '' }, 0] as StyleXRule, true],
+    ['variables of the page', rule('x1', ':root, .x1{--v:red;}'), false],
+    ['variables in a media query', rule('x1-m', '@media print{:root, .x1{--v:red;}}'), false],
+    [
+      'the type of a variable',
+      rule('--x1', '@property --x1 { syntax: "<color>"; inherits: true; initial-value: red }'),
+      false,
+    ],
+    ['a keyframe', rule('x1-B', '@keyframes x1-B{from{opacity:0;}}'), true],
+  ])('knows if it can keep the old rule of %s', (_name, old, isKept) => {
+    const replaced = createReplacedRules(() => {});
+
+    replaced.keep([old]);
+
+    expect(namesIn(replaced.addTo({}))).toEqual(isKept ? [old[0]] : []);
+  });
+
+  test('drops all rules one time, a full period after the last edit', async () => {
+    const onDrop = vi.fn<() => void>();
+    const replaced = createReplacedRules(onDrop);
+
+    replaced.keep([rule('x1')]);
+    await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS - 1);
+    replaced.keep([rule('x2')]);
+    await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS - 1);
+
+    expect(namesIn(replaced.addTo({}))).toEqual(['x1', 'x2']);
+    expect(onDrop).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(replaced.addTo({})).toEqual({});
+    expect(onDrop).toHaveBeenCalledOnce();
+  });
+
+  test('stops the timer when the server closes', async () => {
+    const onDrop = vi.fn<() => void>();
+    const replaced = createReplacedRules(onDrop);
+
+    replaced.keep([rule('x1')]);
+    replaced.clear();
+    await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS * 2);
+
+    expect(replaced.addTo({})).toEqual({});
+    expect(onDrop).not.toHaveBeenCalled();
+  });
+});

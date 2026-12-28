@@ -70,6 +70,12 @@ was found; with the placeholder off, the plugin emits a standalone asset at
 `buildEnd` instead.
 _Avoid_: target file, output css, main stylesheet
 
+**Replaced rule**:
+A rule that a module had before an edit. The Vite dev server keeps it in the
+stylesheet for a short time, because the browser runs the new stylesheet before
+the component renders its new classes. Variables on `:root` are never kept.
+_Avoid_: stale rule, previous rule, orphan
+
 **Stylesheet href**:
 The URL written into the injected `<link>` tag, as opposed to the path the CSS
 asset is emitted at. The emitted path stays root-relative while the href is

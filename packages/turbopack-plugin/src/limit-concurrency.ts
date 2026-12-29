@@ -7,10 +7,11 @@
  */
 export const MAX_COMPILES = 16;
 
+/** Runs a task when there is a free place for it. */
+export type WhenFree = <Result>(task: () => Promise<Result>) => Promise<Result>;
+
 /** Makes a function that starts a task only when fewer than `limit` tasks run. */
-export function limitConcurrency(
-  limit: number
-): <Result>(task: () => Promise<Result>) => Promise<Result> {
+export function limitConcurrency(limit: number): WhenFree {
   const waiting: Array<() => void> = [];
   let running = 0;
 

@@ -454,18 +454,28 @@ describe('the compile memo of the rules graph', () => {
   });
 
   // The other loaders wait for a module that is locked, and could do nothing else.
-  test('locks only a few modules at the same time', async () => {
+  test.each([
+    ['of the application', './'],
+    ['of packages that are in no list', 'pkg-'],
+  ])('locks only a few modules %s at the same time', async (_name, importPrefix) => {
     const memo = path.join(directory, '.next', 'cache', 'stylexswc', 'compile');
     const names = Array.from({ length: 100 }, (_value, index) => `m${index}`);
     let mostLocks = 0;
 
-    const { marks } = await collect(
+    const { marks, warnings } = await collect(
       {
-        'page.js': names.map(name => `import './${name}';`).join('\n'),
+        'page.js': names.map(name => `import './${name}-user';`).join('\n'),
         ...Object.fromEntries(
-          names.map((name, index) => [`${name}.js`, styled(index, [`./${name}.stylex`])])
+          names.flatMap((name, index) => {
+            const home = importPrefix === './' ? '' : `node_modules/pkg-${name}/`;
+
+            return [
+              [`${name}-user.js`, `import '${importPrefix}${name}';`],
+              [`${home}${name}.js`, styled(index, [`./${name}.stylex`])],
+              [`${home}${name}.stylex.js`, ''],
+            ];
+          })
         ),
-        ...Object.fromEntries(names.map(name => [`${name}.stylex.js`, ''])),
       },
       {
         options: { rsOptions: { dev: false } },
@@ -477,12 +487,18 @@ describe('the compile memo of the rules graph', () => {
             mostLocks = Math.max(mostLocks, locks.length);
           }
 
+          if (specifier.startsWith('pkg-')) {
+            const name = specifier.slice('pkg-'.length);
+
+            return path.join(directory, 'node_modules', specifier, `${name}.js`);
+          }
+
           return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
         },
       }
     );
 
-    expect(marks).toHaveLength(names.length);
+    expect(marks.length + warnings.length).toBe(names.length);
     expect(mostLocks).toBeGreaterThan(0);
     expect(mostLocks).toBeLessThanOrEqual(16);
   });
@@ -537,6 +553,21 @@ describe('the messages of the rules graph', () => {
 
     expect(marks).toEqual([1]);
     expect(warnings).toEqual([expect.stringContaining('page.mdx')]);
+  });
+
+  // One process can make the stylesheet more than one time.
+  test('follow an edit of a package that is in no list', async () => {
+    const options = {
+      resolve: (_from: string, specifier: string) =>
+        specifier === 'ui' ? path.join(directory, 'node_modules/ui/index.js') : undefined,
+    };
+    const files = { 'page.js': "import 'ui';", 'node_modules/ui/package.json': '{ "name": "ui" }' };
+    const warningsWith = async (text: string): Promise<number> =>
+      (await collect({ ...files, 'node_modules/ui/index.js': text }, options)).warnings.length;
+
+    expect(await warningsWith('')).toBe(0);
+    expect(await warningsWith(styled(1))).toBe(1);
+    expect(await warningsWith('')).toBe(0);
   });
 
   test('give a warning for each glob that matches no file', async () => {

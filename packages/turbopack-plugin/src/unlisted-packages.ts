@@ -5,29 +5,29 @@ import path from 'node:path';
 
 import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
-import type { LoaderContext } from 'webpack';
 
 import { compileOtherFile } from './compile-module';
+import type { WhenFree } from './limit-concurrency';
 import { namedPackageOf, packageNameIn } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
 import type { GraphLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
-type Context = Pick<
-  LoaderContext<unknown>,
-  'addDependency' | 'addMissingDependency' | 'getResolve' | 'sourceMap'
->;
-
-/** Whether each file has styles. Many modules can import one file. */
-const hasStylesByFile = new Map<string, Promise<boolean>>();
+/** What the checks of one loader run share. */
+export interface PackageCheck {
+  readonly loader: Parameters<typeof compileOtherFile>[0];
+  readonly loaderOptions: GraphLoaderOptions;
+  readonly whenFree: WhenFree;
+  /** Whether each file has styles. Many modules can import one file. */
+  readonly hasStylesByFile: Map<string, Promise<boolean>>;
+}
 
 /**
  * Compiles a file to find whether it has styles. The JavaScript loader compiles the
  * file too, and the compile memo gives both the same result.
  */
 async function findStyles(
-  context: Context,
-  loaderOptions: GraphLoaderOptions,
+  { loader, loaderOptions, whenFree }: PackageCheck,
   file: string
 ): Promise<boolean> {
   try {
@@ -37,7 +37,9 @@ async function findStyles(
       return false;
     }
 
-    const { metadata } = await compileOtherFile(context, loaderOptions, file, source);
+    const { metadata } = await whenFree(() =>
+      compileOtherFile(loader, loaderOptions, file, source)
+    );
 
     return metadata.stylex.length > 0;
   } catch {
@@ -46,15 +48,11 @@ async function findStyles(
   }
 }
 
-function hasStyles(
-  context: Context,
-  loaderOptions: GraphLoaderOptions,
-  file: string
-): Promise<boolean> {
+function hasStyles(check: PackageCheck, file: string): Promise<boolean> {
   // Turbopack does not see this read. If the file changes, the loader must run again.
-  context.addDependency(file);
+  check.loader.addDependency(file);
 
-  return memoized(hasStylesByFile, file, () => findStyles(context, loaderOptions, file));
+  return memoized(check.hasStylesByFile, file, () => findStyles(check, file));
 }
 
 /** The name that the user must add to a list. */
@@ -77,11 +75,10 @@ function nameOfPackage({ specifier, file }: Required<ResolvedImport>): string {
  * package has in a different file.
  */
 export async function unlistedPackageWarning(
-  context: Context,
-  loaderOptions: GraphLoaderOptions,
+  check: PackageCheck,
   { specifier, file }: Required<ResolvedImport>
 ): Promise<string | undefined> {
-  return (await hasStyles(context, loaderOptions, file))
+  return (await hasStyles(check, file))
     ? `The package "${nameOfPackage({ specifier, file })}" has styles that are not in the stylesheet. Add the package to extractionPackages.`
     : undefined;
 }

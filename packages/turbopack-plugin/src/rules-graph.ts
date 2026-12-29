@@ -33,6 +33,7 @@ import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
 import { saveSheetRecord } from './sheet-record';
 import type { GraphLoaderOptions } from './types';
 import { unlistedPackageWarning } from './unlisted-packages';
+import type { PackageCheck } from './unlisted-packages';
 import { compilerOptionsOf, errorMessage } from './utils';
 
 export interface RulesGraphOptions {
@@ -70,15 +71,12 @@ interface VisitedModule {
 }
 
 /** What all visits of one loader run share. */
-interface Run extends FollowScope {
+interface Run extends FollowScope, PackageCheck {
   readonly loader: LoaderOfGraph;
-  readonly loaderOptions: GraphLoaderOptions;
   readonly importLists: ImportLists;
   readonly resolveOptions: ImportResolveOptions;
   /** The version of each file before its read. */
   readonly versions: Map<string, string | undefined>;
-  /** Runs a compile when there is a free place for it. */
-  readonly whenFree: ReturnType<typeof limitConcurrency>;
 }
 
 /** Each import and each export of a different module has one of these words. */
@@ -175,8 +173,8 @@ async function followImports(
       continue;
     }
 
-    // The process keeps the answers about a file, so there is little to wait for.
-    const warning = await unlistedPackageWarning(context, run.loaderOptions, { specifier, file });
+    // The run keeps the answers about a file, so there is little to wait for.
+    const warning = await unlistedPackageWarning(run, { specifier, file });
 
     if (warning !== undefined) {
       warnings.push(warning);
@@ -322,6 +320,7 @@ export async function rulesOfGraph(
     importLists: openImportLists(loaderOptions),
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
     versions: new Map(),
+    hasStylesByFile: new Map(),
     whenFree: limitConcurrency(MAX_COMPILES),
   };
   const rulesByFile = new Map<string, readonly StyleXRule[]>();

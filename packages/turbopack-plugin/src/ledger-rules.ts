@@ -12,6 +12,7 @@ import { compileOtherFile } from './compile-module';
 import { fileStateOf, readIfPresent } from './file-state';
 import { hashOf } from './generated-files';
 import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
+import type { WhenFree } from './limit-concurrency';
 import { canRead } from './resolve-imports';
 import { projectDirOf, readEntries, recoverLostLedger } from './rule-ledger';
 import type { LedgerEntry, SavedEntry } from './rule-ledger';
@@ -164,7 +165,7 @@ function checkModule(
   run: Run,
   entry: SavedEntry,
   version: string,
-  whenFree: ReturnType<typeof limitConcurrency>
+  whenFree: WhenFree
 ): CheckedModule {
   const { file } = entry;
   const known = checkedModules.get(file);

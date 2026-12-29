@@ -15,6 +15,13 @@ import { loadBabelPlugin } from '../parity/lib/compilers.js';
 type AliasEntry = [alias: string, targets: string[]];
 type Aliases = Record<string, string[]>;
 
+interface Setup {
+  aliases?: Aliases;
+  /** The module that has the import, below the project. */
+  source?: string;
+  resolution?: { type: 'commonJS' | 'haste'; rootDir?: string };
+}
+
 const { plugin } = loadBabelPlugin();
 
 let root: string;
@@ -36,8 +43,7 @@ beforeAll(() => {
     writeFile(`typed/t.stylex.${extension}`);
   }
 
-  writeFile('node_modules/pkg/package.json', JSON.stringify({ name: 'pkg', version: '1.0.0' }));
-  writeFile('node_modules/pkg/t.stylex.ts');
+  writePackage('pkg', undefined, ['t.stylex.ts']);
 });
 
 afterAll(() => {
@@ -49,6 +55,16 @@ function writeFile(file: string, text = ''): void {
 
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, text);
+}
+
+/** Installs a package that has the given `exports` for `t.stylex`. */
+function writePackage(name: string, exports: unknown, files: string[]): void {
+  writeFile(
+    `node_modules/${name}/package.json`,
+    JSON.stringify({ name, version: '1.0.0', ...(exports ? { exports } : {}) })
+  );
+
+  for (const file of files) writeFile(`node_modules/${name}/${file}`);
 }
 
 /**
@@ -78,19 +94,23 @@ function withPosixRelativePaths<T>(run: () => T): T {
   }
 }
 
+/** The field that the plugin adds to the metadata of Babel. */
+function stylexOf(metadata: object | undefined): unknown {
+  return metadata && 'stylex' in metadata ? metadata.stylex : undefined;
+}
+
 /** The rules that each compiler gives for a style with an imported variable. */
-function rulesOf(importPath: string, aliases?: Aliases): { ours: unknown; babel: unknown } {
-  const filename = path.join(root, 'page.js');
+function rulesOf(
+  importPath: string,
+  { aliases, source = 'page.js', resolution = { type: 'commonJS', rootDir: root } }: Setup = {}
+): { ours: unknown; babel: unknown } {
+  const filename = path.resolve(root, source);
   const code = [
     "import * as stylex from '@stylexjs/stylex';",
     `import { colors } from '${importPath}';`,
     'export const styles = stylex.create({ root: { color: colors.primary } });',
   ].join('\n');
-  const options = {
-    dev: false,
-    aliases,
-    unstable_moduleResolution: { type: 'commonJS' as const, rootDir: root },
-  };
+  const options = { dev: false, aliases, unstable_moduleResolution: resolution };
   const reference = withPosixRelativePaths(() =>
     babel.transformSync(code, {
       filename,
@@ -102,7 +122,7 @@ function rulesOf(importPath: string, aliases?: Aliases): { ours: unknown; babel:
 
   return {
     ours: transform(filename, code, options).metadata.stylex,
-    babel: (reference?.metadata as { stylex?: unknown } | undefined)?.stylex,
+    babel: stylexOf(reference?.metadata),
   };
 }
 
@@ -130,7 +150,7 @@ describe('an import that matches more than one alias', () => {
     // The size of the object must not change the answer.
     for (const entries of [matching, [...others, ...matching]]) {
       const aliases = Object.fromEntries(entries);
-      const { ours, babel: reference } = rulesOf('@/colors.stylex', aliases);
+      const { ours, babel: reference } = rulesOf('@/colors.stylex', { aliases });
 
       expect(ours).toEqual(reference);
       expect(ours).toEqual(rulesOfFile(file));
@@ -150,7 +170,7 @@ describe('an import with no code extension', () => {
       ['@', { '@/*': [path.join(root, '*')] }],
       ['@', { '@/*': ['/ROOT/*'] }],
     ] satisfies [string, Aliases | undefined][]) {
-      const { ours, babel: reference } = rulesOf(`${start}/${directory}/t.stylex`, aliases);
+      const { ours, babel: reference } = rulesOf(`${start}/${directory}/t.stylex`, { aliases });
 
       expect(ours).toEqual(reference);
       expect(ours).toEqual(expected);
@@ -181,9 +201,29 @@ describe('an alias to a relative path or to a package', () => {
       file: 'typed/t.stylex.tsx',
     },
   ])('takes the file of $name', ({ aliases, file }) => {
-    const { ours, babel: reference } = rulesOf('@/t.stylex', aliases);
+    const { ours, babel: reference } = rulesOf('@/t.stylex', { aliases });
 
     expect(ours).toEqual(reference);
     expect(ours).toEqual(rulesOfFile(file));
+  });
+});
+
+describe('the haste module resolution', () => {
+  test.each([
+    './c/t.stylex',
+    './c/t.stylex.js',
+    './no/such/file.stylex',
+    't.stylex',
+    '@/t.stylex.ts',
+  ])('makes the names of %s from the import and not from a file', importPath => {
+    const { ours, babel: reference } = rulesOf(importPath, { resolution: { type: 'haste' } });
+
+    expect(ours).toEqual(reference);
+  });
+
+  test('gives other names than commonJS', () => {
+    const { ours } = rulesOf('./c/t.stylex', { resolution: { type: 'haste' } });
+
+    expect(ours).not.toEqual(rulesOfFile('c/t.stylex.js'));
   });
 });

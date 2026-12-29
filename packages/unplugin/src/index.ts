@@ -21,8 +21,10 @@ import {
   toBuildPlaceholder,
 } from './utils/cssPlaceholder';
 import type { CssInjectionTarget, FinalizeCss } from './utils/cssPlaceholder';
+import { extensionOf } from './utils/filePath';
 import generateHash from './utils/generateHash';
 import getStyleXRules from './utils/getStyleXRules';
+import type { StyleXRules } from './utils/getStyleXRules';
 import hasUnresolvedDefineConstAtRule from './utils/hasUnresolvedDefineConstAtRule';
 import { restoreModuleRules, saveModuleRules } from './utils/moduleRules';
 import normalizeOptions, { identityTransformCss } from './utils/normalizeOptions';
@@ -46,10 +48,8 @@ import {
 } from './utils/stylesheetReport';
 import createViteDevSheet, {
   createCompileObserver,
-  extensionOf,
   stopIfOnlyForRules,
 } from './utils/viteDevSheet';
-import type { StyleXRules } from './utils/viteDevSheet';
 import { environmentOf } from './utils/viteEnvironment';
 
 function hasValidExtension(filePath: string, pageExtensions: string[]): boolean {
@@ -1331,7 +1331,7 @@ function ensureLeadingSlash(filePath: string) {
 }
 
 async function generateCSSAssets(
-  stylexRules: Record<string, [string, { ltr: string; rtl?: null | string }, number][]>,
+  stylexRules: StyleXRules,
   normalizedOptions: NormalizedOptions,
   transformedOptions: TransformedOptions,
   assetsDir?: string

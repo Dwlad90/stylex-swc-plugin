@@ -10,7 +10,7 @@ import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
 import type { StyleXMetadata, StyleXRule } from '@stylexswc/rs-compiler';
 import type { UnpluginBuildContext } from 'unplugin';
 
-import type { StyleXRules } from './viteDevSheet';
+import type { StyleXRules } from './getStyleXRules';
 
 /**
  * The key in `buildInfo`. The webpack and Rspack plugins of this project have a different one,

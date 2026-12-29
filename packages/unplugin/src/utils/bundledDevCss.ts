@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Connect, ResolvedConfig, ViteDevServer } from 'vite';
 
 import { replaceFirstMarker } from './cssPlaceholder';
+import { normalizePath } from './filePath';
 
 // The runtime id ends in `.js` so that no CSS pipeline, Vite's own included,
 // claims the module by its extension.
@@ -47,12 +48,6 @@ export interface BundledDevCss {
   load: (id: string) => string | null;
   /** Asks every connected browser to refetch the stylesheet. */
   refresh: () => void;
-}
-
-// What Vite's `normalizePath` does: the watcher reports native paths, while
-// resolver ids and the CSS pipeline's dependency list use forward slashes.
-export function normalizePath(file: string): string {
-  return path.sep === '\\' ? file.replaceAll('\\', '/') : file;
 }
 
 // The browser side. Runs once per page: it adds one `<link>` where the

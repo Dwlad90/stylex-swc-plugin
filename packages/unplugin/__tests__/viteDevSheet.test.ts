@@ -5,10 +5,10 @@ import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { normalizePath } from '../src/utils/bundledDevCss';
+import { normalizePath } from '../src/utils/filePath';
+import type { StyleXRules } from '../src/utils/getStyleXRules';
 import { PAGE_REPORT_EVENT, STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
 import createViteDevSheet from '../src/utils/viteDevSheet';
-import type { StyleXRules } from '../src/utils/viteDevSheet';
 import { placeholder, removeFixtureRoots, settle, writeFixtureRoot } from './viteFixtures';
 
 const STYLESHEET = '/stylex.css';

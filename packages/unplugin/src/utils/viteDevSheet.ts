@@ -2,7 +2,6 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { promises } from 'node:fs';
-import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
@@ -18,8 +17,9 @@ import type {
   WebSocketClient,
 } from 'vite';
 
-import { normalizePath } from './bundledDevCss';
 import type { BundledDevCss } from './bundledDevCss';
+import { extensionOf, normalizePath } from './filePath';
+import type { StyleXRules } from './getStyleXRules';
 import type { NormalizedOptions } from './normalizeOptions';
 import createReplacedRules from './replacedRules';
 import {
@@ -30,8 +30,6 @@ import {
 } from './stylesheetReport';
 import { environmentOf, hasDevEnvironment, isServerCompile } from './viteEnvironment';
 
-export type StyleXRules = Record<string, StyleXMetadata['stylex']>;
-
 /**
  * How many times in a row a dev CSS refresh may fail before the plugin stops
  * retrying it. Enough to ride out a reconnecting websocket, small enough that a
@@ -41,11 +39,6 @@ const MAX_CSS_REFRESH_FAILURES = 3;
 
 /** The number of pages that the server knows. Each load of a page makes a new one. */
 const MAX_PAGES = 1000;
-
-/** The extension of a file or a module id, without the dot and the query. */
-export function extensionOf(filePath: string): string {
-  return path.extname(filePath).slice(1).split('?', 1)[0] ?? '';
-}
 
 const COMPILED_EXTENSIONS: ReadonlySet<string> = new Set(INCLUDE_EXTENSIONS);
 

@@ -9,7 +9,7 @@
 
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 
-import type { StyleXRules } from './viteDevSheet';
+import type { StyleXRules } from './getStyleXRules';
 
 /**
  * Longer than a browser usually needs to run the new code of a component after the server

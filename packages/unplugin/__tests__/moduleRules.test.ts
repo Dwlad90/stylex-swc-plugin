@@ -2,8 +2,8 @@ import { BUILD_INFO_STYLEX_KEY } from '@stylexswc/plugin-shared/constants';
 import type { UnpluginBuildContext } from 'unplugin';
 import { describe, expect, test, vi } from 'vitest';
 
+import type { StyleXRules } from '../src/utils/getStyleXRules';
 import { restoreModuleRules, saveModuleRules } from '../src/utils/moduleRules';
-import type { StyleXRules } from '../src/utils/viteDevSheet';
 
 const rulesOf = (name: string): StyleXRules[string] => [
   [name, { ltr: `.${name}{color:red}` }, 3000],

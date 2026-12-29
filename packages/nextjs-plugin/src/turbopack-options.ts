@@ -87,8 +87,8 @@ export type StyleXTurbopackOptions = Omit<
   extractionPackages?: string[];
   /**
    * Globs of modules whose StyleX goes into the sheet, but that no route reaches
-   * through an import with a constant path. Examples are a module that only a
-   * `require` call or `import(variable)` loads. A relative glob starts at the
+   * through an import with a constant path. An example is a module that only
+   * `import(variable)` loads. A relative glob starts at the
    * directory where you run Next.js. A `!` before a glob removes files.
    * The build gives a warning for a glob that matches no file.
    *

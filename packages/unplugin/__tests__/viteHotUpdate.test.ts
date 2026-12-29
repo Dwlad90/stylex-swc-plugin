@@ -977,6 +977,27 @@ ${ACCEPT_UPDATES}`,
       }
     });
 
+    test('shows no error for a file that is deleted immediately after a change', async () => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'card.js': styled('blue') },
+        { options: { useCssPlaceholder: placeholder } }
+      );
+      const card = hot.pathOf('card.js');
+
+      try {
+        await hot.open('/main.js', '/card.js');
+        await rm(card);
+        hot.server.watcher.emit('change', card);
+        hot.server.watcher.emit('unlink', card);
+        await hot.quiet();
+
+        expect(hot.sent.filter(payload => payload.type === 'error')).toEqual([]);
+        expect(await hot.css()).not.toMatch(/color:\s*blue/);
+      } finally {
+        await hot.close();
+      }
+    });
+
     test('drops the rules of a file that is deleted after a restart', async () => {
       const hot = await startHotServer(
         { 'main.js': styled('red'), 'card.js': styled('blue') },

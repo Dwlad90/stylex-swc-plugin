@@ -173,6 +173,17 @@ function compileTargetsOf(
   }));
 }
 
+/** Reads an edited file. The user can delete it before this, and that is not an error. */
+async function readIfExists(read: HmrContext['read']): Promise<string | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+
+    throw error;
+  }
+}
+
 /** The code that a load hook gave, or the text of the file if no hook loads the module. */
 function codeOf(loaded: Rollup.LoadResult, source: string): string {
   return (typeof loaded === 'string' ? loaded : loaded?.code) ?? source;
@@ -819,7 +830,10 @@ export default function createViteDevSheet({
       await compileNewestEdit(file, async () => {
         // An editor can make a file empty before it writes it. This waits for
         // the content, but Vite itself does not wait when it loads a module.
-        const source = await read();
+        const source = await readIfExists(read);
+
+        if (source === undefined) return;
+
         const mentionsStyleX = hasStyleX(source);
 
         await compileEditedModules(

@@ -806,6 +806,32 @@ export const styles = stylex.create({
     }
   });
 
+  // Before Vite 8.4, the wait for the modules of a page never ends if the server closes first.
+  test.each(['close', 'restart'] as const)(
+    'does not stop the %s of the server while a stylesheet waits for the page',
+    async action => {
+      const server = await createPlaceholderDevServer('.stylex-vite-dev-close-');
+      const isWaiting = Promise.withResolvers<true>();
+
+      server.waitForRequestsIdle = () => {
+        isWaiting.resolve(true);
+
+        return new Promise(() => {});
+      };
+
+      try {
+        const stylesheet = server.transformRequest('/global.css');
+
+        await isWaiting.promise;
+        await expect(server[action]()).resolves.toBeUndefined();
+        // Vite can refuse the answer of a server that closed.
+        await Promise.allSettled([stylesheet]);
+      } finally {
+        await server.close();
+      }
+    }
+  );
+
   test('looks for unresolved constants one time for each load of the stylesheet', async () => {
     const server = await createPlaceholderDevServer('.stylex-vite-dev-scan-');
     const scans = vi.mocked(hasUnresolvedDefineConstAtRule);

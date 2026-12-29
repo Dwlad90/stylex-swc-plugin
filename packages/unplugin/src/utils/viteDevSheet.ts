@@ -286,6 +286,11 @@ export interface ViteDevSheet {
   /** The running dev server, or `null` in a build and on other hosts. */
   readonly server: ViteDevServer | null;
   readonly configureServer: (server: ViteDevServer) => void;
+  /**
+   * Waits until the server compiled the static imports of the first page, or closes. The id is
+   * the module that waits.
+   */
+  readonly waitForPage: (id: string) => Promise<void>;
   /** The rules for a stylesheet, with the ones that the last edits replaced. */
   readonly servedRules: () => StyleXRules;
   /** Keeps the rules of a module, or drops them if it has none. */
@@ -332,6 +337,7 @@ export default function createViteDevSheet({
   // same process (e.g. Next.js client/server, or several Vite dev servers)
   // don't clobber each other's dev-server reference or invalidation flag.
   let currentServer: ViteDevServer | null = null;
+  let currentServerEnd: Promise<void> | null = null;
   // Counts the changes of the collected rules. A refresh is owed
   // whenever this moves past the revision the last one covered, which is what
   // makes late modules -- anything behind a dynamic import -- reach the browser.
@@ -763,11 +769,21 @@ export default function createViteDevSheet({
     // The watcher sends no event when it closes, and most versions of Vite have no hook for it.
     const closeWatcher = server.watcher.close.bind(server.watcher);
 
-    server.watcher.close = () => {
-      forgetServer(server);
+    currentServerEnd = new Promise(resolve => {
+      server.watcher.close = () => {
+        resolve();
+        forgetServer(server);
 
-      return closeWatcher();
-    };
+        return closeWatcher();
+      };
+    });
+  }
+
+  // Vite 4 and the first versions of Vite 5 cannot tell when the page has its modules. Most
+  // later versions never end this wait if the server closes first, and the close waits for
+  // the module that waits here.
+  async function waitForPage(id: string): Promise<void> {
+    await Promise.race([currentServer?.waitForRequestsIdle?.(id), currentServerEnd]);
   }
 
   // A restart closes the old server after it starts the new one, which must stay.
@@ -875,6 +891,7 @@ export default function createViteDevSheet({
     },
     recordRules,
     servedRules: () => replacedRules.addTo(rules),
+    waitForPage,
     stylesheetRevisionOf: id => stylesheetRevisions.get(id),
   };
 }

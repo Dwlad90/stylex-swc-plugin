@@ -890,7 +890,9 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         // is loaded. Leave the build placeholder for generateBundle to fill with
         // the final rules, so they are injected once and at the marker's position.
         // The dev server has no bundle step and keeps inlining what it has.
-        if (!devSheet.server) {
+        const { server } = devSheet;
+
+        if (!server) {
           placeholderSeen = true;
 
           // Every occurrence, so a stray second marker cannot survive into the
@@ -900,9 +902,8 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
         const isForPage = environmentOf(this, hostOptions) === 'client';
 
-        // Without this wait, a page shows its content before its styles. Vite 4 and
-        // the first versions of Vite 5 cannot tell when the page has its modules.
-        if (isForPage) await devSheet.server.waitForRequestsIdle?.(id);
+        // Without this wait, a page shows its content before its styles.
+        if (isForPage) await devSheet.waitForPage(id);
 
         // Get collected StyleX CSS
         let devCss = collectDevCss();
@@ -910,7 +911,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         if (!devCss.isServable) {
           // Static imports can be registered but not transformed when Vite's request
           // pre-transform is disabled, leaving defineConsts metadata unavailable.
-          await transformStyleXDependencies(devSheet.server, stylexRules, normalizedOptions);
+          await transformStyleXDependencies(server, stylexRules, normalizedOptions);
           devCss = collectDevCss();
         }
         // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.

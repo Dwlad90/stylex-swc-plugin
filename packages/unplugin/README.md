@@ -566,6 +566,10 @@ these cases, the rules come when the browser asks for the module:
 - A macro adds the first StyleX code of a file.
 - The edited file is only an input of a macro.
 
+On the first load of a page, a marker stylesheet waits for the modules of the
+page. Thus a plugin that asks for this stylesheet from its own `load` or
+`transform` hook must use `?inline` in the URL, or the two wait for each other.
+
 Older versions of Vite have these limits:
 
 - Before Vite 6.3, the browser does not wait for the stylesheet before it updates

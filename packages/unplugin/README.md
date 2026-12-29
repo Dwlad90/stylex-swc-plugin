@@ -573,8 +573,11 @@ module.exports = {
 };
 ```
 
+In Rspack 1, write the same object in `experiments.cache`, because `cache` is only
+`true` or `false` there.
+
 If an option comes from a different place, for example an environment variable,
-put its value in `cache.version`.
+put its value in the `version` of the same object.
 
 Delete the cache one time after an update of this plugin with Rspack, and also if
 a version of this plugin before 0.20.4 made the cache.
@@ -601,7 +604,8 @@ edited module, so the new style can come a moment later:
 
 On the first load of a page, a marker stylesheet waits for the modules of the
 page. Thus a plugin that asks for this stylesheet from its own `load` or
-`transform` hook must use `?inline` in the URL, or the two wait for each other.
+`transform` hook must use `?inline` in the URL, or the two wait for each other. The
+answer then has the text of the file with the marker, and not the rules.
 
 The dev server also adds a small script, `/@stylexswc/page-report`, to the HTML. A
 page that starts while the rules change, or that comes back after a step back,
@@ -611,7 +615,9 @@ have to load them again:
 - A page whose HTML does not go through `transformIndexHtml` of Vite, for example
   from your own server.
 - A page of a bundled dev server (`experimental.bundledDev`). There, an edited
-  element can also lose its style for a moment if the stylesheet is slow.
+  element can also lose its style for a moment if the stylesheet is slow. This
+  server needs `vite` in the dependencies of your project. Astro and Nuxt install
+  Vite themselves, so add it there.
 
 Older versions of Vite have these limits:
 

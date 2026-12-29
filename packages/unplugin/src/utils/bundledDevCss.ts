@@ -121,7 +121,7 @@ export default function createBundledDevCss(
 
   // Whether a stylesheet carries the marker, by absolute path. Both answers
   // are kept and an edit drops the entry, so a file is read once per version.
-  const carriesMarker = new Map<string, boolean>();
+  const cssMarkerCache = new Map<string, boolean>();
   // Only marker detection is shared; stylesheet rendering must stay fresh.
   const pendingReads = new Map<string, Promise<boolean>>();
   // Served marker files by absolute path, with the href each is served under,
@@ -146,7 +146,7 @@ export default function createBundledDevCss(
   // Bundled serve delegates graph watching to Rolldown. These stylesheets
   // are outside that graph, so register all known inputs with Vite's watcher.
   function watchedFiles(): string[] {
-    const files = new Set([...hrefByFile.keys(), ...carriesMarker.keys(), ...pendingReads.keys()]);
+    const files = new Set([...hrefByFile.keys(), ...cssMarkerCache.keys(), ...pendingReads.keys()]);
     for (const imports of importsByFile.values()) {
       for (const file of imports) files.add(file);
     }
@@ -157,7 +157,7 @@ export default function createBundledDevCss(
   // the bundle keeps linking it, and a file written back under the same
   // path is served again as if nothing happened.
   function forget(file: string): void {
-    carriesMarker.delete(file);
+    cssMarkerCache.delete(file);
     pendingReads.delete(file);
     importsByFile.delete(file);
     latestRender.delete(file);
@@ -280,7 +280,7 @@ export default function createBundledDevCss(
         const file = normalizePath(changed);
         // An edit is the one thing that can change whether a file carries
         // the marker, so the cached answer goes; a served file is refetched.
-        carriesMarker.delete(file);
+        cssMarkerCache.delete(file);
         pendingReads.delete(file);
         if (hrefByFile.has(file) || isImported(file)) refresh();
       });
@@ -318,7 +318,7 @@ export default function createBundledDevCss(
       if (!resolved || !path.isAbsolute(resolved.id)) return null;
 
       const file = normalizePath(resolved.id);
-      let holdsMarker = carriesMarker.get(file);
+      let holdsMarker = cssMarkerCache.get(file);
       while (holdsMarker === undefined) {
         let pending = pendingReads.get(file);
         if (!pending) {
@@ -326,7 +326,7 @@ export default function createBundledDevCss(
           server?.watcher.add(file);
           const read = readFile(file, 'utf8').then(source => {
             const answer = source.includes(marker);
-            if (pendingReads.get(file) === read) carriesMarker.set(file, answer);
+            if (pendingReads.get(file) === read) cssMarkerCache.set(file, answer);
             return answer;
           });
           pendingReads.set(file, read);
@@ -341,7 +341,7 @@ export default function createBundledDevCss(
         }
         // An invalidated read cannot publish its answer; retry or use the
         // answer of the newer read instead of resurrecting stale cache state.
-        holdsMarker = carriesMarker.get(file);
+        holdsMarker = cssMarkerCache.get(file);
       }
       if (!holdsMarker) return null;
 

@@ -316,10 +316,9 @@ async function transformStyleXDependencies(
  * incompatible `Source`, and this function is called once per bundler; naming
  * either one here would force a cast at the other call site.
  *
- * It replaces the `any` parameters it started with, and is stricter than they
- * were: the source produced by `createRawSource` must be the same type
- * `updateAsset` accepts. Under `any`, handing a webpack `RawSource` to rspack's
- * `updateAsset` type-checked cleanly and would only have failed at runtime.
+ * The source that `createRawSource` makes must be the type that `updateAsset`
+ * accepts. With `any`, a webpack `RawSource` for the `updateAsset` of Rspack
+ * would pass the type check and fail at runtime.
  */
 async function injectStyleXCss<TSource>(
   assets: Record<string, { source(): { toString(): string } }>,

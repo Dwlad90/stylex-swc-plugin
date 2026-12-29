@@ -3,6 +3,7 @@
 import { inspect } from 'node:util';
 
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
+import type { NextConfig } from 'next/dist/server/config-shared';
 import nextPackage from 'next/package.json';
 
 import { PLUGIN_NAME, WEBPACK_ONLY_OPTIONS } from './turbopack-options';
@@ -95,6 +96,49 @@ export function warnAboutFunctions(
   if (names.length > 0) {
     console.warn(
       `${PLUGIN_NAME}: Next.js cannot give a function to a Turbopack loader, so the loader does not get these values: ${names.join(', ')}. Use values that JSON can hold, or remove the functions.`
+    );
+  }
+}
+
+/** The options that only the carrier setup reads. */
+const CARRIER_ONLY_OPTIONS = [
+  'useCSSLayers',
+  'carrierCss',
+  'extractionPackages',
+  'extractionRoots',
+  'missingStyles',
+  'cleanBeforeBuild',
+] as const satisfies ReadonlyArray<keyof StyleXTurbopackOptions>;
+
+/**
+ * Writes a warning for the options that the PostCSS setup does not read. A config of the webpack
+ * plugin that gets only the new import path has such options, and then nothing makes the CSS.
+ */
+export function warnAboutUnusedOptions(options: StyleXTurbopackOptions): void {
+  // A JavaScript config has no type check.
+  const given: StyleXPluginOption & StyleXTurbopackOptions = options;
+  const names = [...WEBPACK_ONLY_OPTIONS, ...CARRIER_ONLY_OPTIONS].filter(
+    // `false` turns off what this setup does not do.
+    name => given[name] !== undefined && given[name] !== false
+  );
+
+  if (names.length > 0) {
+    console.warn(
+      `${PLUGIN_NAME}: cssExtraction: 'postcss', the default, does not use these options: ${names.join(', ')}. In this setup, only @stylexswc/postcss-plugin in your PostCSS config makes the CSS. If you do not have it there, set cssExtraction: 'carrier'.`
+    );
+  }
+}
+
+/**
+ * Writes a warning if Next.js selected Turbopack itself and the config has a `webpack` function.
+ * Next.js stops for such a config, but not if the config also has the `turbopack` field, which
+ * this plugin adds.
+ */
+export function warnAboutWebpackFunction({ webpack, turbopack }: NextConfig): void {
+  // oxlint-disable-next-line turbo/no-undeclared-env-vars -- Next.js sets it in its own process.
+  if (process.env.TURBOPACK === 'auto' && webpack && !turbopack) {
+    console.warn(
+      `${PLUGIN_NAME}: Next.js uses Turbopack, which ignores the webpack function of your config. Move its work to turbopack.rules, or use webpack: run Next.js with --webpack and import @stylexswc/nextjs-plugin. If you do not need the function, run Next.js with --turbopack to hide this warning.`
     );
   }
 }

@@ -24,6 +24,8 @@ import {
   assertNoFunctions,
   assertOneOf,
   warnAboutFunctions,
+  warnAboutUnusedOptions,
+  warnAboutWebpackFunction,
 } from './option-checks';
 import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
@@ -116,6 +118,8 @@ function watchSwcPlugins(plugins: StyleXOptions['swcPlugins']): string[] | undef
 const withPostcssSetup =
   ({ rsOptions, stylexImports, loaderOrder = 'first' }: StyleXTurbopackOptions) =>
   (nextConfig: NextConfig = {}): NextConfig => {
+    warnAboutWebpackFunction(nextConfig);
+
     const swcPluginHashes = watchSwcPlugins(rsOptions?.swcPlugins);
 
     // Only the options that the loader reads. Turbopack runs each loader again
@@ -148,6 +152,7 @@ function withCarrierSetup(
   phase: string
 ): NextConfig {
   assertCarrierSetup(pluginOptions);
+  warnAboutWebpackFunction(nextConfig);
 
   const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
   const { base, ext } = path.parse(carrierLoader.carrierPath);
@@ -256,6 +261,7 @@ function withStyleX(
 
   if (cssExtraction === 'postcss') {
     warnAboutFunctions({ rsOptions, stylexImports });
+    warnAboutUnusedOptions(options);
 
     return withPostcssSetup(options);
   }

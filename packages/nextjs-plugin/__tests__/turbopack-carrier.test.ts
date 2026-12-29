@@ -131,18 +131,48 @@ describe('the PostCSS setup', () => {
     );
   });
 
-  test('ignores the options of the carrier', () => {
-    const config = withStyleX({
-      ...options,
-      cssExtraction: 'postcss',
+  // Without a message, a webpack config with only a new import path gives a build with no StyleX CSS.
+  test('gives one warning that lists each option it does not use', () => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+    const webpackOptions = {
+      nextjsMode: true,
+      nextjsAppRouterMode: true,
+      transformCss: (css: string) => css,
+      extractCSS: true,
+      cacheGroup: { name: 'styles' },
+      stylexPackages: ['@stylexjs/'],
       useCSSLayers: true,
       carrierCss: 'missing.css',
+    };
+    const carrierOptions = {
       extractionPackages: ['ui'],
       extractionRoots: ['src/**/*.mdx'],
+      missingStyles: 'warn' as const,
       cleanBeforeBuild: true,
-    })(nextConfig);
+    };
+    const config = withStyleX({ ...options, ...webpackOptions, ...carrierOptions })(nextConfig);
 
     expect(config).toEqual(withStyleX(options)(nextConfig));
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/does not use these options: .*cssExtraction: 'carrier'/)
+    );
+
+    for (const name of Object.keys({ ...webpackOptions, ...carrierOptions })) {
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`\\b${name}\\b`)));
+    }
+  });
+
+  test.each<[string, Record<string, unknown>]>([
+    ['no option', {}],
+    ['only options that it uses', { ...options, loaderOrder: 'last', cssExtraction: 'postcss' }],
+    ['an option that is undefined', { transformCss: undefined, useCSSLayers: undefined }],
+    // These values ask for what this setup does.
+    ['options that are off', { extractCSS: false, useCSSLayers: false }],
+  ])('gives no warning for %s', (_name, given) => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+    withStyleX(given)(nextConfig);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   test('has no condition and no check of the Next.js version', () => {
@@ -150,6 +180,45 @@ describe('the PostCSS setup', () => {
 
     expect(rulesOf(withStyleX(options)())['*.tsx']).toEqual({
       loaders: [{ loader: LOADER_PATH, options }],
+    });
+  });
+});
+
+// Next.js stops if it selected Turbopack itself and the config has only `webpack`. The plugin always
+// adds `turbopack`, so Next.js does not stop.
+describe('the warning for a webpack function that Turbopack ignores', () => {
+  const setups: Array<[string, (nextConfig: NextConfig) => unknown]> = [
+    ['the PostCSS setup', withStyleX()],
+    ['the carrier setup', nextConfig => carrierConfig({}, nextConfig)],
+  ];
+  const webpack = (config: unknown): unknown => config;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test.each(setups)('is in %s', (_name, apply) => {
+    const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+    vi.stubEnv('TURBOPACK', 'auto');
+    apply({ webpack });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/ignores the webpack function.*turbopack\.rules.*--webpack/)
+    );
+  });
+
+  describe.each(setups)('is not in %s', (_name, apply) => {
+    test.each<[string, string | undefined, NextConfig]>([
+      ['the config has no webpack function', 'auto', {}],
+      ['the config has a turbopack field', 'auto', { webpack, turbopack: {} }],
+      ['the user selected Turbopack', '1', { webpack }],
+      ['Next.js does not use Turbopack', undefined, { webpack }],
+    ])('if %s', (_reason, bundler, nextConfig) => {
+      const warn = vi.spyOn(console, 'warn').mockReturnValue();
+
+      vi.stubEnv('TURBOPACK', bundler);
+      apply(nextConfig);
+      expect(warn).not.toHaveBeenCalled();
     });
   });
 });

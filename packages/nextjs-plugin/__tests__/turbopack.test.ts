@@ -662,10 +662,12 @@ describe('loader options that JSON cannot hold', () => {
       ['extractionPackages', { extractionPackages: [() => 'design-system'] }],
       // It is not an option of this entry.
       ['transformCss', { transformCss: () => '' }],
-    ])('gives no warning in %s, which the loader does not get', (_name, options) => {
+    ])('gives no warning about functions in %s, which the loader does not get', (name, options) => {
       const rules = buildRules({}, { ...options, rsOptions: { dev: true } });
 
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining(`does not use these options: ${name}.`)],
+      ]);
       expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
     });
   });

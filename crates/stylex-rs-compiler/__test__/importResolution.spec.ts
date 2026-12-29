@@ -13,7 +13,7 @@ import { transform } from '../dist/index.js';
 import { loadBabelPlugin } from '../parity/lib/compilers.js';
 
 type AliasEntry = [alias: string, targets: string[]];
-type Aliases = Record<string, string[]>;
+type Aliases = Record<string, string | string[]>;
 
 interface Setup {
   aliases?: Aliases;
@@ -239,6 +239,16 @@ describe('an alias key that is not usual', () => {
     {
       name: 'a prefix and a suffix that use the same characters',
       aliases: { '@/*/t.stylex': ['./c/*t.stylex.js'] },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'a target that is a string',
+      aliases: { '@/*': './c/*' },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'a string target beside a list',
+      aliases: { '@/none': ['./x'], '@/*': './c/*' },
       file: 'c/t.stylex.js',
     },
     {

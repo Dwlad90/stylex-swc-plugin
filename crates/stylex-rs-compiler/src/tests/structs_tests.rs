@@ -1,4 +1,5 @@
 use super::*;
+use napi::Either;
 use stylex_structures::{
   ceiling::Ceiling,
   evaluation_depth::MAX_EVALUATION_DEPTH,
@@ -204,12 +205,15 @@ fn try_from_maps_class_name_prefix() {
 
 #[test]
 fn try_from_maps_aliases() {
-  let aliases = ["@z/*", "@/*", "@components"]
-    .map(|alias| (alias.to_string(), vec![format!("src/{alias}")]))
-    .into_iter()
-    .collect::<FxIndexMap<_, _>>();
   let options = StyleXOptions {
-    aliases: Some(aliases.clone()),
+    aliases: Some(FxIndexMap::from_iter([
+      (
+        "@z/*".to_string(),
+        Either::B(vec!["a/*".to_string(), "b/*".to_string()]),
+      ),
+      ("@/*".to_string(), Either::A("src/*".to_string())),
+      ("@none".to_string(), Either::B(vec![])),
+    ])),
     ..empty_options()
   };
 
@@ -217,7 +221,14 @@ fn try_from_maps_aliases() {
   // The equality of two maps ignores the order, so the test compares two lists.
   assert_eq!(
     Vec::from_iter(parsed.aliases.unwrap()),
-    Vec::from_iter(aliases)
+    [
+      (
+        "@z/*".to_string(),
+        vec!["a/*".to_string(), "b/*".to_string()]
+      ),
+      ("@/*".to_string(), vec!["src/*".to_string()]),
+      ("@none".to_string(), vec![]),
+    ]
   );
 }
 

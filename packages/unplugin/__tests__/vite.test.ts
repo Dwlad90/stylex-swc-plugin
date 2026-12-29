@@ -781,22 +781,26 @@ export const styles = stylex.create({
 
       // The lazy module keeps its StyleX import, so it is still transformed --
       // it simply has no styles left to contribute.
+      const lazyFile = path.join(root, 'lazy.js');
+      const cssNow = async () => (await server.transformRequest('/global.css'))?.code;
+
       await writeFile(
-        path.join(root, 'lazy.js'),
+        lazyFile,
         "import * as stylex from '@stylexjs/stylex';\n\nexport const styles = {};\n"
       );
-      server.moduleGraph.invalidateAll();
+      server.watcher.emit('change', lazyFile);
+      await settle();
+
+      // The browser does not have the new code yet, so its elements can use the old rule.
+      expect(await cssNow()).toContain('background-color:blue');
+
       await server.transformRequest('/lazy.js');
+      expect(await cssNow()).toContain('background-color:blue');
 
-      // The dev server keeps the replaced rules for a short time.
-      await vi.waitFor(
-        async () => {
-          const afterEdit = await server.transformRequest('/global.css');
-
-          expect(afterEdit?.code).not.toContain('background-color:blue');
-        },
-        { timeout: 4000 }
-      );
+      // The rule goes away one second after that.
+      await vi.waitFor(async () => expect(await cssNow()).not.toContain('background-color:blue'), {
+        timeout: 2500,
+      });
     } finally {
       await server.close();
     }

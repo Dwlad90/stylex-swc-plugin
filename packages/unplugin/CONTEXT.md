@@ -72,8 +72,10 @@ _Avoid_: target file, output css, main stylesheet
 
 **Replaced rule**:
 A rule that a module had before an edit. The Vite dev server keeps it in the
-stylesheet for a short time, because the browser runs the new stylesheet before
-the component renders its new classes. Variables on `:root` are never kept.
+stylesheet, because the browser runs the new stylesheet before the component
+renders its new classes. The rule goes away a short time after the server
+compiles the new code of the module for the browser. Variables on `:root` are
+never kept.
 _Avoid_: stale rule, previous rule, orphan
 
 **Stylesheet href**:

@@ -27,8 +27,10 @@ describe('the replaced rules', () => {
     const replaced = createReplacedRules(() => {});
     const rules = { a: [rule('x2')] };
 
-    replaced.keep([rule('x1'), rule('x2')]);
-    replaced.keep([rule('x1')]);
+    replaced.keep('a', [rule('x1'), rule('x2')]);
+    replaced.keep('a', [rule('x1')]);
+    replaced.release('a');
+    replaced.keep('b', [rule('x1')]);
 
     expect(namesIn(replaced.addTo(rules)).toSorted()).toEqual(['x1', 'x2']);
     expect(namesIn(rules)).toEqual(['x2']);
@@ -51,18 +53,41 @@ describe('the replaced rules', () => {
   ])('knows if it can keep the old rule of %s', (_name, old, isKept) => {
     const replaced = createReplacedRules(() => {});
 
-    replaced.keep([old]);
+    replaced.keep('a', [old]);
 
     expect(namesIn(replaced.addTo({}))).toEqual(isKept ? [old[0]] : []);
   });
 
-  test('drops all rules one time, a full period after the last edit', async () => {
+  test('keeps the old rules of all edits until their module is released', async () => {
     const onDrop = vi.fn<() => void>();
     const replaced = createReplacedRules(onDrop);
 
-    replaced.keep([rule('x1')]);
+    replaced.keep('a', [rule('x1')]);
+    replaced.keep('a', []);
+    replaced.keep('a', [rule('x2')]);
+    replaced.keep('b', [rule('x3')]);
+    await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS * 10);
+
+    expect(namesIn(replaced.addTo({}))).toEqual(['x1', 'x2', 'x3']);
+    expect(onDrop).not.toHaveBeenCalled();
+
+    replaced.release('a');
+    replaced.release('unknown');
+    await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS);
+
+    expect(namesIn(replaced.addTo({}))).toEqual(['x3']);
+    expect(onDrop).toHaveBeenCalledOnce();
+  });
+
+  test('drops all released rules one time, a full period after the last release', async () => {
+    const onDrop = vi.fn<() => void>();
+    const replaced = createReplacedRules(onDrop);
+
+    replaced.keep('a', [rule('x1')]);
+    replaced.release('a');
     await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS - 1);
-    replaced.keep([rule('x2')]);
+    replaced.keep('b', [rule('x2')]);
+    replaced.release('b');
     await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS - 1);
 
     expect(namesIn(replaced.addTo({}))).toEqual(['x1', 'x2']);
@@ -78,7 +103,9 @@ describe('the replaced rules', () => {
     const onDrop = vi.fn<() => void>();
     const replaced = createReplacedRules(onDrop);
 
-    replaced.keep([rule('x1')]);
+    replaced.keep('a', [rule('x1')]);
+    replaced.release('a');
+    replaced.keep('b', [rule('x2')]);
     replaced.clear();
     await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS * 2);
 

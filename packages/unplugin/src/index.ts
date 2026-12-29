@@ -44,7 +44,11 @@ import {
   createPageReportTag,
   createStylesheetReporter,
 } from './utils/stylesheetReport';
-import createViteDevSheet, { extensionOf, stopIfOnlyForRules } from './utils/viteDevSheet';
+import createViteDevSheet, {
+  createCompileObserver,
+  extensionOf,
+  stopIfOnlyForRules,
+} from './utils/viteDevSheet';
 import type { StyleXRules } from './utils/viteDevSheet';
 import { environmentOf } from './utils/viteEnvironment';
 
@@ -819,13 +823,16 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         config.optimizeDeps.exclude = config.optimizeDeps.exclude || [];
         config.optimizeDeps.exclude.push('@stylexjs/open-props');
 
-        if (config.command === 'serve' && normalizedOptions.useCssPlaceholder) {
+        if (config.command === 'serve') {
           // The type is read-only, but this is the only moment to add a plugin that must
-          // be between two plugins of Vite.
-          addStylesheetReporter(
-            config.plugins as Plugin[],
-            createStylesheetReporter(devSheet.stylesheetRevisionOf)
-          );
+          // be between two plugins of Vite, or after all of them.
+          const plugins = config.plugins as Plugin[];
+
+          plugins.push(createCompileObserver(devSheet.noteBrowserCompile));
+
+          if (normalizedOptions.useCssPlaceholder) {
+            addStylesheetReporter(plugins, createStylesheetReporter(devSheet.stylesheetRevisionOf));
+          }
         }
       },
 

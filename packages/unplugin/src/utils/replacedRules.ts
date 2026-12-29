@@ -2,15 +2,19 @@
  * The rules that an edit replaced, for the dev server of Vite.
  *
  * In an update, the browser runs the new stylesheet before the component renders again. Until
- * then, its elements have the old classes. The stylesheet thus keeps the old rules for a short
- * time, or the page shows these elements without their styles.
+ * then, its elements have the old classes. The stylesheet thus keeps the old rules until the
+ * browser gets the new code, and a short time more. Without them, the page shows these
+ * elements without their styles.
  */
 
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 
 import type { StyleXRules } from './viteDevSheet';
 
-/** Longer than a browser needs to ask for the stylesheet after an edit. */
+/**
+ * Longer than a browser usually needs to run the new code of a component after the server
+ * compiled it. A very slow download can still take more time.
+ */
 export const KEEP_REPLACED_RULES_MS = 1000;
 
 /** Not a module id, because each id is a path. */
@@ -25,48 +29,67 @@ const isSafeToKeep = ([, { ltr }]: StyleXRule): boolean =>
   !ltr.includes(':root,') && !ltr.startsWith('@property');
 
 export interface ReplacedRules {
-  /** Keeps the rules that a module had before its new ones. */
-  readonly keep: (rules: readonly StyleXRule[]) => void;
+  /** Keeps the rules that a module had before its new ones, until `release`. */
+  readonly keep: (id: string, rules: readonly StyleXRule[]) => void;
+  /** Drops the replaced rules of a module after a short time. */
+  readonly release: (id: string) => void;
   /** The current rules and the replaced ones. */
   readonly addTo: (rules: StyleXRules) => StyleXRules;
   readonly clear: () => void;
 }
 
-/** `onDrop` runs when the replaced rules are no longer kept. */
+/** `onDrop` runs each time some replaced rules are no longer kept. */
 export default function createReplacedRules(onDrop: () => void): ReplacedRules {
-  const replaced = new Map<string, StyleXRule>();
+  // The browser does not have the new code of these modules. Keyed by module id.
+  const waiting = new Map<string, StyleXRule[]>();
+  const released: StyleXRule[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  function clear(): void {
+  function dropReleased(): void {
     clearTimeout(timer);
-    replaced.clear();
+    released.length = 0;
   }
 
   return {
-    clear,
-    keep(rules) {
-      const kept = rules.filter(isSafeToKeep);
+    clear() {
+      waiting.clear();
+      dropReleased();
+    },
+    keep(id, rules) {
+      const kept = new Map(waiting.get(id)?.map(rule => [rule[0], rule]));
 
-      if (kept.length === 0) return;
+      for (const rule of rules.filter(isSafeToKeep)) kept.set(rule[0], rule);
+      if (kept.size > 0) waiting.set(id, Array.from(kept.values()));
+    },
+    release(id) {
+      const rules = waiting.get(id);
 
-      for (const rule of kept) replaced.set(rule[0], rule);
+      if (!rules) return;
 
-      // A page can be some fast edits behind, so each edit starts the time again.
+      waiting.delete(id);
+      released.push(...rules);
+
+      // A page can be some fast edits behind, so each release starts the time again.
       clearTimeout(timer);
       timer = setTimeout(() => {
-        clear();
+        dropReleased();
         onDrop();
       }, KEEP_REPLACED_RULES_MS);
       // The process can end before this.
       timer.unref();
     },
     addTo(rules) {
-      if (replaced.size === 0) return rules;
+      if (waiting.size === 0 && released.length === 0) return rules;
 
       const current = new Set(Object.values(rules).flatMap(own => own.map(([name]) => name)));
-      const old = Array.from(replaced.values()).filter(([name]) => !current.has(name));
+      const old = new Map(
+        [...released, ...Array.from(waiting.values()).flat()].map(rule => [rule[0], rule])
+      );
 
-      return { ...rules, [REPLACED_RULES_ID]: old };
+      return {
+        ...rules,
+        [REPLACED_RULES_ID]: Array.from(old.values()).filter(([name]) => !current.has(name)),
+      };
     },
   };
 }

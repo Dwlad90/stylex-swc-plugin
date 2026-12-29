@@ -227,6 +227,8 @@ async function startHotServer(
       await waitUntilSteady(() => sent.length, 'sending messages', { allowZero: true });
       await wait(KEEP_REPLACED_RULES_MS);
     },
+    /** Leaves only the rules of the newest compile, with no request for a module. */
+    forgetReplacedRules: () => server.restart(),
     /** Opens the page: its modules, then the stylesheet. Forgets the messages of that. */
     async open(...urls: string[]) {
       for (const url of urls) await server.transformRequest(url);
@@ -259,10 +261,11 @@ async function startHotServer(
 }
 
 interface MacroEdit {
+  /** The errors before the browser asks for the module. */
   errors: HotPayload[];
   /** The stylesheet immediately after the first message. */
   servedCss: string;
-  /** The stylesheet when the server no longer keeps the replaced rules. */
+  /** The stylesheet after the browser got the new module, without the replaced rules. */
   settledCss: string;
   updatedPaths: string[];
 }
@@ -306,11 +309,14 @@ async function editMacroModule(
     await hot.firstMessage();
 
     const servedCss = await hot.css();
+    const errors = hot.sent.filter(payload => payload.type === 'error');
 
+    // The old rules stay until the browser gets the new code.
+    if (!ssr) await hot.get(url);
     await hot.quiet();
 
     return {
-      errors: hot.sent.filter(payload => payload.type === 'error'),
+      errors,
       servedCss,
       settledCss: await hot.css(),
       updatedPaths: hot.updatedPaths(),
@@ -476,6 +482,7 @@ export const tokens = stylex.defineVars({ text: ${value} });
       try {
         await hot.open('/main.js', '/card.js');
         await hot.edit('card.js', 'export const component = () => null;\n');
+        await hot.get('/card.js');
         await hot.quiet();
 
         expect(reloads(hot.sent)).toBe(1);
@@ -581,6 +588,31 @@ export const tokens = stylex.defineVars({ text: ${value} });
       }
     });
 
+    // The component keeps its old classes until the browser can compile it again.
+    test('keeps the replaced rules while an import stops the new code', async () => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'card.js': styled('green') },
+        { options }
+      );
+
+      try {
+        await hot.open('/main.js', '/card.js');
+        await hot.edit('main.js', `import './missing.js';\n${styled('blue')}`);
+        expect((await hot.get('/main.js')).ok).toBe(false);
+        await wait(2 * KEEP_REPLACED_RULES_MS);
+        await hot.edit('card.js', styled('orange'));
+        expect(await hot.css()).toMatch(/color:\s*red/);
+
+        await hot.edit('main.js', styled('blue'));
+        expect((await hot.get('/main.js')).ok).toBe(true);
+        expect(await hot.css()).toMatch(/color:\s*red/);
+        await hot.quiet();
+        expect(await hot.css()).not.toMatch(/color:\s*red/);
+      } finally {
+        await hot.close();
+      }
+    });
+
     // Without all the constants of its rules, the plugin gives no stylesheet.
     test.each([
       ['the user of the constant first', ['main.js', 'media.stylex.js'], 0],
@@ -634,6 +666,7 @@ ${ACCEPT_UPDATES}`,
 
         const afterEdit = await run();
 
+        await hot.get('/main.js');
         await hot.quiet();
 
         expect(await run()).toBe(afterEdit);
@@ -891,6 +924,7 @@ ${ACCEPT_UPDATES}`,
         try {
           await hot.open('/main.js');
           await hot.edit('main.js', plain('one'));
+          await hot.get('/main.js');
           await hot.quiet();
 
           expect(hot.updatedPaths()).toContain(hot.cssPath);
@@ -1418,6 +1452,36 @@ const styles = stylex.create({ s: { color: '${color}' } });
       }
     });
 
+    // The page then runs the code of the older edit until it gets the newest one.
+    test('keeps the replaced rules when an older request ends after a new edit', async () => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        // The hook compiles first, and the browser after it.
+        { options, plugins: [slowInTurn('orange', 0, 500)] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        await hot.edit('main.js', styled('orange'));
+
+        const oldRequest = hot.get('/main.js');
+
+        await wait(100);
+        await hot.edit('main.js', styled('blue'));
+        await oldRequest;
+        await wait(2 * KEEP_REPLACED_RULES_MS);
+        await hot.server.transformRequest('/global.css');
+
+        expect(await hot.css()).toMatch(/color:\s*orange/);
+
+        await hot.get('/main.js');
+        await hot.quiet();
+        expect(await hot.css()).not.toMatch(/color:\s*orange/);
+      } finally {
+        await hot.close();
+      }
+    });
+
     // Nothing asks for the module after the last edit, so no request can correct the rules.
     test('keeps the rules of the newest edit when an older server request ends last', async () => {
       const hot = await startHotServer(
@@ -1437,7 +1501,7 @@ const styles = stylex.create({ s: { color: '${color}' } });
         await wait(100);
         await hot.edit('main.js', styled('blue'));
         await oldRequest;
-        await hot.quiet();
+        await hot.forgetReplacedRules();
 
         expect(await hot.css()).toMatch(/color:\s*blue/);
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
@@ -1550,6 +1614,7 @@ const styles = stylex.create({ s: { color: '${color}' } });
         expect(await hot.css()).toMatch(/color:\s*blue/);
 
         await hot.edit('main.js', plain('one'));
+        await hot.get('/main.js');
         await hot.quiet();
         expect(await hot.css()).not.toMatch(/color/);
       } finally {
@@ -1572,7 +1637,7 @@ const styles = stylex.create({ s: { color: '${color}' } });
           await wait(100);
           await hot.edit('main.js', styled('blue'));
           await wait(600);
-          await hot.quiet();
+          await hot.forgetReplacedRules();
 
           expect(await hot.css()).toMatch(/color:\s*blue/);
           expect(await hot.css()).not.toMatch(/color:\s*orange/);

@@ -11,6 +11,7 @@ import type {
   EnvironmentModuleNode,
   HmrContext,
   ModuleNode,
+  Plugin,
   Rollup,
   UpdatePayload,
   ViteDevServer,
@@ -51,6 +52,8 @@ interface DevModuleRecord {
   readonly styledIn: string | undefined;
   /** Only the server compiled the module. Known for Vite 4 and 5 only. */
   readonly isServerOnly: boolean;
+  /** The browser got the module after the server started. */
+  isInBrowser: boolean;
   /** The last error of the module in the log. */
   loggedError?: string | undefined;
 }
@@ -216,6 +219,21 @@ export function stopIfOnlyForRules(id: string): void {
 }
 
 /**
+ * Calls `onCompile` for each module that all plugins compiled for the browser. It must be the
+ * last plugin: a compile can still stop after StyleX, for example at a wrong import.
+ */
+export function createCompileObserver(onCompile: ViteDevSheet['noteBrowserCompile']): Plugin {
+  return {
+    name: 'unplugin-stylex-rs:compile-observer',
+    transform(_code, id, hostOptions) {
+      if (environmentOf(this, hostOptions) === 'client') onCompile(this, id, hostOptions);
+
+      return null;
+    },
+  };
+}
+
+/**
  * Gets the new rules of the modules of an edited file, in each environment that
  * uses them. It runs the plugins before StyleX too, because StyleX cannot read some
  * raw files, for example a file with compile-time macros.
@@ -284,6 +302,8 @@ export interface ViteDevSheet {
     hasStyleX: boolean,
     hostOptions: unknown
   ) => boolean;
+  /** Notes that all plugins compiled a module for the browser, with no error. */
+  readonly noteBrowserCompile: (context: object, id: string, hostOptions: unknown) => void;
   /** Notes that a stylesheet with the marker takes the rules at this moment. */
   readonly noteStylesheetRules: (id: string) => void;
   /** Notes that a page has a stylesheet with the marker behind a `<link>`. */
@@ -548,7 +568,12 @@ export default function createViteDevSheet({
     const nextRules = moduleRules?.length ? moduleRules : undefined;
 
     if (isDeepStrictEqual(rules[id], nextRules)) return;
-    if (currentServer) replacedRules.keep(rules[id] ?? []);
+
+    if (currentServer) {
+      replacedRules.keep(id, rules[id] ?? []);
+      // No browser will ask for the new code, so there is nothing to wait for.
+      if (!devModules.get(id)?.isInBrowser) replacedRules.release(id);
+    }
 
     if (nextRules) {
       rules[id] = nextRules;
@@ -623,11 +648,22 @@ export default function createViteDevSheet({
     devModules.set(id, {
       styledIn: isStyled ? environment : isOwner ? undefined : previous?.styledIn,
       isServerOnly: !currentServer.environments && (previous?.isServerOnly ?? true) && isServer,
+      isInBrowser: previous?.isInBrowser ?? false,
       // A module with no StyleX has no error, so the next one is news.
       loggedError: isStyled || !isOwner ? previous?.loggedError : undefined,
     });
 
     return isOwner;
+  }
+
+  // A compile of the hook does not come here, because the browser does not get it.
+  function noteBrowserCompile(context: object, id: string, hostOptions: unknown): void {
+    const record = devModules.get(id);
+
+    if (!record || isOlderThanHook(compileKeyOf(context, id, hostOptions))) return;
+
+    record.isInBrowser = true;
+    replacedRules.release(id);
   }
 
   // Runs one compile at a time for each file. After the last edit the file is
@@ -680,6 +716,8 @@ export default function createViteDevSheet({
 
       devModules.delete(id);
       recordRules(id, undefined);
+      // Also the rules of an edit before this. A deleted module has no next compile.
+      replacedRules.release(id);
     }
   }
 
@@ -820,6 +858,7 @@ export default function createViteDevSheet({
     forgetError,
     handleHotUpdate,
     logError,
+    noteBrowserCompile,
     noteCompile,
     noteLoad,
     noteLinkedStylesheet(id) {

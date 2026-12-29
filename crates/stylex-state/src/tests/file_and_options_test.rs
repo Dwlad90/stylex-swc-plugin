@@ -211,10 +211,10 @@ fn haste_names_a_variable_file_by_its_own_name() {
 /// relative path to be relative to.
 #[test]
 fn a_module_with_no_file_resolves_no_import() {
-  let state = state_for(FileName::Anon, common_js(None, None));
+  let mut state = state_for(FileName::Anon, common_js(None, None));
 
   assert!(matches!(
-    state.import_path_resolver("./vars.stylex.js", &mut FxHashMap::default()),
+    state.resolve_import_path("./vars.stylex.js"),
     ImportPathResolution::Unresolved
   ));
 }
@@ -223,12 +223,12 @@ fn a_module_with_no_file_resolves_no_import() {
 /// alone, because nothing in it can name a variable.
 #[test]
 fn an_import_that_names_no_variable_file_is_left_alone() {
-  let state = state_for(real("/repo/src/app.js"), common_js(None, None));
+  let mut state = state_for(real("/repo/src/app.js"), common_js(None, None));
 
   for import in ["react", "./helpers", "./styles.css"] {
     assert!(
       matches!(
-        state.import_path_resolver(import, &mut FxHashMap::default()),
+        state.resolve_import_path(import),
         ImportPathResolution::Unresolved
       ),
       "`{}` was resolved",
@@ -242,15 +242,15 @@ fn an_import_that_names_no_variable_file_is_left_alone() {
 /// it.
 #[test]
 fn haste_gives_an_import_the_importing_file_s_extension() {
-  let state = state_for(real("/repo/src/app.tsx"), haste(None));
+  let mut state = state_for(real("/repo/src/app.tsx"), haste(None));
 
   assert!(matches!(
-    state.import_path_resolver("vars.stylex", &mut FxHashMap::default()),
+    state.resolve_import_path("vars.stylex"),
     ImportPathResolution::Resolved { path } if path == "vars.stylex.tsx"
   ));
 
   assert!(matches!(
-    state.import_path_resolver("vars.stylex.js", &mut FxHashMap::default()),
+    state.resolve_import_path("vars.stylex.js"),
     ImportPathResolution::Resolved { path } if path == "vars.stylex.js"
   ));
 }
@@ -259,10 +259,10 @@ fn haste_gives_an_import_the_importing_file_s_extension() {
 /// import is left as written.
 #[test]
 fn haste_leaves_an_import_alone_when_there_is_no_extension_to_give() {
-  let state = state_for(real("/repo/src/app"), haste(None));
+  let mut state = state_for(real("/repo/src/app"), haste(None));
 
   assert!(matches!(
-    state.import_path_resolver("vars.stylex", &mut FxHashMap::default()),
+    state.resolve_import_path("vars.stylex"),
     ImportPathResolution::Resolved { path } if path == "vars.stylex"
   ));
 }
@@ -271,13 +271,13 @@ fn haste_leaves_an_import_alone_when_there_is_no_extension_to_give() {
 /// stopping the build: the file may be written by another tool.
 #[test]
 fn an_import_that_is_not_on_disk_is_left_unresolved() {
-  let state = state_for(
+  let mut state = state_for(
     real(&fixture("package_json_with_name/app.js").to_string_lossy()),
     common_js(None, None),
   );
 
   assert!(matches!(
-    state.import_path_resolver("./missing.stylex.js", &mut FxHashMap::default()),
+    state.resolve_import_path("./missing.stylex.js"),
     ImportPathResolution::Unresolved
   ));
 }
@@ -490,13 +490,13 @@ fn a_file_name_does_not_depend_on_a_scope() {
 /// the same CSS variable in both.
 #[test]
 fn common_js_resolves_an_import_to_the_name_the_file_is_hashed_under() {
-  let state = state_for(
+  let mut state = state_for(
     real(&fixture("package_json_with_name/app.js").to_string_lossy()),
     common_js(None, None),
   );
 
   assert!(matches!(
-    state.import_path_resolver("./vars.stylex.js", &mut FxHashMap::default()),
+    state.resolve_import_path("./vars.stylex.js"),
     ImportPathResolution::Resolved { path }
       if path == "package_json_with_name:vars.stylex.js"
   ));
@@ -560,13 +560,13 @@ fn an_import_source_is_searched_once_for_each_module() {
 /// while no logger admits the level.
 #[test]
 fn common_js_writes_the_name_it_resolved_an_import_to() {
-  let state = state_for(
+  let mut state = state_for(
     real(&fixture("package_json_with_name/app.js").to_string_lossy()),
     common_js(None, None),
   );
 
   let messages = logged_at(Level::Debug, || {
-    state.import_path_resolver("./vars.stylex.js", &mut FxHashMap::default())
+    state.resolve_import_path("./vars.stylex.js")
   });
 
   assert!(
@@ -582,14 +582,14 @@ fn common_js_writes_the_name_it_resolved_an_import_to() {
 /// was written: the import, and the error behind it.
 #[test]
 fn common_js_writes_why_an_import_stayed_unresolved() {
-  let state = state_for(
+  let mut state = state_for(
     real(&fixture("package_json_with_name/app.js").to_string_lossy()),
     common_js(None, None),
   );
   let mut resolution = None;
 
   let messages = logged_at(Level::Debug, || {
-    resolution = Some(state.import_path_resolver("./missing.stylex.js", &mut FxHashMap::default()));
+    resolution = Some(state.resolve_import_path("./missing.stylex.js"));
   });
 
   assert!(matches!(resolution, Some(ImportPathResolution::Unresolved)));
@@ -605,13 +605,13 @@ fn common_js_writes_why_an_import_stayed_unresolved() {
 /// what keeps the resolver's cost off every other build.
 #[test]
 fn an_import_resolution_writes_nothing_at_a_higher_level() {
-  let state = state_for(
+  let mut state = state_for(
     real(&fixture("package_json_with_name/app.js").to_string_lossy()),
     common_js(None, None),
   );
 
   let messages = logged_at(Level::Warn, || {
-    state.import_path_resolver("./vars.stylex.js", &mut FxHashMap::default())
+    state.resolve_import_path("./vars.stylex.js")
   });
 
   assert!(messages.is_empty());
@@ -622,7 +622,7 @@ fn an_import_resolution_writes_nothing_at_a_higher_level() {
 #[test]
 #[should_panic(expected = "This module resolution strategy is not yet supported.")]
 fn cross_file_parsing_is_refused() {
-  let state = state_for(
+  let mut state = state_for(
     real("/repo/src/app.js"),
     CheckModuleResolution::CrossFileParsing {
       root_dir: None,
@@ -630,7 +630,7 @@ fn cross_file_parsing_is_refused() {
     },
   );
 
-  state.import_path_resolver("./vars.stylex.js", &mut FxHashMap::default());
+  state.resolve_import_path("./vars.stylex.js");
 }
 
 /// A project that spells the variable-file extension as nothing marks every
@@ -743,20 +743,20 @@ fn an_import_from_a_file_outside_every_package_is_resolved() {
     (root.to_str(), "src/vars.stylex.js"),
     (None, "_unknown_path_:vars.stylex.js"),
   ] {
-    let state = state_for(
+    let mut state = state_for(
       real(&root.join("src/app.js").to_string_lossy()),
       common_js(root_dir, None),
     );
 
     for import in ["./vars.stylex", "./vars.stylex.js", "../src/vars.stylex"] {
-      match state.import_path_resolver(import, &mut FxHashMap::default()) {
+      match state.resolve_import_path(import) {
         ImportPathResolution::Resolved { path } => assert_eq!(path, expected),
         ImportPathResolution::Unresolved => panic!("`{import}` was not resolved"),
       }
     }
 
     assert!(matches!(
-      state.import_path_resolver("./other.stylex.js", &mut FxHashMap::default()),
+      state.resolve_import_path("./other.stylex.js"),
       ImportPathResolution::Unresolved
     ));
   }

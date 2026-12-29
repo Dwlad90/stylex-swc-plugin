@@ -7,7 +7,7 @@ use stylex_macros::stylex_unimplemented;
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
 use stylex_path_resolver::{
-  package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json},
+  package_json::{PackageJsonExtended, find_closest_package_json, get_package_json},
   resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
@@ -536,7 +536,9 @@ pub(crate) struct CacheState {
   /// What each import of variables resolved to, by its source. A module can read many names
   /// of one file, and each search reads the disk.
   import_paths: FxHashMap<String, ImportPathResolution>,
-  /// The manifests that these searches read.
+  /// The manifests that these searches read. Only [`StateManager::resolve_import_path`] uses
+  /// them. A caller that names the module itself brings its own map, because it can have the
+  /// state for reading only.
   package_json_seen: FxHashMap<String, PackageJsonExtended>,
   default_marker_values: Option<Rc<FlatCompiledStyles>>,
   /// The function maps the `keyframes`, `positionTry` and `viewTransitionClass`
@@ -2088,10 +2090,12 @@ impl StateManager {
     // The search starts at the folder that holds the path, not at the path.
     // A directory, such as the working directory, is then read as an entry of
     // its parent, so its own package.json is not found.
-    let folder = find_closest_package_json_folder(Path::new(filepath).parent()?)?;
-    let (package_json, _) = get_package_json(&folder, package_json_seen);
+    let package_json_path = find_closest_package_json(Path::new(filepath).parent()?)?;
+    let package_json = get_package_json(&package_json_path, package_json_seen);
 
-    Some((package_json.name, folder.to_string_lossy().into_owned()))
+    package_json_path
+      .parent()
+      .map(|folder| (package_json.name, folder.to_string_lossy().into_owned()))
   }
   pub(crate) fn get_canonical_file_path(
     &self,
@@ -2132,14 +2136,15 @@ impl StateManager {
     format!("_unknown_path_:{}", file_name)
   }
 
-  /// The answer of [`Self::import_path_resolver`], which is found one time for each source.
+  /// The path that the names of the imported variables are made from. It is found one time for
+  /// each source.
   pub fn resolve_import_path(&mut self, import_path: &str) -> ImportPathResolution {
     if let Some(resolution) = self.cache.import_paths.get(import_path) {
       return resolution.clone();
     }
 
     let mut package_json_seen = std::mem::take(&mut self.cache.package_json_seen);
-    let resolution = self.import_path_resolver(import_path, &mut package_json_seen);
+    let resolution = self.find_import_path(import_path, &mut package_json_seen);
 
     self.cache.package_json_seen = package_json_seen;
     self
@@ -2150,7 +2155,8 @@ impl StateManager {
     resolution
   }
 
-  pub fn import_path_resolver(
+  /// Finds the answer of [`Self::resolve_import_path`] on the disk.
+  fn find_import_path(
     &self,
     import_path: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,

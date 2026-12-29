@@ -1,92 +1,54 @@
 use indexmap::IndexSet;
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
-use std::{default::Default, env, fs::read_to_string};
+use serde::Deserialize;
+use std::{
+  fs::read_to_string,
+  path::{Path, PathBuf},
+};
 use stylex_macros::stylex_panic;
-
-use package_json::PackageJsonManager;
-use std::path::{Path, PathBuf};
 
 use crate::file_system::find_closest_path;
 
-#[derive(Serialize, Deserialize, Debug, Default, Clone)]
-#[serde(rename_all = "camelCase")]
+/// The fields of a package.json that the compiler reads. The other ones can have any type.
+#[derive(Deserialize, Debug, Default, Clone)]
 pub struct PackageJsonExtended {
-  #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub main: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub module: Option<String>,
 }
 
+/// Reads a package.json file, or gives the answer that `package_json_seen` has for it.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn get_package_json(
-  path: &Path,
+  file: &Path,
   package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> (PackageJsonExtended, PackageJsonManager) {
-  let (package_json_path, manager) = get_package_json_path(path);
+) -> PackageJsonExtended {
+  let file_path = file.to_string_lossy();
 
-  match package_json_path {
-    Some(file) => {
-      let file_path_string = file.display().to_string();
-      let file_path = file_path_string.as_str();
-      let data = package_json_seen.get(file_path).cloned().or_else(|| {
-        let data = read_to_string(file_path);
-
-        data.ok().map(|package_json_raw| {
-          let json = serde_json::from_str::<PackageJsonExtended>(package_json_raw.as_str())
-            .unwrap_or_else(|error| {
-              stylex_panic!(
-                "Failed to parse `{}` file. Error: {}.\n\nPossible reasons:\n\
-                  - The JSON structure might be incorrect.\n\
-                  - There might be a syntax error in the JSON.\n\
-                  - Ensure all required fields are present and correctly formatted.",
-                file_path_string,
-                error
-              );
-            });
-
-          package_json_seen.insert(file_path.to_string(), json.clone());
-          json
-        })
-      });
-
-      match data {
-        Some(json) => (json, manager),
-        None => stylex_panic!(
-          "Failed to read package.json file: {}/{}",
-          env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "<unknown>".into()),
-          file.display()
-        ),
-      }
-    },
-    None => {
-      stylex_panic!("No package.json found for path: {:?}", path.display());
-    },
+  if let Some(package_json) = package_json_seen.get(file_path.as_ref()) {
+    return package_json.clone();
   }
-}
 
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub(crate) fn get_package_json_path(path: &Path) -> (Option<PathBuf>, PackageJsonManager) {
-  let mut manager = PackageJsonManager::new();
+  let Ok(text) = read_to_string(file) else {
+    stylex_panic!("Failed to read package.json file: {}", file_path);
+  };
+  let package_json = match serde_json::from_str::<PackageJsonExtended>(&text) {
+    Ok(package_json) => package_json,
+    Err(error) => stylex_panic!(
+      "Failed to parse `{}` file. Error: {}.\n\nPossible reasons:\n\
+        - The JSON structure might be incorrect.\n\
+        - There might be a syntax error in the JSON.\n\
+        - Ensure all required fields are present and correctly formatted.",
+      file_path,
+      error
+    ),
+  };
 
-  match manager.locate_closest_from(path) {
-    Ok(file) => (Option::Some(file), manager),
-    Err(error) => {
-      stylex_panic!("Error: {}, path: {}", error, path.display());
-    },
-  }
+  package_json_seen.insert(file_path.into_owned(), package_json.clone());
+
+  package_json
 }
 
 pub fn find_closest_package_json(path: &Path) -> Option<PathBuf> {
   find_closest_path(path, "package.json")
-}
-
-pub fn find_closest_package_json_folder(path: &Path) -> Option<PathBuf> {
-  find_closest_package_json(path).and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
 pub fn find_closest_node_modules(path: &Path) -> Option<PathBuf> {

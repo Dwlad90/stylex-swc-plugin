@@ -1,4 +1,4 @@
-/** Adds the check for missing styles to a build with the carrier setup. */
+/** Tells the user which styles the pages do not have, in a build and in dev. */
 
 import path from 'node:path';
 
@@ -99,6 +99,18 @@ function reportMissingStyles(
   }
 
   console.warn(message);
+}
+
+/** Gives a warning in `next dev` if no page that the user opens has the stylesheet. */
+export function warnWithoutSheet(
+  stateDir: string,
+  { carrierCss }: Pick<SheetOptions, 'carrierCss'>
+): void {
+  loadCarrierSetup().watchForSheet(stateDir, () => {
+    console.warn(
+      `${PLUGIN_NAME}: No compiled page has the StyleX stylesheet. If you opened a page, its styles do not show. ${howToImport({ carrierCss })}`
+    );
+  });
 }
 
 type AfterCompile = NonNullable<CompilerConfig['runAfterProductionCompile']>;

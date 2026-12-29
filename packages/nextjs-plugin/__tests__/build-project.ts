@@ -58,6 +58,8 @@ export interface DevServer {
   /** The path of the project. It exists only during `inspect`. */
   projectDir: string;
   address: string;
+  /** Gives the text that the server wrote to stderr so far. */
+  warningsOf: () => string;
 }
 
 /** Writes the files into a project. A text file replaces the file that exists. */
@@ -177,13 +179,20 @@ async function withServer<T>(
   cwd: string,
   command: readonly string[],
   environment: BuildEnvironment,
-  inspect: (address: string) => Promise<T>
+  inspect: (address: string, warningsOf: () => string) => Promise<T>
 ): Promise<T> {
   const server = spawn(process.execPath, command, {
     cwd,
     env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', NO_COLOR: '1', ...environment },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let warnings = '';
+
+  server.stderr.on('data', (text: Buffer) => {
+    warnings += text.toString();
+    process.stderr.write(text);
+  });
+
   const lines = createInterface({ input: server.stdout });
 
   try {
@@ -204,7 +213,7 @@ async function withServer<T>(
     // The server stops when nobody reads its messages and the pipe is full.
     server.stdout.resume();
 
-    return await inspect(address);
+    return await inspect(address, () => warnings);
   } finally {
     // The files of the project are deleted next, so the server must be gone.
     if (server.exitCode === null && server.signalCode === null) {
@@ -288,7 +297,7 @@ export const withDevProject = <T>(
           nextServer('dev', ...flagOf(bundler)),
           // Vitest sets the value `test`, which Next.js does not expect.
           { NODE_ENV: 'development', ...environment },
-          address => inspect({ projectDir, address })
+          (address, warningsOf) => inspect({ projectDir, address, warningsOf })
         ),
       () => buildIn(projectDir)
     )

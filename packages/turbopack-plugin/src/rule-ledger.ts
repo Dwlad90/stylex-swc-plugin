@@ -312,23 +312,30 @@ function readLedgerEntry(file: string): SavedEntry | undefined {
   return entry;
 }
 
-/** Reads all entries. Read the change stamp before, so that no later change is lost. */
-export function readEntries(stateDir: string): SavedEntry[] {
-  const directory = ledgerDirectory(stateDir);
-  let names: string[];
-
+/** The entries on the disk. If there is no directory, no module with styles is compiled yet. */
+function entryNamesIn(directory: string): string[] {
   try {
-    names = readdirSync(directory);
+    return readdirSync(directory).filter(isEntryName);
   } catch (error) {
     if (hasErrorCode(error, 'ENOENT')) {
-      // No module with styles is compiled yet.
       return [];
     }
 
     throw error;
   }
+}
 
-  const files = new Set(names.filter(isEntryName).map(name => path.join(directory, name)));
+/** When a loader last wrote or removed an entry. A ledger with no entry has no time. */
+export function lastEntryTimeOf(stateDir: string): number | undefined {
+  const directory = ledgerDirectory(stateDir);
+
+  return entryNamesIn(directory).length === 0 ? undefined : fileStateOf(directory)?.changeTime;
+}
+
+/** Reads all entries. Read the change stamp before, so that no later change is lost. */
+export function readEntries(stateDir: string): SavedEntry[] {
+  const directory = ledgerDirectory(stateDir);
+  const files = new Set(entryNamesIn(directory).map(name => path.join(directory, name)));
 
   for (const file of cachedEntries.keys()) {
     if (!files.has(file)) {

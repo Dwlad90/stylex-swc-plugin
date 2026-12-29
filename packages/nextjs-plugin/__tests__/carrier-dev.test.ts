@@ -11,13 +11,14 @@ import {
   statSync,
 } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 
 import { describe, expect, test } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
 import { assertBuilt, developProject, withDevProject, writeFiles } from './build-project';
 import type { DevServer, ProjectFiles } from './build-project';
-import { BASE, PAGES_APP, emittedCss, marksIn, styled } from './carrier-project';
+import { BASE, LAYOUT, PAGES_APP, emittedCss, marksIn, styled } from './carrier-project';
 import { LOG_ENVIRONMENT, compilerRuns, logFileOf, takeLogOf, threadsOf } from './compile-log';
 import { DEV_TEST_TIMEOUT, cssOf, pageOf, waitFor, waitForMarks } from './served-styles';
 
@@ -253,6 +254,40 @@ describe.concurrent('the carrier setup in next dev', () => {
         writeFiles(server.projectDir, deleted);
         await waitForMarks(server, [2, 10]);
         expect(await cssOf(server)).toContain('.own-content');
+      });
+    },
+    DEV_TEST_TIMEOUT
+  );
+
+  test(
+    'gives one warning if no module imports the stylesheet, and none after the correction',
+    async () => {
+      const files: ProjectFiles = {
+        ...APP,
+        'app/layout.js': LAYOUT.replace("import './carrier.css';", ''),
+      };
+
+      await withDevProject('carrier', files, async (projectDir, develop) => {
+        const warning =
+          /No compiled page has the StyleX stylesheet.*carrier\.css in your root layout/g;
+
+        await develop(async server => {
+          await pageOf(server);
+          await waitFor('warning', () => {
+            expect(server.warningsOf()).toMatch(warning);
+          });
+
+          writeFiles(projectDir, { 'app/layout.js': LAYOUT });
+          await waitForMarks(server, [1, 2, 3]);
+          expect(server.warningsOf().match(warning)).toHaveLength(1);
+        });
+
+        // More than the time of two checks.
+        await develop(async server => {
+          await waitForMarks(server, [1, 2, 3]);
+          await wait(25_000);
+          expect(server.warningsOf()).not.toMatch(warning);
+        });
       });
     },
     DEV_TEST_TIMEOUT

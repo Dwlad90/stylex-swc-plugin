@@ -134,6 +134,12 @@ cannot read a manifest: a new version of Next.js must not stop a correct build.
 A module whose file is deleted is not missing, but its entry in the memo stays.
 _Avoid_: coverage, lost rules, unreachable modules
 
+**Sheet mark**:
+A file in the state directory of dev that shows that a loader made the
+stylesheet. If modules with styles are compiled and the file is absent, no module
+imports the carrier stylesheet, and the dev server gives a warning.
+_Avoid_: sheet record, flag
+
 **Import lists**:
 The imports of each module that has no rules for the stylesheet, because it has
 no StyleX or `exclude` skips it. The rules graph goes through these modules. The

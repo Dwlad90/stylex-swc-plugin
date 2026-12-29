@@ -19,7 +19,7 @@ import type {
   TurbopackRuleConfigItem,
 } from 'next/dist/server/config-shared';
 
-import { checkStylesAfterCompile } from './missing-styles';
+import { checkStylesAfterCompile, warnWithoutSheet } from './missing-styles';
 import {
   assertCarrierSetup,
   assertNoLostValues,
@@ -163,6 +163,11 @@ function withCarrierSetup(
     nextConfig,
     phase
   );
+
+  if (moduleLoader.transport === 'ledger') {
+    warnWithoutSheet(moduleLoader.stateDir, pluginOptions);
+  }
+
   const moduleRule: TurbopackRuleConfigItem = {
     // Turbopack reads the pattern in its own process, so a module that the
     // loader would only return costs no message to a loader process.

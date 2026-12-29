@@ -97,7 +97,8 @@ function is async, wait for its result first:
 
 In `next dev`, the stylesheet has the styles of the modules that are compiled so
 far. The plugin then keeps files in the directory `.stylexswc` of your project,
-which Git ignores.
+which Git ignores. If no module imports the stylesheet, you get a warning 10 to
+20 seconds after the last compile.
 
 The [carrier
 example](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/apps/nextjs-turbopack-carrier-example)
@@ -378,7 +379,7 @@ not find these cases:
 
 | Limit                                                                                                                                                                 | What to do                                                                                            |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| There is no message if no module imports the carrier stylesheet.                                                                                                      | Run `next build`, which gives an error for this.                                                      |
+| There is no warning if you remove the import of the carrier stylesheet later.                                                                                         | Run `next build`, which gives an error for this.                                                      |
 | A new class can show for a moment before its rule.                                                                                                                    | There is no remedy.                                                                                   |
 | Next.js sometimes keeps the old version of a page after an edit, if the system is busy. The page then has a class with no rule.                                       | Save the file again. If this occurs frequently, set `experimental.turbopackServerFastRefresh: false`. |
 | With the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                             | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`.    |

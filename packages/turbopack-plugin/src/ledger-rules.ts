@@ -25,6 +25,7 @@ import { projectDirOf, readEntries, recoverLostLedger } from './rule-ledger';
 import type { LedgerEntry, SavedEntry } from './rule-ledger';
 import { countSearches, createRunCounts, writeRunSummary } from './run-summary';
 import type { RunCounts } from './run-summary';
+import { noteSheet } from './sheet-watch';
 import type { LedgerLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
@@ -381,6 +382,8 @@ export async function rulesOfLedger(
   loader: LedgerContext,
   loaderOptions: LedgerLoaderOptions
 ): Promise<Array<readonly StyleXRule[]>> {
+  noteSheet(loaderOptions.stateDir);
+
   const startedAt = performance.now();
   const counts = createRunCounts();
   let changed: string[] = [];

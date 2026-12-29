@@ -32,7 +32,6 @@ import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
 import {
   cacheResolves,
   canRead,
-  createDiskLookups,
   importResolveOptions,
   resolveImports,
   tokenFilesOf,
@@ -111,13 +110,13 @@ function hasImportOf(source: string, specifier: string): boolean {
 
 /** Compiles a module for its rules and its imports. */
 async function compile(
-  { loaderOptions, importLists, whenFree, shared }: Run,
+  { loaderOptions, importLists, whenFree, counts }: Run,
   loader: Context,
   source: string
 ): Promise<Compiled> {
   if (shouldProcessSource(source, compilerOptionsOf(loaderOptions))) {
     const result = await whenFree(() =>
-      compileModule(loader, loaderOptions, source, undefined, shared)
+      compileModule(loader, loaderOptions, source, undefined, counts)
     );
 
     // The list is absent if `include` or `exclude` skips the file.
@@ -205,9 +204,7 @@ async function followImports(
 
     if (isFollowed(loader.resourcePath, { specifier, file }, run)) {
       files.push(
-        ...(isTokenImport(specifier, compilerOptions)
-          ? tokenFilesOf(specifier, file, run.shared.lookups)
-          : [file])
+        ...(isTokenImport(specifier, compilerOptions) ? tokenFilesOf(specifier, file) : [file])
       );
       continue;
     }
@@ -371,9 +368,8 @@ async function visitAll(run: Run, roots: readonly string[]): Promise<VisitedGrap
     // A module that still imports a deleted file gives the error.
     const present = changed.filter(isFile);
 
-    // The edit can also be a new token file, or a new name of a package.
-    run.shared.lookups.packages.clear();
-    run.shared.lookups.tokenFiles.clear();
+    // The edit can also be a new name of a package.
+    run.lookups.clear();
     replacedRules.push(...present.flatMap(file => modules.get(file)?.rules ?? []));
 
     for (const file of changed) {
@@ -459,13 +455,12 @@ export async function rulesOfGraph(
 
   const startedAt = performance.now();
   const counts = createRunCounts();
-  const lookups = createDiskLookups();
   const run: Run = {
     loader: withoutRepeats(loader, counts),
     loaderOptions,
     followedPackages: new Set(followedPackages),
-    shared: { counts, lookups },
-    lookups: lookups.packages,
+    counts,
+    lookups: new Map(),
     importLists: openImportLists(loaderOptions),
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
     versions: new Map(),

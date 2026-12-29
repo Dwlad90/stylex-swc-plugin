@@ -57,7 +57,7 @@ arrives together with the JavaScript, and with one open route a style edit takes
 is not faster: 164 ms and 162 ms. These are medians of 3 runs on Next.js 16.5.3.
 
 **An index of the rules graph for warm builds.** Rejected. The carrier loader
-needs about 1.8 s of a 3.6 s warm build with 5,000 modules, but an index that is
+needs about 1.2 s of a 3.5 s warm build with 5,000 modules, but an index that is
 wrong one time loses styles with no message. Each search must also go to
 Turbopack, or it does not run the loader again when a file moves.
 

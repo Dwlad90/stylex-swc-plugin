@@ -9,7 +9,6 @@ import type { StyleXRule } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { compileOtherFile } from './compile-module';
-import type { SharedRun } from './compile-module';
 import {
   MAX_REPEATS,
   changedFilesOf,
@@ -21,7 +20,7 @@ import type { FileVersions } from './file-state';
 import { hashOf } from './generated-files';
 import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
 import type { WhenFree } from './limit-concurrency';
-import { cacheResolves, canRead, createDiskLookups } from './resolve-imports';
+import { cacheResolves, canRead } from './resolve-imports';
 import { projectDirOf, readEntries, recoverLostLedger } from './rule-ledger';
 import type { LedgerEntry, SavedEntry } from './rule-ledger';
 import { countSearches, createRunCounts, writeRunSummary } from './run-summary';
@@ -43,7 +42,7 @@ export type LedgerContext = Pick<
 interface Run {
   readonly loader: LedgerContext;
   readonly loaderOptions: LedgerLoaderOptions;
-  readonly shared: SharedRun;
+  readonly counts: RunCounts;
 }
 
 /** What a module gives to the stylesheet now. */
@@ -120,7 +119,7 @@ const withSharedSearches = (loader: LedgerContext, counts: RunCounts): LedgerCon
 
 /** Compiles a file, or gives `undefined` if it does not exist or has no StyleX. */
 async function compileStyles(
-  { loader, loaderOptions, shared }: Run,
+  { loader, loaderOptions, counts }: Run,
   file: string,
   source: string | undefined
 ): Promise<ModuleStyles | undefined> {
@@ -133,7 +132,7 @@ async function compileStyles(
     loaderOptions,
     file,
     source,
-    shared
+    counts
   );
 
   return { rules: metadata.stylex, tokenFiles };
@@ -393,7 +392,7 @@ export async function rulesOfLedger(
     const read = await readRules({
       loader: withSharedSearches(loader, counts),
       loaderOptions,
-      shared: { counts, lookups: createDiskLookups() },
+      counts,
     });
 
     ({ rulesByFile } = read);

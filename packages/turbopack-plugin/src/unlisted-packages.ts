@@ -7,10 +7,10 @@ import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 
 import { compileOtherFile } from './compile-module';
-import type { SharedRun } from './compile-module';
 import type { WhenFree } from './limit-concurrency';
 import { namedPackageOf, packageNameIn } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
+import type { RunCounts } from './run-summary';
 import type { GraphLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
@@ -19,7 +19,7 @@ export interface PackageCheck {
   readonly loader: Parameters<typeof compileOtherFile>[0];
   readonly loaderOptions: GraphLoaderOptions;
   readonly whenFree: WhenFree;
-  readonly shared: SharedRun;
+  readonly counts: RunCounts;
   /** Whether each file has styles. Many modules can import one file. */
   readonly hasStylesByFile: Map<string, Promise<boolean>>;
 }
@@ -29,7 +29,7 @@ export interface PackageCheck {
  * file too, and the compile memo gives both the same result.
  */
 async function findStyles(
-  { loader, loaderOptions, whenFree, shared }: PackageCheck,
+  { loader, loaderOptions, whenFree, counts }: PackageCheck,
   file: string
 ): Promise<boolean> {
   try {
@@ -40,7 +40,7 @@ async function findStyles(
     }
 
     const { metadata } = await whenFree(() =>
-      compileOtherFile(loader, loaderOptions, file, source, shared)
+      compileOtherFile(loader, loaderOptions, file, source, counts)
     );
 
     return metadata.stylex.length > 0;

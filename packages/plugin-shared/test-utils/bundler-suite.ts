@@ -148,6 +148,79 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
     });
   });
 
+  describe(`${name}: rules with the same name`, () => {
+    test('keeps the rules of one file that the build reads two times', async () => {
+      const project = createProject({
+        'entry.js': [
+          "import 'stylex-carrier.css';",
+          "import { box as first } from './box?color=red';",
+          "import { box as second } from './box?color=blue';",
+          'console.log(first(), second());',
+        ].join('\n'),
+        'box.js': styledModule('box', "color: 'COLOR'"),
+        // Another tool can also make two modules of one file, as for a component of Vue.
+        'color-loader.cjs': `
+          module.exports = function (source) {
+            const color = new URLSearchParams(this.resourceQuery).get('color');
+
+            return source.replace('COLOR', color);
+          };
+        `,
+      });
+      const { css } = await project.build({
+        plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS, loaderOrder: 'last' }),
+        otherRules: [{ test: /box\.js$/, use: [path.join(project.root, 'color-loader.cjs')] }],
+      });
+
+      expect(css).toContain('color:red');
+      expect(css).toContain('color:blue');
+    });
+
+    test('gives the same sheet for each order of two versions of a package', async () => {
+      const versionOf = (width: string) => ({
+        'package.json': JSON.stringify({ name: 'sizes' }),
+        'sizes.stylex.const.js': `
+          import * as stylex from '@stylexjs/stylex';
+
+          export const sizes = stylex.defineConsts({ wide: '${width}' });
+        `,
+        'box.js': `
+          import * as stylex from '@stylexjs/stylex';
+          import { sizes } from './sizes.stylex.const';
+
+          const styles = stylex.create({ root: { width: sizes.wide } });
+
+          export const box = () => stylex.props(styles.root);
+        `,
+      });
+      const inDirectory = (directory: string, files: Record<string, string>) =>
+        Object.fromEntries(
+          Object.entries(files).map(([file, content]) => [`${directory}/${file}`, content])
+        );
+      const importing = (...directories: string[]) =>
+        [
+          "import 'stylex-carrier.css';",
+          ...directories.map(
+            directory => `import { box as ${directory} } from './${directory}/box';`
+          ),
+          `console.log(${directories.map(directory => `${directory}()`).join(', ')});`,
+        ].join('\n');
+      const project = createProject({
+        ...inDirectory('one', versionOf('1px')),
+        ...inDirectory('two', versionOf('2px')),
+        'one-two.js': importing('one', 'two'),
+        'two-one.js': importing('two', 'one'),
+      });
+      const sheetOf = async (entry: string) =>
+        (await project.build({ entry, plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS }) }))
+          .css;
+      const sheet = await sheetOf('./one-two.js');
+
+      expect(sheet).toMatch(/width:[12]px/);
+      expect(await sheetOf('./two-one.js')).toBe(sheet);
+    });
+  });
+
   describe(`${name}: one plugin instance in two configs`, () => {
     test('keeps the rules of each config apart', async () => {
       const project = createProject({

@@ -15,6 +15,7 @@ describeBundler('webpack', {
       cache: cacheDirectory ? { type: 'filesystem', cacheDirectory, buildDependencies: {} } : false,
       module: {
         rules: [
+          ...config.module.rules,
           { test: /\.css$/, use: [MiniCssExtractPlugin.loader, require.resolve('css-loader')] },
         ],
       },

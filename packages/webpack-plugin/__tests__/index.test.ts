@@ -7,7 +7,8 @@ import webpack from 'webpack';
 
 import StyleXPlugin, { STYLEX_CHUNK_NAME } from '../src';
 
-type FinishModulesCallback = (_modules: Iterable<{ buildInfo?: Record<string, unknown> }>) => void;
+type MockModule = { identifier: () => string; buildInfo?: Record<string, unknown> };
+type FinishModulesCallback = (_modules: Iterable<MockModule>) => void;
 type LoaderCallback = (
   _loaderContext: unknown,
   _module: { resource: string; loaders: unknown[] }
@@ -115,8 +116,7 @@ function createMockCompiler() {
     compilation,
     assets,
     warnings,
-    runFinishModules: (modules: Iterable<{ buildInfo?: Record<string, unknown> }>) =>
-      finishModulesCallback?.(modules),
+    runFinishModules: (modules: Iterable<MockModule>) => finishModulesCallback?.(modules),
     runProcessAssets: () => processAssetsCallback?.(assets),
     /** Gives the loaders that the plugin adds to one module. */
     loadersOf: (resource: string) => {
@@ -142,8 +142,9 @@ describe('@stylexswc/webpack-plugin', () => {
     plugin.apply(compiler as unknown as webpack.Compiler);
 
     runFinishModules([
-      { buildInfo: {} },
+      { identifier: () => 'src/plain.ts', buildInfo: {} },
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: {
             resourcePath: 'src/button.tsx',
@@ -177,7 +178,7 @@ describe('@stylexswc/webpack-plugin', () => {
 
     plugin.apply(compiler as unknown as webpack.Compiler);
 
-    runFinishModules([{ buildInfo: {} }]);
+    runFinishModules([{ identifier: () => 'src/plain.ts', buildInfo: {} }]);
     await runProcessAssets();
 
     expect(transformCss).not.toHaveBeenCalled();
@@ -195,6 +196,7 @@ describe('@stylexswc/webpack-plugin', () => {
 
     runFinishModules([
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
@@ -212,6 +214,7 @@ describe('@stylexswc/webpack-plugin', () => {
     const stylexRules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
     const buildInfoModules = [
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
@@ -255,6 +258,7 @@ describe('@stylexswc/webpack-plugin', () => {
     new StyleXPlugin({ extractCSS: false }).apply(disabled.compiler as unknown as webpack.Compiler);
     disabled.runFinishModules([
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
@@ -283,12 +287,13 @@ describe('@stylexswc/webpack-plugin', () => {
     plugin.apply(compiler as unknown as webpack.Compiler);
     runFinishModules([
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
       },
     ]);
-    runFinishModules([{ buildInfo: {} }]);
+    runFinishModules([{ identifier: () => 'src/plain.ts', buildInfo: {} }]);
     await runProcessAssets();
 
     expect(assets['stylex.css']?.source().toString()).toBe('/* carrier placeholder */');

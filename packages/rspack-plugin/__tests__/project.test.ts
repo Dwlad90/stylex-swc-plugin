@@ -16,6 +16,7 @@ describeBundler('Rspack', {
         : false,
       module: {
         rules: [
+          ...config.module.rules,
           { test: /\.css$/, use: [CssExtractRspackPlugin.loader, require.resolve('css-loader')] },
         ],
       },

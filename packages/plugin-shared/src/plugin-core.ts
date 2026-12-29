@@ -47,12 +47,12 @@ function readVersion(manifest: string): string {
 const packageVersion = readVersion('../package.json');
 const compilerVersion = readVersion('@stylexswc/rs-compiler/package.json');
 
-type ModuleWithBuildInfo = {
-  buildInfo?: Record<string, unknown> | undefined;
-};
-
 type ModuleWithIdentifier = {
   identifier(): string;
+};
+
+type ModuleWithBuildInfo = ModuleWithIdentifier & {
+  buildInfo?: Record<string, unknown> | undefined;
 };
 
 type ChunkLike = {
@@ -315,6 +315,9 @@ export class StyleXPluginCore {
    * `module.buildInfo`, which webpack persists in its filesystem cache, so
    * cached rebuilds (where the loader doesn't re-run) still surface rules
    * here. Call from `compilation.hooks.finishModules`.
+   *
+   * The key is the identifier and not the path: one file can give more than one
+   * module, for example with different queries.
    */
   collectFromBuildInfo(modules: Iterable<ModuleWithBuildInfo>): void {
     const recollected: StyleXRulesMap = new Map();
@@ -331,14 +334,10 @@ export class StyleXPluginCore {
       if (
         typeof stylexBuildInfo === 'object' &&
         stylexBuildInfo != null &&
-        'resourcePath' in stylexBuildInfo &&
         'stylexRules' in stylexBuildInfo &&
-        typeof stylexBuildInfo.resourcePath === 'string'
+        Array.isArray(stylexBuildInfo.stylexRules)
       ) {
-        recollected.set(
-          stylexBuildInfo.resourcePath,
-          stylexBuildInfo.stylexRules as readonly StyleXRule[]
-        );
+        recollected.set(mod.identifier(), stylexBuildInfo.stylexRules as StyleXRule[]);
       }
     }
 
@@ -385,8 +384,13 @@ export class StyleXPluginCore {
       return null;
     }
 
-    // Take styles for the modules that were included in the last compilation.
-    return buildStylesheet(this.stylexRules.values(), this.transformedOptions);
+    // Two versions of a package can give one constant two values, and the last one is in
+    // the sheet. The order of the modules is not the same in each build, so sort them.
+    const rulesPerModule = Array.from(this.stylexRules)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([, rules]) => rules);
+
+    return buildStylesheet(rulesPerModule, this.transformedOptions);
   }
 
   /**

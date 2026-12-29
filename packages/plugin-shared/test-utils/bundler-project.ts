@@ -14,7 +14,15 @@ export interface ProjectConfig {
   output: { path: string; filename: string };
   optimization: { concatenateModules: boolean; minimize: false; splitChunks: { chunks: 'all' } };
   resolve: { alias: Record<string, string> };
+  module: { rules: ProjectRule[] };
   plugins: ProjectPlugin[];
+}
+
+/** A rule of a test. The rule for the stylesheets comes from the bundler. */
+export interface ProjectRule {
+  test: RegExp;
+  enforce?: 'pre' | 'post';
+  use: string[];
 }
 
 /** A small plugin of a test, which works on both bundlers. */
@@ -108,6 +116,7 @@ export interface BuildOptions<Plugin> {
   /** Rspack does not tell which parts of a joined module it compiled. */
   concatenateModules?: boolean;
   otherPlugins?: ProjectPlugin[];
+  otherRules?: ProjectRule[];
 }
 
 function builtModulesOf(modules: StatsModule[]): string[] {
@@ -206,6 +215,7 @@ export class BundlerProject<Plugin> {
     cacheDirectory,
     concatenateModules = mode !== 'development',
     otherPlugins = [],
+    otherRules = [],
   }: BuildOptions<Plugin>): { compiler: ProjectCompiler; output: string } {
     this.outputs += 1;
 
@@ -225,6 +235,7 @@ export class BundlerProject<Plugin> {
             '@stylexjs/stylex': this.bundler.stylexPath,
           },
         },
+        module: { rules: otherRules },
         plugins: otherPlugins,
       },
       plugin,

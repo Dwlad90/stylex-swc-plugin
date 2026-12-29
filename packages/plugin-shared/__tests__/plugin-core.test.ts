@@ -3,6 +3,7 @@ import path from 'path';
 import { processStylexRules } from '@stylexswc/rs-compiler';
 import type { StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
 import { describe, expect, test, vi } from 'vitest';
+import webpack from 'webpack';
 
 import { StyleXPluginCore, VIRTUAL_ENTRYPOINT_CSS_PATTERN } from '../src';
 import type { CacheGroupOptions, StyleXPluginOption } from '../src';
@@ -270,11 +271,17 @@ describe('StyleXPluginCore work for each rebuild', () => {
   async function finalize(core: StyleXPluginCore, asset = 'stylex.css') {
     const added: string[] = [];
 
-    await core.finalizeStylexAsset({
+    await core.emitSheet<webpack.sources.Source>({
+      compiler: { context: CONTEXT, webpack },
+      compilation: {
+        namedChunks: { get: () => ({ files: [asset] }) },
+        warnings: [],
+        updateAsset: (_name, update) =>
+          added.push(update(new webpack.sources.RawSource('')).source().toString().trim()),
+      },
       assets: { [asset]: {} },
       chunkName: DEFAULT_CHUNK_NAME,
-      getNamedChunk: () => ({ files: [asset] }),
-      appendCssToAsset: (_name, css) => added.push(css.toString()),
+      packageName: PACKAGE_NAME,
     });
 
     return added.join('');
@@ -284,19 +291,34 @@ describe('StyleXPluginCore work for each rebuild', () => {
     const parse = vi.spyOn(JSON, 'parse');
     const core = createCore();
 
-    core.replaceFromChunkModuleIdentifiers(modules);
-    core.replaceFromChunkModuleIdentifiers(modules);
+    core.collectFromIdentifiers(modules);
+    core.collectFromIdentifiers(modules);
 
     expect(parse).toHaveBeenCalledOnce();
     expect(core.getStyleXCSS()).toBe('.x1abcd{color:red}');
     parse.mockRestore();
   });
 
+  test('reads only the identifiers of dummy imports with good rules', () => {
+    const core = createCore();
+
+    core.collectFromIdentifiers([
+      ...modules,
+      { identifier: () => 'css|/dist/stylex.css|0' },
+      { identifier: () => 'css|/app/global.css|0' },
+      { identifier: () => 'css|/dist/stylex-virtual.css|0' },
+      { identifier: () => 'css|/dist/stylex-virtual.css?from=b.js|0' },
+      { identifier: () => 'css|/dist/stylex-virtual.css?from=c.js&stylex=%5B%22cut|0' },
+    ]);
+
+    expect(core.getStyleXCSS()).toBe('.x1abcd{color:red}');
+  });
+
   test('calls transformCss again only for a new sheet or a new asset name', async () => {
     const transformCss = vi.fn(async (css: string) => `${css}/* done */`);
     const core = createCore({ transformCss });
 
-    core.replaceFromChunkModuleIdentifiers(modules);
+    core.collectFromIdentifiers(modules);
 
     expect(await finalize(core)).toBe('.x1abcd{color:red}/* done */');
     expect(await finalize(core)).toBe('.x1abcd{color:red}/* done */');
@@ -319,7 +341,7 @@ describe('StyleXPluginCore work for each rebuild', () => {
       .mockImplementation(css => css);
     const core = createCore({ transformCss });
 
-    core.replaceFromChunkModuleIdentifiers(modules);
+    core.collectFromIdentifiers(modules);
 
     await expect(finalize(core)).rejects.toThrow('from PostCSS');
     expect(await finalize(core)).toBe('.x1abcd{color:red}');

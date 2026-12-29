@@ -2,7 +2,6 @@ import path from 'path';
 
 import { sources } from '@rspack/core';
 import type { Compiler, RuleSetLoaderWithOptions, RuleSetRule } from '@rspack/core';
-import { parseStylexRulesFromIdentifier } from '@stylexswc/plugin-shared';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -375,17 +374,5 @@ describe('@stylexswc/rspack-plugin', () => {
     expect(isIncludedByList(inNodeModules('my-design-system', 'tokens.js'))).toBe(true);
     expect(isIncludedByList(inNodeModules('my-design-system-extra', 'tokens.js'))).toBe(false);
     expect(isIncludedByList(inNodeModules('other-lib', 'tokens.js'))).toBe(false);
-  });
-
-  test('parses StyleX rules from `|`-segmented css module identifiers', () => {
-    const rules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
-
-    expect(parseStylexRulesFromIdentifier(dummyImportIdentifier(rules, 'app/layout.tsx'))).toEqual(
-      rules
-    );
-    expect(parseStylexRulesFromIdentifier('css|/repo/app/global.css|used-exports')).toBeNull();
-    expect(
-      parseStylexRulesFromIdentifier('css|/repo/dist/stylex-virtual.css?from=app/layout.tsx')
-    ).toBeNull();
   });
 });

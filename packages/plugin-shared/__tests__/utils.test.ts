@@ -1,17 +1,11 @@
 import path from 'path';
 
 import { SourceMaps } from '@stylexswc/rs-compiler';
-import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { describe, expect, test } from 'vitest';
 
 import { generateStyleXOutput } from '../src/compile';
 import { DEFAULT_STYLEX_PACKAGES, VIRTUAL_CSS_PATTERN } from '../src/constants';
-import {
-  buildVirtualCssPattern,
-  isAllowlistedPackage,
-  parseStylexRulesFromIdentifier,
-  shouldProcessFile,
-} from '../src/utils';
+import { buildVirtualCssPattern, isAllowlistedPackage, shouldProcessFile } from '../src/utils';
 
 describe('shouldProcessFile', () => {
   const project = path.join(path.sep, 'project');
@@ -76,31 +70,6 @@ describe('buildVirtualCssPattern', () => {
     expect(pattern.test('/repo/webpack-plugin/dist/stylex.css')).toBe(false);
     // regex metacharacters in the path are escaped
     expect(pattern.test('/project/src/styles/myXcarrierXcss')).toBe(false);
-  });
-});
-
-describe('parseStylexRulesFromIdentifier', () => {
-  test('parses StyleX rules from `|`-segmented css module identifiers', () => {
-    const rules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
-    const query = new URLSearchParams({
-      from: 'app/layout.tsx',
-      stylex: JSON.stringify(rules),
-    });
-    const identifier = `css|/repo/node_modules/@stylexswc/plugin-shared/dist/stylex-virtual.css?${query.toString()}|used-exports`;
-
-    expect(parseStylexRulesFromIdentifier(identifier)).toEqual(rules);
-    expect(parseStylexRulesFromIdentifier('css|/repo/app/global.css|used-exports')).toBeNull();
-    expect(
-      parseStylexRulesFromIdentifier('css|/repo/dist/stylex-virtual.css?from=app/layout.tsx')
-    ).toBeNull();
-  });
-
-  test('ignores the carrier stylesheet', () => {
-    expect(
-      parseStylexRulesFromIdentifier(
-        'css|/repo/node_modules/@stylexswc/plugin-shared/dist/stylex.css|used-exports'
-      )
-    ).toBeNull();
   });
 });
 

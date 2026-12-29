@@ -105,8 +105,7 @@ export default class StyleXPlugin {
 
     const chunkHashMeta = Buffer.from(core.buildChunkHashMeta(PACKAGE_NAME));
 
-    const { Compilation, sources: rspackSources } = compiler.webpack;
-    const { ConcatSource, RawSource } = rspackSources;
+    const { Compilation } = compiler.webpack;
 
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, compilation => {
       // Plugin options change the generated CSS without any module changing;
@@ -122,7 +121,7 @@ export default class StyleXPlugin {
       // All modules are read, as in the webpack plugin, and not only those of
       // the StyleX chunk.
       compilation.hooks.finishModules.tap(PLUGIN_NAME, modules => {
-        core.replaceFromChunkModuleIdentifiers(modules);
+        core.collectFromIdentifiers(modules);
         core.publishNextjsRegistry(compiler.context, compiler.name);
       });
 
@@ -131,31 +130,8 @@ export default class StyleXPlugin {
           name: PLUGIN_NAME,
           stage: Compilation.PROCESS_ASSETS_STAGE_PRE_PROCESS,
         },
-        async assets => {
-          core.mergeNextjsRegistry(compiler.context, compiler.name);
-
-          await core.finalizeStylexAsset({
-            assets,
-            chunkName,
-            compilerName: compiler.name,
-            carrierHint: core.carrierCss
-              ? `import '${core.carrierCss}'`
-              : `import '${PACKAGE_NAME}/stylex.css'`,
-            getNamedChunk: name => compilation.namedChunks.get(name),
-            appendCssToAsset: (name, css) =>
-              compilation.updateAsset(
-                name,
-                source => new ConcatSource(source, '\n', new RawSource(css)),
-                { minimized: false }
-              ),
-            // compilation warnings surface in stats and the dev overlay,
-            // unlike the infrastructure logger
-            warn: message =>
-              compilation.warnings.push(
-                new compiler.webpack.WebpackError(`${PACKAGE_NAME}: ${message}`)
-              ),
-          });
-        }
+        assets =>
+          core.emitSheet({ compiler, compilation, assets, chunkName, packageName: PACKAGE_NAME })
       );
     });
   }

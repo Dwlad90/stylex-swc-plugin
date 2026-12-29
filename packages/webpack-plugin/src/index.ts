@@ -59,8 +59,7 @@ export default class StyleXPlugin {
       });
     });
 
-    const { Compilation, NormalModule, sources } = compiler.webpack;
-    const { ConcatSource, RawSource } = sources;
+    const { Compilation, NormalModule } = compiler.webpack;
 
     compiler.hooks.make.tap(PLUGIN_NAME, compilation => {
       compilation.valueCacheVersions.set(LOADER_HASH_KEY, loaderHash);
@@ -129,31 +128,8 @@ export default class StyleXPlugin {
           name: PLUGIN_NAME,
           stage: Compilation.PROCESS_ASSETS_STAGE_PRE_PROCESS,
         },
-        async assets => {
-          core.mergeNextjsRegistry(compiler.context, compiler.name);
-
-          await core.finalizeStylexAsset({
-            assets,
-            chunkName,
-            compilerName: compiler.name,
-            carrierHint: core.carrierCss
-              ? `import '${core.carrierCss}'`
-              : `import '${PACKAGE_NAME}/stylex.css'`,
-            getNamedChunk: name => compilation.namedChunks.get(name),
-            appendCssToAsset: (name, css) =>
-              compilation.updateAsset(
-                name,
-                source => new ConcatSource(source, '\n', new RawSource(css)),
-                { minimized: false }
-              ),
-            // compilation warnings surface in stats and the dev overlay,
-            // unlike the infrastructure logger
-            warn: message =>
-              compilation.warnings.push(
-                new compiler.webpack.WebpackError(`${PACKAGE_NAME}: ${message}`)
-              ),
-          });
-        }
+        assets =>
+          core.emitSheet({ compiler, compilation, assets, chunkName, packageName: PACKAGE_NAME })
       );
     });
   }

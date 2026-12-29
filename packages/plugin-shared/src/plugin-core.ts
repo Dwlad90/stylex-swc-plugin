@@ -64,6 +64,29 @@ type ChunkLike = {
   files: Iterable<string>;
 };
 
+/** The parts of a webpack or Rspack compiler that the last step of a build uses. */
+type CompilerLike<Source> = {
+  context: string;
+  name?: string | undefined;
+  webpack: {
+    WebpackError: new (_message: string) => Error;
+    sources: {
+      ConcatSource: new (..._items: Array<string | Source>) => Source;
+      RawSource: new (_css: string | Buffer) => Source;
+    };
+  };
+};
+
+type CompilationLike<Source> = {
+  namedChunks: { get(_name: string): ChunkLike | null | undefined };
+  warnings: { push(_warning: Error): unknown };
+  updateAsset(
+    _name: string,
+    _update: (_source: Source) => Source,
+    _info: { minimized: boolean }
+  ): void;
+};
+
 /**
  * Bundler-agnostic core of the StyleX webpack/rspack plugins: option
  * normalization, rule bookkeeping (both transports), the Next.js
@@ -360,7 +383,7 @@ export class StyleXPluginCore {
    * of a query never change, so only a new query is parsed. Two modules have the
    * same query: the one of the loaders, and the one of the extracted CSS.
    */
-  replaceFromChunkModuleIdentifiers(modules: Iterable<ModuleWithIdentifier>): void {
+  collectFromIdentifiers(modules: Iterable<ModuleWithIdentifier>): void {
     const recollected: StyleXRulesMap = new Map();
 
     for (const mod of modules) {
@@ -428,10 +451,10 @@ export class StyleXPluginCore {
    * there is no CSS asset to receive them, so they would vanish from the
    * output without a trace.
    */
-  private buildMissingCarrierWarning(chunkName: string, carrierHint?: string): string {
+  private buildMissingCarrierWarning(chunkName: string, carrier: string): string {
     return [
       `StyleX rules were extracted from ${this.stylexRules.size} module(s), but no "${chunkName}" CSS asset was emitted to receive them — the styles will be MISSING from the output.`,
-      `Make sure the carrier stylesheet is imported once at your app entrypoint${carrierHint ? ` (${carrierHint})` : ''} and that a css rule (css-loader + extract plugin) covers it.`,
+      `Make sure the carrier stylesheet is imported once at your app entrypoint (import '${carrier}') and that a css rule (css-loader + extract plugin) covers it.`,
     ].join(' ');
   }
 
@@ -448,80 +471,74 @@ export class StyleXPluginCore {
   }
 
   /**
-   * Generates the final stylesheet and APPENDS it to the carrier chunk's CSS
-   * asset. Appending (matching 0.17.x's ConcatSource behavior) is load-bearing:
-   * a widened cacheGroup (no `test`) funnels foreign CSS modules — css-modules,
-   * plain css imports — into the same chunk, and their content lives in this
-   * asset. Replacing would silently delete them from the build output. The
-   * carrier and dummy modules contribute only comments, so appending cannot
-   * duplicate StyleX rules. Callbacks keep this structural so both webpack's
-   * and rspack's `Compilation` satisfy it without type gymnastics.
+   * Merges the rules of the other Next.js compilers, makes the stylesheet, and appends it to
+   * the CSS asset of the StyleX chunk. Call from `compilation.hooks.processAssets`.
+   *
+   * It must append. A `cacheGroup` with no `test` puts other CSS into the same chunk, and that
+   * CSS is in this asset. The carrier and the dummy modules have only comments, so no StyleX
+   * rule is there two times.
    */
-  async finalizeStylexAsset({
+  async emitSheet<Source>({
+    compiler,
+    compilation,
     assets,
-    getNamedChunk,
-    appendCssToAsset,
     chunkName,
-    compilerName,
-    carrierHint,
-    warn,
+    packageName,
   }: {
+    compiler: CompilerLike<Source>;
+    compilation: CompilationLike<Source>;
     assets: Record<string, unknown>;
-    getNamedChunk: (_name: string) => ChunkLike | null | undefined;
-    /** MUST append the css to the asset's existing content, never replace it */
-    appendCssToAsset: (_name: string, _css: string | Buffer) => void;
     chunkName: string;
-    /** `compiler.name`; gates the missing-carrier warning in Next.js builds */
-    compilerName?: string;
-    /** import specifier suggested in the missing-carrier warning */
-    carrierHint?: string;
-    warn?: (_message: string) => void;
+    packageName: string;
   }): Promise<void> {
-    const stylexChunk = getNamedChunk(chunkName);
-    const expectsCssAsset =
-      this.loaderOption.extractCSS !== false &&
-      this.stylexRules.size > 0 &&
-      this.isEmittingCompiler(compilerName);
+    const { WebpackError, sources } = compiler.webpack;
+    // A warning of the compilation is in the stats and in the dev overlay. One of the
+    // infrastructure logger is not.
+    const warn = (message: string): unknown =>
+      compilation.warnings.push(new WebpackError(`${packageName}: ${message}`));
 
-    if (stylexChunk == null) {
-      if (expectsCssAsset) {
-        warn?.(this.buildMissingCarrierWarning(chunkName, carrierHint));
-      }
+    this.mergeNextjsRegistry(compiler.context, compiler.name);
 
-      return;
-    }
-
-    // Let's find the css file that belongs to the stylex chunk
-    const stylexChunkFiles = new Set(stylexChunk.files);
-    const cssAssetNames = Object.keys(assets).filter(
-      assetName => stylexChunkFiles.has(assetName) && assetName.endsWith('.css')
+    const chunkFiles = new Set(compilation.namedChunks.get(chunkName)?.files);
+    const [cssAsset, ...otherCssAssets] = Object.keys(assets).filter(
+      name => chunkFiles.has(name) && name.endsWith('.css')
     );
 
-    if (cssAssetNames.length === 0) {
+    if (cssAsset === undefined) {
+      const expectsCssAsset =
+        this.loaderOption.extractCSS !== false &&
+        this.stylexRules.size > 0 &&
+        this.isEmittingCompiler(compiler.name);
+
       if (expectsCssAsset) {
-        warn?.(this.buildMissingCarrierWarning(chunkName, carrierHint));
+        warn(
+          this.buildMissingCarrierWarning(chunkName, this.carrierCss || `${packageName}/stylex.css`)
+        );
       }
 
       return;
     }
-    if (cssAssetNames.length > 1) {
-      warn?.(
+
+    if (otherCssAssets.length > 0) {
+      warn(
         'Multiple CSS assets found for the stylex chunk. This should not happen. Please report this issue.'
       );
     }
 
-    const cssAsset = cssAssetNames[0];
-    const stylexCSS = this.getStyleXCSS();
+    const stylexCss = this.getStyleXCSS();
 
-    if (stylexCSS == null || cssAsset == null) {
+    if (stylexCss === null) {
       return;
     }
 
-    const finalCss = await this.transformSheet(stylexCSS, cssAsset);
+    // Only the StyleX CSS goes through `transformCss`. It comes after the other CSS of the
+    // asset, so it wins in the cascade.
+    const css = await this.transformSheet(stylexCss, cssAsset);
 
-    // `transformCss` runs on the generated StyleX CSS only (0.17.x parity);
-    // foreign CSS already in the asset is preserved untouched below it, so
-    // the appended StyleX rules keep the highest cascade precedence.
-    appendCssToAsset(cssAsset, finalCss);
+    compilation.updateAsset(
+      cssAsset,
+      source => new sources.ConcatSource(source, '\n', new sources.RawSource(css)),
+      { minimized: false }
+    );
   }
 }

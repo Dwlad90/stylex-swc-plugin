@@ -100,19 +100,12 @@ function readSerializedFrom(text: string): string | undefined {
 /** Search texts already read, keyed by the specifier they came from. */
 const importSourceTexts = new Map<string, string>();
 
-/** The text to search a module for, given one specifier. */
-function importSourceText(importSource: string): string {
-  return memoized(importSourceTexts, importSource, readImportSourceText);
-}
-
 /**
- * Reads one specifier into the text to search a module for.
- *
- * This costs a parse when the specifier arrived as JSON text, which is why the
- * answer is kept.
+ * The text to search a module for, given one specifier. The answer is kept, because a
+ * specifier that arrived as JSON text costs a parse.
  */
-function readImportSourceText(importSource: string): string {
-  return readSerializedFrom(importSource) ?? importSource.trim();
+function importSourceText(importSource: string): string {
+  return memoized(importSourceTexts, importSource, text => readSerializedFrom(text) ?? text.trim());
 }
 
 /** The two options that can give the import sources. The scan does not know which one did. */
@@ -140,9 +133,7 @@ function importSourcesOf({
  * The texts to search a module for, given one import source.
  *
  * A missing or blank name gives no text. It would otherwise match every module
- * and turn one misconfigured entry into a full-project compile. The webpack and
- * Turbopack loaders used to search the module for the text `undefined` when an
- * import source left `as` out, which had the same effect on a smaller scale.
+ * and turn one misconfigured entry into a full-project compile.
  *
  * Each text is trimmed, because a padded specifier names the same module.
  */
@@ -158,14 +149,17 @@ function searchTexts(importSource: ModuleImportSource): string[] {
       ? [importSourceText(importSource)]
       : [importSource.as, importSource.from];
 
-  return names.flatMap(name => (typeof name === 'string' && name.trim()) || []);
+  return names
+    .filter(name => typeof name === 'string')
+    .map(name => name.trim())
+    .filter(name => name !== '');
 }
 
 /**
  * Patterns already built, keyed by prop name.
  *
- * A build can run two plugins with two different names, which is why this
- * keeps an entry for each rather than only the last.
+ * A build can run two plugins with two different names, so this keeps an entry
+ * for each.
  */
 const sxPropPatterns = new Map<string, RegExp>();
 
@@ -272,9 +266,7 @@ function searchableSxPropName(sxPropName: SxPropNameOption | undefined): string 
  * The webpack-family plugins and the Turbopack loader take import sources in
  * two options: `stylexImports`, and `rsOptions.importSources`, which wins. The
  * compiler reads only the second. Hand the result to both the scan and the
- * compiler: when the scan read `stylexImports` apart from the compiler
- * options, the two disagreed, and a module the compiler recognises was
- * skipped.
+ * compiler, so that the scan does not skip a module that the compiler recognises.
  *
  * @param rsOptions the compiler options, as the user configured them
  * @param stylexImports the `stylexImports` plugin option

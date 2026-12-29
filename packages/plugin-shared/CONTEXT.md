@@ -19,10 +19,10 @@ _Avoid_: virtual css, output css, bundle, entrypoint
 **Rule transport**:
 How a compiler's rules reach the plugin core, and the two hosts differ. Webpack
 carries them on `buildInfo` under a reserved key, which survives webpack's
-filesystem cache when the loader does not re-run. Rspack cannot persist
-`buildInfo` across the native boundary, so it uses the dummy import's resource
-query and re-collects from module identifiers. Every webpack/Rspack asymmetry
-here follows from this. Turbopack does not use the plugin core. Its two
+filesystem cache when the loader does not re-run. Rspack before 1.4.0 does not
+keep `buildInfo`, and no version keeps an `Infinity` in it, so there the rules
+are in the resource query of the dummy import, and the plugin reads them from
+the module identifiers. Turbopack does not use the plugin core. Its two
 transports, `graph` and `ledger`, are in the
 [turbopack-plugin glossary](../turbopack-plugin/CONTEXT.md).
 _Avoid_: rules map, cache, store
@@ -85,8 +85,9 @@ _Avoid_: filter, matcher, include, import check
 
 **Selection pattern**:
 The answer of the module selection scan as one regular expression, for a bundler
-that selects modules in its own process. Only Turbopack does so, through the
-`content` condition of a rule. The scan and the pattern are made from the same
+that selects modules in its own process. Turbopack does so through the `content`
+condition of a rule, and Rspack 2.3 and later through the `codeFilter` of a
+loader. The scan and the pattern are made from the same
 parts and must give the same answer: a module that only the pattern drops gets
 no styles, with no message. The pattern has no lookaround and no back reference,
 because Turbopack reads such a pattern with a slow engine. The two forms differ

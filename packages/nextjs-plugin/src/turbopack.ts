@@ -41,6 +41,7 @@ import {
   addStyleXLoader,
   placeStyleXRule,
 } from './turbopack-rules';
+import { noteTurbopackEntry } from './used-entries';
 
 export type { StyleXPostcssSetupOptions, StyleXTurbopackOptions } from './turbopack-options';
 
@@ -258,6 +259,8 @@ function withStyleX(
 function withStyleX(
   pluginOptions?: StyleXTurbopackOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {
+  noteTurbopackEntry();
+
   const options = pluginOptions ?? {};
   const {
     cssExtraction = 'postcss',

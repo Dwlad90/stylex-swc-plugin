@@ -188,7 +188,9 @@ uses this setup.
    ```
 
 2. Next.js 16 uses Turbopack by default, so add the flag `--webpack` to the
-   commands. Next.js 15 uses webpack by default and does not know this flag.
+   commands. Next.js 15 uses webpack by default and does not know this flag. In
+   a custom server, use `next({ webpack: true })`. The plugin gives a warning if
+   Turbopack compiles the project.
 
    ```json
    {
@@ -572,7 +574,9 @@ not get the value. Call the function in your config, and give its result to
 - Optional
 - Description: Changes the finished CSS, for example with PostCSS. The plugin
   adds the CSS after all loaders, so a loader cannot do this. Your PostCSS
-  config already runs before this function.
+  config already runs before this function. In `next dev`, the plugin calls this
+  function again only if the StyleX CSS changed, and not if a file that the
+  function reads changed.
 
 #### `stylexPackages`
 
@@ -607,12 +611,13 @@ not get the value. Call the function in your config, and give its result to
 - Default: not set
 - Applies to: Rspack only
 - Description: Whether the server compilers keep the persistent cache of Rspack.
-  With a `proxy.ts` or `middleware.ts` file, this cache makes a build very slow:
-  see [the FAQ](#my-rspack-build-hangs-when-i-add-a-proxyts). If the option is not
+  With a `proxy.ts` or `middleware.ts` file, this cache makes a build with
+  Next.js 16.1 or 16.2 very slow: see
+  [the FAQ](#my-rspack-build-hangs-when-i-add-a-proxyts). If the option is not
   set, the plugin turns off the cache for the server compilers of a **production
-  build** when it finds such a file in the project root or in `src/`, and says so
-  in a warning. `next dev` keeps its cache, which saves about 200 ms on the first
-  compile of a route. `true` keeps the setting of Next.js. `false` always turns
+  build** with these versions when it finds such a file in the project root or in
+  `src/`, and says so in a warning. `next dev` keeps its cache, which saves about
+  200 ms on the first compile of a route. `true` keeps the setting of Next.js. `false` always turns
   off the cache, also in dev. The client compiler always keeps its cache.
 - Note: the plugin also keeps the cache if your own `webpack()` function sets it.
   `rspackServerPersistentCache: false` is stronger than that function.
@@ -825,7 +830,7 @@ cases. The `/rspack` export extracts them only with one of these solutions.
 
 ### My Rspack build hangs when I add a `proxy.ts`
 
-This is an issue of Next.js 16 with `next-rspack`, not a StyleX one: Next.js
+This is an issue of Next.js 16.1 and 16.2 with `next-rspack`, not a StyleX one: Next.js
 turns on the persistent cache of Rspack for every compiler. With a proxy or
 middleware file, that cache spends minutes in the native file system code of
 Rspack. It occurs with no StyleX plugin too, it grows with the size of the
@@ -833,7 +838,7 @@ workspace and not of the app, and a warm build is slower than a cold one. In the
 example app, the server compile went from 1.6 s to 27 s cold and 50 s warm. In a
 large monorepo, the build does not seem to end.
 
-The `/rspack` export finds the file, and turns off the cache for the server
+With these versions, the `/rspack` export finds the file, and turns off the cache for the server
 compilers of a production build. This gives the original build time and the same
 CSS. `next dev` does not have the problem: with the cache, it starts in about 240
 ms and compiles the proxy file in about 310 ms. The option

@@ -6,8 +6,8 @@ import path from 'node:path';
 import type { NextConfig } from 'next/dist/server/config-shared';
 import type webpack from 'webpack';
 
-import { isOwnWebpackFunction } from './own-webpack-function';
 import { PLUGIN_NAME } from './turbopack-options';
+import { isOwnWebpackFunction } from './used-entries';
 
 type WebpackFunction = NonNullable<NextConfig['webpack']>;
 

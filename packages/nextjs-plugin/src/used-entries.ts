@@ -1,8 +1,18 @@
-/** Remembers the `webpack` functions that the entry for webpack makes. */
+/** What the entries for webpack and Turbopack know about each other, when one config has both. */
 
 import type { NextConfig } from 'next/dist/server/config-shared';
 
 const ownFunctions = new WeakSet();
+
+let turbopackEntryIsUsed = false;
+
+/** Notes that the config uses the entry for Turbopack. */
+export function noteTurbopackEntry(): void {
+  turbopackEntryIsUsed = true;
+}
+
+/** Tells whether the config uses the entry for Turbopack, which then compiles StyleX there. */
+export const isTurbopackEntryUsed = (): boolean => turbopackEntryIsUsed;
 
 /**
  * Marks the `webpack` function of a config that the entry for webpack made. If the user has such a

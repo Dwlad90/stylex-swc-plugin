@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 
 import { describe, expect, test } from 'vitest';
 
@@ -102,16 +102,22 @@ describe('the default export under Turbopack', () => {
   );
 });
 
-/** Reads the config in a new process after `prepare`, and gives all that the process prints. */
-function outputOfConfig(prepare: string, environment: Record<string, string>): string {
-  const script = `${prepare}; require('../dist/index')()({}); console.log('config read');`;
+/** Runs the code in a new process, and gives all that the process prints. */
+function outputOf(code: string, environment: Record<string, string>): string {
+  const { stdout, stderr } = spawnSync(
+    process.execPath,
+    ['-e', `${code}; console.log('config read');`],
+    {
+      cwd: __dirname,
+      encoding: 'utf8',
+      env: { ...process.env, TURBOPACK: undefined, NEXT_RSPACK: undefined, ...environment },
+    }
+  );
 
-  return execFileSync('/bin/sh', ['-c', '"$0" -e "$1" 2>&1', process.execPath, script], {
-    cwd: __dirname,
-    encoding: 'utf8',
-    env: { ...process.env, TURBOPACK: undefined, NEXT_RSPACK: undefined, ...environment },
-  });
+  return stdout + stderr;
 }
+
+const READ_CONFIG = "require('../dist/index')()({})";
 
 // `next()` of a custom server sets the variable of Turbopack if it gets no bundler.
 test.each([
@@ -130,8 +136,23 @@ test.each([
     false,
   ],
 ])('%s: { %s }', (_name, options, environment, isWarning) => {
-  const output = outputOfConfig(`require('next')({ ${options} })`, environment);
+  const output = outputOf(`require('next')({ ${options} }); ${READ_CONFIG}`, environment);
 
   expect(output).toContain('config read');
   expect(output.includes(WARNING)).toBe(isWarning);
+});
+
+// Each bundler then uses its own entry.
+test.each([
+  ['the entry for Turbopack is the outermost one', 'turbopack({})(webpack({})({}))'],
+  ['the entry for webpack is the outermost one', 'webpack({})(turbopack({})({}))'],
+  ['the carrier setup', "turbopack({ cssExtraction: 'carrier' })(webpack({})({}))"],
+])('a config with both entries gives no warning: %s', (_name, config) => {
+  const output = outputOf(
+    `const webpack = require('../dist/index'); const turbopack = require('../dist/turbopack'); ${config}`,
+    { NODE_ENV: 'development', TURBOPACK: 'auto' }
+  );
+
+  expect(output).toContain('config read');
+  expect(output).not.toContain(WARNING);
 });

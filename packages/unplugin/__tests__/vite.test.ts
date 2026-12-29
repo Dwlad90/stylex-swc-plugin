@@ -79,11 +79,12 @@ const linkFixtureFiles: Record<string, string> = {
 
 // The fixtures differ in the host and in the name of the stylesheet only. All other
 // things that decide the injected href are the same.
-function linkFixturePlugins(dev: boolean, fileName = 'stylex.css'): PluginOption[] {
+function linkFixturePlugins(dev: boolean, options: UnpluginStylexRSOptions = {}): PluginOption[] {
   return [
     stylexRuntimeStub,
     stylexSwc({
-      fileName,
+      fileName: 'stylex.css',
+      ...options,
       rsOptions: { dev, unstable_moduleResolution: { type: 'commonJS' } },
     }),
   ];
@@ -124,7 +125,11 @@ async function buildIndexHtml(base: string, pages: string[] = []): Promise<Recor
 // The dev server is the one host where the injected href and the path the CSS
 // middleware answers on are allowed to differ, and it resolves `base` on its
 // own terms, so it needs its own fixture rather than the build one above.
-async function transformDevIndexHtml(base: string): Promise<string> {
+async function transformDevIndexHtml(
+  base: string,
+  options?: UnpluginStylexRSOptions,
+  config: InlineConfig = {}
+): Promise<string> {
   const root = await writeFixtureRoot('.stylex-vite-dev-base-', linkFixtureFiles);
 
   const server = await createServer({
@@ -132,9 +137,10 @@ async function transformDevIndexHtml(base: string): Promise<string> {
     configFile: false,
     logLevel: 'silent',
     optimizeDeps: { noDiscovery: true },
-    plugins: linkFixturePlugins(true),
+    plugins: linkFixturePlugins(true, options),
     root,
     server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    ...config,
   });
 
   try {
@@ -1031,6 +1037,17 @@ export const styles = stylex.create({
     );
   });
 
+  test.each<[string, UnpluginStylexRSOptions, InlineConfig]>([
+    // The server collects no rules then.
+    ['without extracted CSS', { extractCSS: false }, {}],
+    // It does not compile the script.
+    ['with a bundled dev server', {}, { experimental: { bundledDev: true } }],
+  ])('should inject no script in dev %s', async (_name, options, config) => {
+    const html = await transformDevIndexHtml('/', options, config);
+
+    expect(html).not.toContain('@stylexswc/page-report');
+  });
+
   // The server and its messages know one path, so each page must have the same one.
   test('should keep the name of the stylesheet in dev when the rules change', async () => {
     const root = await writeFixtureRoot('.stylex-vite-hashed-', linkFixtureFiles);
@@ -1038,7 +1055,7 @@ export const styles = stylex.create({
       configFile: false,
       logLevel: 'silent',
       optimizeDeps: { noDiscovery: true },
-      plugins: linkFixturePlugins(true, 'stylex.[hash].css'),
+      plugins: linkFixturePlugins(true, { fileName: 'stylex.[hash].css' }),
       root,
       server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
     });

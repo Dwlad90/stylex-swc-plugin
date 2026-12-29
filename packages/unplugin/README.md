@@ -601,6 +601,16 @@ On the first load of a page, a marker stylesheet waits for the modules of the
 page. Thus a plugin that asks for this stylesheet from its own `load` or
 `transform` hook must use `?inline` in the URL, or the two wait for each other.
 
+The dev server also adds a small script, `/@stylexswc/page-report`, to the HTML. A
+page that starts while the rules change, or that comes back after a step back,
+uses it to get the newest styles. These pages do not have the script, so you can
+have to load them again:
+
+- A page whose HTML does not go through `transformIndexHtml` of Vite, for example
+  from your own server.
+- A page of a bundled dev server (`experimental.bundledDev`). There, an edited
+  element can also lose its style for a moment if the stylesheet is slow.
+
 Older versions of Vite have these limits:
 
 - Before Vite 6.3, the browser does not wait for the stylesheet before it updates

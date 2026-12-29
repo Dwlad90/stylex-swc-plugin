@@ -994,17 +994,21 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       handleHotUpdate: devSheet.handleHotUpdate,
       transformIndexHtml: async (_html, ctx) => {
         const isDev = !!ctx.server;
-        // A bundled dev server does not compile the script of the report. This is not
-        // `bundledDevCss.enabled`, which is true only with a marker.
-        const reportTags =
-          isDev && !ctx.server?.environments?.client.config.isBundled
-            ? [
-                createPageReportTag(
-                  resolveStylesheetHref(viteResolvedBase, PAGE_REPORT_PATH),
-                  devSheet.notePage()
-                ),
-              ]
-            : [];
+        // Without extracted CSS, there are no rules to report. A bundled dev server does not
+        // compile the script of the report. This is not `bundledDevCss.enabled`, which is true
+        // only with a marker.
+        const hasReport =
+          isDev &&
+          normalizedOptions.extractCSS &&
+          !ctx.server?.environments?.client.config.isBundled;
+        const reportTags = hasReport
+          ? [
+              createPageReportTag(
+                resolveStylesheetHref(viteResolvedBase, PAGE_REPORT_PATH),
+                devSheet.notePage()
+              ),
+            ]
+          : [];
 
         // The CSS goes into the stylesheet with the marker, so the HTML gets no link.
         if (normalizedOptions.useCssPlaceholder) return reportTags;

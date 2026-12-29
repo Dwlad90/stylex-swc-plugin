@@ -92,8 +92,8 @@ function findPackage(
 }
 
 /** A text that changes when the package of a file changes its name or its place. */
-export function packageFingerprintOf(file: string): string {
-  const found = nearestPackageOf(file);
+export function packageFingerprintOf(file: string, lookups?: PackageLookups): string {
+  const found = nearestPackageOf(file, lookups);
 
   return found === undefined ? '' : JSON.stringify([found.directory, found.name]);
 }

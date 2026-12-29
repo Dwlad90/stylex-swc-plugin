@@ -265,6 +265,51 @@ describe('a file that changes after the graph read it', () => {
     expect(sheet).not.toContain(':red');
   });
 
+  // The compiler takes `t.stylex.js` before `t.stylex.ts`, and Turbopack finds the second one.
+  test.each([
+    ['adds', { 't.stylex.ts': 'red' }, { 't.stylex.js': 'blue' }, ':blue'],
+    ['deletes', { 't.stylex.ts': 'red', 't.stylex.js': 'blue' }, {}, ':red'],
+  ])('looks again for a token file that the user %s', async (_name, before, after, value) => {
+    const writeTokens = (colors: Record<string, string>): void => {
+      rmSync(path.join(directory, 't.stylex.js'), { force: true });
+
+      for (const [name, color] of Object.entries(colors)) {
+        writeFiles(directory, {
+          [name]: `import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: '${color}' });`,
+        });
+      }
+    };
+
+    writeTokens(before);
+
+    const { rules } = await collect(
+      {
+        'page.js': styled(1, ['./edited', './late']),
+        'edited.js': styled(2, ['./t.stylex']),
+        'late.js': styled(3, ['./last']),
+        'last.js': styled(4),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last') {
+            // The visits of the other files end first.
+            await wait(100);
+            writeTokens(after);
+            writeFiles(directory, { 'edited.js': styled(20, ['./t.stylex']) });
+          }
+
+          if (specifier === './t.stylex') {
+            return path.join(from, 't.stylex.ts');
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(buildStylesheet(rules, {})).toContain(value);
+  });
+
   test('gives its rules if it is absent for a short time', async () => {
     let hasChanged = false;
     const { marks } = await collect(

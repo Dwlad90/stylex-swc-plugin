@@ -6,6 +6,7 @@ import { memoized } from '@stylexswc/plugin-shared/memoized';
 import type { LoaderContext } from 'webpack';
 
 import { isFile } from './file-state';
+import type { PackageLookups } from './package-of';
 
 export interface ResolvedImport {
   readonly specifier: string;
@@ -90,6 +91,16 @@ export const COMPILER_EXTENSIONS = ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'
 type GetResolve = LoaderContext<unknown>['getResolve'];
 
 /**
+ * What the disk answered, for the time of one loader run. In a build, one loader asks about the
+ * same few packages and token files for thousands of modules.
+ */
+export interface DiskLookups {
+  readonly packages: PackageLookups;
+  /** The answers of `tokenFilesOf`. */
+  readonly tokenFiles: Map<string, string[]>;
+}
+
+/**
  * Keeps each answer of Turbopack, for the time of one loader run. The answer depends only
  * on the options, the directory and the specifier. Turbopack records the first search, so
  * it still runs the loader again when a file moves.
@@ -153,10 +164,16 @@ function compilerCandidatesOf(specifier: string, file: string): string[] {
  * of one more token file do no harm. Turbopack does not see this search. See
  * `watchTokenSearch`.
  */
-export function tokenFilesOf(specifier: string, file: string): string[] {
-  const compilerFile = compilerCandidatesOf(specifier, file).find(isFile);
+export function tokenFilesOf(specifier: string, file: string, lookups?: DiskLookups): string[] {
+  const search = (): string[] => {
+    const compilerFile = compilerCandidatesOf(specifier, file).find(isFile);
 
-  return compilerFile === undefined || compilerFile === file ? [file] : [file, compilerFile];
+    return compilerFile === undefined || compilerFile === file ? [file] : [file, compilerFile];
+  };
+
+  return lookups === undefined
+    ? search()
+    : memoized(lookups.tokenFiles, `${specifier}\n${file}`, search);
 }
 
 /**
@@ -184,7 +201,8 @@ export function watchTokenSearch(
 /** Finds the token files of each import. An import can have two, or one with no file. */
 export async function resolveTokenImports(
   loader: Pick<LoaderContext<unknown>, 'context' | 'getResolve'>,
-  specifiers: readonly string[]
+  specifiers: readonly string[],
+  lookups?: DiskLookups
 ): Promise<ResolvedImport[]> {
   const found = await resolveImports(loader, specifiers, COMPILER_RESOLVE_OPTIONS);
   // The second search starts for each specifier that the first one does not find, as in the
@@ -198,7 +216,7 @@ export async function resolveTokenImports(
   return found.flatMap(({ specifier, file = fallbackFiles.get(specifier) }) =>
     file === undefined
       ? [{ specifier }]
-      : tokenFilesOf(specifier, file).map(tokenFile => ({ specifier, file: tokenFile }))
+      : tokenFilesOf(specifier, file, lookups).map(tokenFile => ({ specifier, file: tokenFile }))
   );
 }
 

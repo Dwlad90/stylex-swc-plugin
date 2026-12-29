@@ -35,7 +35,7 @@ import {
   resolveImports,
   tokenFilesOf,
 } from './resolve-imports';
-import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
+import type { DiskLookups, ImportResolveOptions, ResolvedImport } from './resolve-imports';
 import { saveSheetRecord } from './sheet-record';
 import type { GraphLoaderOptions } from './types';
 import { unlistedPackageWarning } from './unlisted-packages';
@@ -79,6 +79,7 @@ interface VisitedModule {
 /** What all visits of one loader run share. */
 interface Run extends FollowScope, PackageCheck {
   readonly loader: LoaderOfGraph;
+  readonly disk: DiskLookups;
   readonly importLists: ImportLists;
   readonly resolveOptions: ImportResolveOptions;
   /** The version of each file before its read. */
@@ -90,12 +91,14 @@ const IMPORT_WORD = /\b(?:import|from)\b/;
 
 /** Compiles a module for its rules and its imports. */
 async function compile(
-  { loaderOptions, importLists, whenFree }: Run,
+  { loaderOptions, importLists, whenFree, disk }: Run,
   loader: Context,
   source: string
 ): Promise<Compiled> {
   if (shouldProcessSource(source, compilerOptionsOf(loaderOptions))) {
-    const result = await whenFree(() => compileModule(loader, loaderOptions, source));
+    const result = await whenFree(() =>
+      compileModule(loader, loaderOptions, source, undefined, disk)
+    );
 
     // The list is absent if `include` or `exclude` skips the file.
     if (result.imports !== undefined) {
@@ -174,7 +177,9 @@ async function followImports(
 
     if (isFollowed(loader.resourcePath, { specifier, file }, run)) {
       files.push(
-        ...(isTokenImport(specifier, compilerOptions) ? tokenFilesOf(specifier, file) : [file])
+        ...(isTokenImport(specifier, compilerOptions)
+          ? tokenFilesOf(specifier, file, run.disk)
+          : [file])
       );
       continue;
     }
@@ -316,6 +321,9 @@ async function visitAll(run: Run, roots: readonly string[]): Promise<VisitedGrap
     // A module that still imports a deleted file gives the error.
     const present = changed.filter(isFile);
 
+    // The edit can also be a new token file, or a new name of a package.
+    run.disk.packages.clear();
+    run.disk.tokenFiles.clear();
     replacedRules.push(...present.flatMap(file => modules.get(file)?.rules ?? []));
 
     for (const file of changed) {
@@ -395,11 +403,13 @@ export async function rulesOfGraph(
     );
   }
 
+  const disk: DiskLookups = { packages: new Map(), tokenFiles: new Map() };
   const run: Run = {
     loader: withoutRepeats(loader),
     loaderOptions,
     followedPackages: new Set(followedPackages),
-    lookups: new Map(),
+    disk,
+    lookups: disk.packages,
     importLists: openImportLists(loaderOptions),
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
     versions: new Map(),

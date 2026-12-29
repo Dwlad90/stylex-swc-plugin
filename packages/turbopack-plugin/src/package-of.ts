@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileStateOf, readIfPresent } from './file-state';
 import { isObject } from './utils';
 
-interface Package {
+export interface Package {
   /** The directory of the `package.json`. */
   readonly directory: string;
   /** The path of the `package.json`. */
@@ -16,7 +16,25 @@ interface Package {
   readonly name?: string;
   /** Whether the `browser` field gives the browser a different file for some imports. */
   readonly hasBrowserMap: boolean;
+  /** Whether an import of the package can get a different file for the server. */
+  readonly selectsByRuntime: boolean;
+  /** The same for the private imports of the package, such as `#button`. */
+  readonly hasRuntimeImports: boolean;
 }
+
+/**
+ * The conditions that match for each runtime or for none. See `importResolveOptions`. A
+ * different one can be from the Next.js config, which does not add it for the edge runtime.
+ */
+const SAME_FOR_EACH_RUNTIME = new Set([
+  'default',
+  'development',
+  'import',
+  'module',
+  'production',
+  'require',
+  'types',
+]);
 
 /** The packages that this process read, by the path of the `package.json`. */
 const packages = new Map<string, Package>();
@@ -30,9 +48,22 @@ function parseManifest(text: string): unknown {
   }
 }
 
+/** Tells whether `exports` or `imports` has a condition, at each depth, that a runtime selects. */
+function hasRuntimeCondition(targets: unknown): boolean {
+  return (
+    isObject(targets) &&
+    Object.entries(targets).some(
+      ([key, target]) =>
+        // The other keys are paths, private names, or positions in an array.
+        !(/^(?:[.#]|\d+$)/.test(key) || SAME_FOR_EACH_RUNTIME.has(key)) ||
+        hasRuntimeCondition(target)
+    )
+  );
+}
+
 function readPackage(directory: string, manifest: string, version: string): Package {
   const fields = parseManifest(readIfPresent(manifest) ?? '');
-  const { name, browser } = isObject(fields) ? fields : {};
+  const { name, browser, module, exports, imports } = isObject(fields) ? fields : {};
 
   return {
     directory,
@@ -40,6 +71,12 @@ function readPackage(directory: string, manifest: string, version: string): Pack
     version,
     name: typeof name === 'string' ? name : undefined,
     hasBrowserMap: isObject(browser),
+    selectsByRuntime:
+      browser != null ||
+      // `exports` hides this field.
+      (module != null && exports == null) ||
+      hasRuntimeCondition(exports),
+    hasRuntimeImports: hasRuntimeCondition(imports),
   };
 }
 
@@ -105,6 +142,19 @@ export function namedPackageOf(file: string, lookups?: PackageLookups): Package 
   return found === undefined || found.name !== undefined
     ? found
     : namedPackageOf(found.directory, lookups);
+}
+
+/**
+ * Each `package.json` above a file, the nearest one first. A build tool can write one into a
+ * directory of a package, also with a name. For a file in `node_modules`, the list ends there.
+ */
+export function packagesAbove(file: string, lookups?: PackageLookups): Package[] {
+  const found = nearestPackageOf(file, lookups);
+  const modules = `${path.sep}node_modules${path.sep}`;
+
+  return found === undefined || found.directory.length < file.lastIndexOf(modules)
+    ? []
+    : [found, ...packagesAbove(found.directory, lookups)];
 }
 
 /** The package that an import names: `@scope/ui` for `@scope/ui/button`. */

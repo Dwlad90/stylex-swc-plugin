@@ -238,7 +238,9 @@ describe('the imports whose rules are in the stylesheet', () => {
   });
 
   test('add each file that the server gets from a package', async () => {
-    writePackage('node_modules/ui', 'ui');
+    writePackage('node_modules/ui', 'ui', {
+      exports: { 'react-server': './react-server.js', node: './node.js', browser: './browser.js' },
+    });
 
     const serverFiles = {
       'react-server': 'node_modules/ui/react-server.js',
@@ -268,7 +270,7 @@ describe('the imports whose rules are in the stylesheet', () => {
 
   // For example a directory whose `package.json` has a `main` and a `browser` field.
   test('add the server file of a relative import of a different package', async () => {
-    writePackage('app/button');
+    writePackage('app/button', undefined, { main: 'main.js', browser: 'browser.js' });
 
     expect(
       (
@@ -288,6 +290,139 @@ describe('the imports whose rules are in the stylesheet', () => {
         serverFiles: { node: 'node_modules/ui/a.js' },
       })
     ).toEqual({ files: ['node_modules/ui/a.js', 'node_modules/ui/b.js'], warnings: [] });
+  });
+
+  /** Counts the searches for one import. */
+  const searchesFor = async (
+    specifier: string,
+    file: string,
+    importer = 'app/page.js'
+  ): Promise<number> => {
+    write(importer, `import ${JSON.stringify(specifier)};`);
+    write(file, 'export const a = 1;');
+
+    const { searches } = await runRulesGraph({
+      roots: [path.join(workspace, importer)],
+      followedPackages: ['ui'],
+      resolve: () => path.join(workspace, file),
+    });
+
+    return searches;
+  };
+
+  test.each<[string, object]>([
+    ['no other field', {}],
+    ['a `main` field', { main: './index.js' }],
+    ['a string as `exports`', { exports: './index.js' }],
+    ['an array as `exports`', { exports: ['./index.js', './other.js'] }],
+    ['paths in `exports`', { exports: { '.': './index.js', './*': './src/*.js', './a': null } }],
+    [
+      'conditions that are the same for each runtime',
+      {
+        exports: { '.': { types: './i.d.ts', import: { default: './i.js' }, require: './i.cjs' } },
+      },
+    ],
+    ['`exports`, which hides its `module` field', { exports: './index.js', module: './m.js' }],
+    ['`imports`, which only the package itself can use', { imports: { '#a': { node: './a.js' } } }],
+    ['`exports` with a wrong type', { exports: 7 }],
+  ])('take one search in a package with %s', async (_title, fields) => {
+    writePackage('node_modules/ui', 'ui', fields);
+
+    expect(await searchesFor('ui', 'node_modules/ui/index.js')).toBe(1);
+  });
+
+  test.each<[string, object]>([
+    ['a `react-server` condition', { exports: { 'react-server': './a.js', default: './b.js' } }],
+    [
+      'a nested condition',
+      { exports: { './a': { import: { node: './n.js' }, default: './b.js' } } },
+    ],
+    ['a condition in an array', { exports: { '.': ['./a.js', { browser: './b.js' }] } }],
+    ['a condition that StyleX does not know', { exports: { custom: './a.js' } }],
+    ['a `browser` file', { main: './index.js', browser: './browser.js' }],
+    ['a `browser` map', { exports: './index.js', browser: { './a.js': false } }],
+    ['a `module` field', { main: './index.js', module: './index.mjs' }],
+    ['a `module` field and no value for `exports`', { exports: null, module: './index.mjs' }],
+  ])('take five searches in a package with %s', async (_title, fields) => {
+    writePackage('node_modules/ui', 'ui', fields);
+
+    expect(await searchesFor('ui', 'node_modules/ui/index.js')).toBe(5);
+  });
+
+  test('take five searches if a package.json below the package selects the file', async () => {
+    writePackage('node_modules/ui', 'ui');
+    // The file for the browser is not beside this `package.json`.
+    writePackage('node_modules/ui/button', undefined, { browser: '../esm/button.js' });
+    writePackage('node_modules/ui/esm');
+
+    expect(await searchesFor('ui/button', 'node_modules/ui/esm/button.js')).toBe(5);
+    expect(await searchesFor('ui/card', 'node_modules/ui/esm/card.js')).toBe(1);
+  });
+
+  // For example the `package.json` that a build tool writes into `dist`.
+  test.each([undefined, 'ui', 'ui-esm'])(
+    'take five searches if a package.json with the name %o is between the file and the package',
+    async name => {
+      writePackage('node_modules/ui', 'ui', { exports: { './*': { node: './n.js' } } });
+      writePackage('node_modules/ui/esm', name);
+
+      expect(await searchesFor('ui/card', 'node_modules/ui/esm/card.js')).toBe(5);
+    }
+  );
+
+  // Another field, such as `browser`, can select the package. StyleX cannot find which one.
+  test.each(['node_modules/ui-web/i.js', 'packages/other/i.js'])(
+    'take five searches if the file is in a package with a different name: %s',
+    async file => {
+      writePackage('node_modules/ui', 'ui', { browser: { './index.js': 'ui-web' } });
+      writePackage('node_modules/ui-web', 'ui-web');
+      writePackage('packages/other', 'other');
+
+      expect(await searchesFor('ui', file)).toBe(5);
+    }
+  );
+
+  test('take five searches for an alias to a different package', async () => {
+    writePackage('pk', 'pk');
+    writePackage('pk/src/button', undefined, { browser: '../../dist/b.js' });
+
+    expect(await searchesFor('~pk/button', 'pk/dist/b.js')).toBe(5);
+  });
+
+  test('take five searches for a relative directory whose package.json selects the file', async () => {
+    writePackage('app/pk', 'pk');
+    writePackage('app/pk/src/button', undefined, { browser: '../../dist/b.js' });
+
+    expect(await searchesFor('./pk/src/button', 'app/pk/dist/b.js')).toBe(5);
+    expect(await searchesFor('./pk/src/card', 'app/pk/src/card.js')).toBe(1);
+  });
+
+  // The `exports` of a package have no effect on a path.
+  test('take one search for a relative import in a package that selects by runtime', async () => {
+    writePackage('app', 'app', { exports: { node: './n.js' } });
+
+    expect(await searchesFor('./a', 'app/a.js')).toBe(1);
+  });
+
+  test('take five searches if a package with a package.json below it imports itself', async () => {
+    writePackage('node_modules/ui', 'ui', { exports: { './x': { node: './esm/xs.js' } } });
+    writePackage('node_modules/ui/esm');
+
+    expect(
+      await searchesFor('ui/x', 'node_modules/ui/esm/x.js', 'node_modules/ui/esm/index.js')
+    ).toBe(5);
+  });
+
+  test.each<[number, string, object, string]>([
+    [1, 'a path', { '#a': './a.js' }, 'app/a.js'],
+    [5, 'a condition', { '#a': { 'react-server': './b.js', default: './a.js' } }, 'app/a.js'],
+    // This package selects by runtime.
+    [5, 'a different package', { '#a': 'ui' }, 'node_modules/ui/i.js'],
+  ])('take %i for a private import with %s', async (count, _title, imports, file) => {
+    writePackage('app', 'app', { imports });
+    writePackage('node_modules/ui', 'ui', { exports: { node: './n.js', default: './i.js' } });
+
+    expect(await searchesFor('#a', file)).toBe(count);
   });
 
   test('name a package that has no package.json by its directory', async () => {

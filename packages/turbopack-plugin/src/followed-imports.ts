@@ -8,8 +8,8 @@ import { DEFAULT_STYLEX_PACKAGES } from '@stylexswc/plugin-shared/constants';
 import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
 
-import { namedPackageOf, nearestPackageOf, packageNameIn } from './package-of';
-import type { PackageLookups } from './package-of';
+import { namedPackageOf, packageNameIn, packagesAbove } from './package-of';
+import type { Package, PackageLookups } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
 
 /** What decides which imports the rules graph follows, for one loader run. */
@@ -108,20 +108,26 @@ export function isFollowed(
 }
 
 /**
- * Tells whether the server can get a different file for a followed import.
+ * Tells whether the server can get a different file for a followed import. If so, the graph
+ * searches four more times.
  *
- * Only a `package.json` can do this: the one of the importer, with a `browser` map or
- * a private import such as `#button`, or the one of the package that it imports.
- * Most imports are of files in the application, and need no second search.
+ * Only a `package.json` can do this. Most imports are of files in the application, and need no
+ * second search. If it is not clear which `package.json` selects the file, the answer is yes,
+ * because an absent style gives no message.
  */
 export function canHaveServerFile(
   importer: string,
   { specifier, file }: ResolvedImport,
   scope: FollowScope
 ): boolean {
-  const importerPackage = nearestPackageOf(importer, scope.lookups);
+  const { lookups } = scope;
+  const importerPackages = packagesAbove(importer, lookups);
 
-  if (importerPackage?.hasBrowserMap || specifier.startsWith('#')) {
+  if (
+    importerPackages.some(({ hasBrowserMap }) => hasBrowserMap) ||
+    (specifier.startsWith('#') &&
+      importerPackages.some(({ hasRuntimeImports }) => hasRuntimeImports))
+  ) {
     return true;
   }
 
@@ -130,9 +136,44 @@ export function canHaveServerFile(
     return !isRelative(specifier);
   }
 
-  return (
-    isFollowed(importer, { specifier, file }, scope) &&
-    (nearestPackageOf(file, scope.lookups)?.directory !== importerPackage?.directory ||
-      packageNameIn(specifier) === importerPackage?.name)
+  if (!isFollowed(importer, { specifier, file }, scope)) {
+    return false;
+  }
+
+  const packages = packagesAbove(file, lookups);
+  const isOther = (found: Package | undefined): boolean =>
+    found?.directory !== importerPackages[0]?.directory;
+
+  // `exports` has no effect here. But the path can be a directory with a `package.json`, which
+  // names a file at a different place.
+  if (isRelative(specifier)) {
+    const requested = path.resolve(path.dirname(importer), specifier);
+    // Most paths are of a file, and need no look at the disk.
+    const requestedPackages = file.startsWith(`${requested}.`)
+      ? []
+      : packagesAbove(path.join(requested, 'index.js'), lookups);
+
+    return (
+      [...packages, ...requestedPackages].some(({ hasBrowserMap }) => hasBrowserMap) ||
+      [packages[0], requestedPackages[0]].some(
+        found => isOther(found) && found?.selectsByRuntime === true
+      )
+    );
+  }
+
+  const name = packageNameIn(specifier);
+  const owner = Array.from(packages)
+    .reverse()
+    .find(found => found.name === name);
+
+  // An alias or a private import. In a different package, its path there is not known.
+  if (owner === undefined) {
+    return isOther(packages[0]);
+  }
+
+  const requested = path.join(owner.directory, specifier.slice(name.length), 'index.js');
+
+  return [...packages, ...packagesAbove(requested, lookups)].some(
+    ({ selectsByRuntime }) => selectsByRuntime
   );
 }

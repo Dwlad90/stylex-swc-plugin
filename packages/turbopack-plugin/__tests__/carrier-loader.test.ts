@@ -39,7 +39,7 @@ function runLoader(resourcePath = carrierPath): Promise<string> {
         ? Promise.resolve(path.join(directory, specifier))
         : Promise.reject(new Error('not found')),
     getOptions: () => ({
-      carrierPath,
+      carrierPaths: ['/other/stylex.css', carrierPath],
       sheetOptions: {},
       moduleLoader: {
         transport: 'graph' as const,

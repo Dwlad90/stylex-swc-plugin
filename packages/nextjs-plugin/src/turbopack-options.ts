@@ -241,8 +241,8 @@ export interface CarrierSetup {
   readonly moduleLoader: GraphLoaderOptions | LedgerLoaderOptions;
   /** The name of the file that a rule for the carrier stylesheet selects. */
   readonly carrierFileName: string;
-  /** For the loader of the carrier stylesheet, one for each file that can be the carrier. */
-  readonly carrierLoaders: readonly CarrierLoaderOptions[];
+  /** For the loader of the carrier stylesheet. */
+  readonly carrierLoader: CarrierLoaderOptions;
 }
 
 /**
@@ -289,8 +289,9 @@ export function resolveCarrierSetup(
     swcPluginHashes: hashSwcPlugins(rsOptions.swcPlugins, projectDir),
     ...versions,
   };
-  const { fileName: carrierFileName, paths } = resolveCarriers(carrierCss);
+  const { fileName: carrierFileName, paths: carrierPaths } = resolveCarriers(carrierCss);
   const sheetLoader = {
+    carrierPaths,
     sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
     ...versions,
   };
@@ -308,7 +309,7 @@ export function resolveCarrierSetup(
     return {
       moduleLoader,
       carrierFileName,
-      carrierLoaders: paths.map(carrierPath => ({ carrierPath, ...sheetLoader, moduleLoader })),
+      carrierLoader: { ...sheetLoader, moduleLoader },
     };
   }
 
@@ -335,16 +336,10 @@ export function resolveCarrierSetup(
     unusedGlobs,
     extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
   };
-  const carrierLoaderFor = (carrierPath: string): CarrierLoaderOptions => ({
-    carrierPath,
-    ...sheetLoader,
-    moduleLoader,
-    graph,
-  });
 
   return {
     moduleLoader,
     carrierFileName,
-    carrierLoaders: paths.map(carrierLoaderFor),
+    carrierLoader: { ...sheetLoader, moduleLoader, graph },
   };
 }

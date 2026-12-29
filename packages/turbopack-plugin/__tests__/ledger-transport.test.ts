@@ -187,7 +187,11 @@ async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: st
 
       return resolve(directory, specifier);
     },
-    getOptions: () => ({ carrierPath, sheetOptions: {}, moduleLoader: loaderOptions(rsOptions) }),
+    getOptions: () => ({
+      carrierPaths: [carrierPath],
+      sheetOptions: {},
+      moduleLoader: loaderOptions(rsOptions),
+    }),
   });
   const css = await carrierLoader.call(context, '.own {}');
 

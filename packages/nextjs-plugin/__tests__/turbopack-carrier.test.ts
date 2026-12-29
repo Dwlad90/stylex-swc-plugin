@@ -763,7 +763,7 @@ describe('the rules that make the stylesheet in a build', () => {
     };
 
     expect(carrierOptions(config)).toEqual({
-      carrierPath: path.join(projectDir, 'carrier.css'),
+      carrierPaths: [path.join(projectDir, 'carrier.css')],
       graph: { roots: [], followedPackages: [], unusedGlobs: [], extraConditions: [] },
       moduleLoader: loaderOptions(carrierConfig(config)),
       sheetOptions: {
@@ -777,11 +777,9 @@ describe('the rules that make the stylesheet in a build', () => {
     });
   });
 
-  /** The stylesheets that get the CSS, one for each loader of the carrier rule. */
-  const carrierPaths = (options?: CarrierOptions): unknown[] =>
-    (itemsAt(carrierConfig(options), CARRIER_GLOB)[0]?.loaders ?? []).map(
-      loader => typeof loader !== 'string' && loader.options?.carrierPath
-    );
+  /** The stylesheets that can get the CSS. */
+  const carrierPaths = (options?: CarrierOptions): unknown => carrierOptions(options).carrierPaths;
+
   /** The documented import, the first one of this setup, and those of the other bundlers. */
   const DEFAULT_CARRIERS = [
     '@stylexswc/nextjs-plugin/stylex.css',
@@ -825,9 +823,9 @@ describe('the rules that make the stylesheet in a build', () => {
   test('use the real path of a carrier that is a link', () => {
     symlinkSync(path.join(projectDir, 'carrier.css'), path.join(projectDir, 'link.css'));
 
-    expect(carrierOptions({ carrierCss: 'link.css' }).carrierPath).toBe(
-      path.join(projectDir, 'carrier.css')
-    );
+    expect(carrierPaths({ carrierCss: 'link.css' })).toEqual([
+      path.join(projectDir, 'carrier.css'),
+    ]);
   });
 
   test('read the rule ledger in dev', () => {
@@ -842,7 +840,7 @@ describe('the rules that make the stylesheet in a build', () => {
     });
     // The loader of the carrier compiles token files, so it needs the same options.
     expect(loaderOptions(config, CARRIER_GLOB, CARRIER_LOADER_PATH)).toEqual({
-      carrierPath: path.join(projectDir, 'carrier.css'),
+      carrierPaths: [path.join(projectDir, 'carrier.css')],
       sheetOptions: expect.any(Object) as object,
       moduleLoader: loaderOptions(config),
       pluginVersion: versionOf('@stylexswc/turbopack-plugin'),

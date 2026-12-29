@@ -152,7 +152,7 @@ function withCarrierSetup(
   warnAboutWebpackFunction(nextConfig);
   warnAboutPostcssPlugin(process.cwd());
 
-  const { moduleLoader, carrierFileName, carrierLoaders } = resolveCarrierSetup(
+  const { moduleLoader, carrierFileName, carrierLoader } = resolveCarrierSetup(
     pluginOptions,
     nextConfig,
     phase
@@ -174,8 +174,7 @@ function withCarrierSetup(
   };
   const carrierRule: TurbopackRuleConfigItem = {
     condition: { path: new RegExp(`(?:^|/)${escapeRegExp(carrierFileName)}$`) },
-    // Each loader changes only its own file, and returns a different one as it is.
-    loaders: carrierLoaders.map(options => createCarrierSetupLoader(options, 'carrier')),
+    loaders: [createCarrierSetupLoader(carrierLoader, 'carrier')],
   };
 
   // StyleX must read the source that the user wrote, so its rules are before the rules of

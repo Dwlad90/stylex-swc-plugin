@@ -13,8 +13,8 @@ import type { RulesGraphOptions } from './rules-graph';
 import type { GraphLoaderOptions, LedgerLoaderOptions, LoaderVersions } from './types';
 
 export type CarrierLoaderOptions = LoaderVersions & {
-  /** The real path of the carrier stylesheet. */
-  readonly carrierPath: string;
+  /** The real path of each file that can be the carrier stylesheet. */
+  readonly carrierPaths: readonly string[];
   readonly sheetOptions: StylesheetOptions;
 } & (
     | {
@@ -44,7 +44,7 @@ export default async function carrierLoader(this: Context, source: string): Prom
 
   // The rule selects by file name, so a different file with this name gets here.
   // The path of the project can have a link in it, so the real paths are compared.
-  if (realpathSync(this.resourcePath) !== options.carrierPath) {
+  if (!options.carrierPaths.includes(realpathSync(this.resourcePath))) {
     return source;
   }
 

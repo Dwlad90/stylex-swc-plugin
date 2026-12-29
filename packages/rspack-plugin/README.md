@@ -100,11 +100,17 @@ as the output is correct, carrier or not.
 ## Loader behavior
 
 Rspack computes loader lists natively, so the plugin registers a static module
-rule with its StyleX loader. Two user-visible consequences:
+rule with its StyleX loader. User-visible consequences:
 
 - `loaderOrder` maps to `Rule.enforce`: `'first'` (default) runs the StyleX
   transform before normal loaders (`enforce: 'pre'`), `'last'` runs it after
-  (`enforce: 'post'`).
+  (`enforce: 'post'`), and also after your own `post` loaders.
+- An import with an inline request that stops all rules, such as
+  `import '!!./button'`, does not go through the StyleX transform. The webpack
+  plugin does compile such an import.
+- A child compiler, which some plugins start for a separate file, does not add its
+  styles to the stylesheet. The webpack plugin does not compile StyleX there at
+  all.
 - `node_modules` is excluded by default. Rspack invokes JS loaders across a
   native boundary, so touching every module just to bail out is not free.
   Packages that ship untransformed StyleX source must be allowlisted via the

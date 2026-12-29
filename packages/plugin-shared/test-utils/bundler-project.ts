@@ -21,7 +21,7 @@ export interface ProjectConfig {
 /** A rule of a test. The rule for the stylesheets comes from the bundler. */
 export interface ProjectRule {
   test: RegExp;
-  enforce?: 'pre' | 'post';
+  enforce?: 'pre' | 'post' | undefined;
   use: string[];
 }
 

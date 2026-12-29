@@ -358,4 +358,24 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
     expect(css).not.toContain('.stylex-hashed-');
     expect(files['main.js']).not.toContain('red__styles.root');
   });
+
+  test.each(['pre', undefined, 'post'] as const)(
+    `${name}: with loaderOrder "last", StyleX runs after a loader with enforce %s`,
+    async enforce => {
+      const project = createProject({
+        'entry.js': entryOf('box'),
+        'box.js': styledModule('box', "color: 'COLOR'"),
+        // The quotes are only in the source, and not in the compiled code.
+        'color-loader.cjs': `module.exports = source => source.replace("'COLOR'", "'red'");`,
+      });
+      const { css } = await project.build({
+        plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS, loaderOrder: 'last' }),
+        otherRules: [
+          { test: /box\.js$/, enforce, use: [path.join(project.root, 'color-loader.cjs')] },
+        ],
+      });
+
+      expect(css).toContain('color:red');
+    }
+  );
 }

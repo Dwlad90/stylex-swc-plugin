@@ -1,4 +1,4 @@
-import type { Compiler } from '@rspack/core';
+import type { Compiler, RuleSetRule } from '@rspack/core';
 import {
   DEFAULT_STYLEX_PACKAGES,
   INCLUDE_REGEXP,
@@ -36,22 +36,33 @@ export default class StyleXPlugin {
     // Rspack computes loader lists natively, so loaders can't be injected
     // per-module like the webpack plugin does. Static module rules replace it:
     // `enforce` maps loaderOrder ('first' -> 'pre' runs before normal loaders).
-    compiler.options.module.rules.push(
-      {
-        test: INCLUDE_REGEXP,
-        enforce: core.loaderOrder === 'last' ? 'post' : 'pre',
-        include: isStylexSource,
-        use: [
-          {
-            loader: stylexLoaderPath,
-            options: core.loaderOption,
-            // Rspack writes the name of the options into the request of the
-            // module, and not the options. With the hash as the name, the disk
-            // cache does not give a module of other options.
-            ident: `stylex-${core.buildLoaderHash()}`,
-          },
-        ],
-      },
+    const { rules } = compiler.options.module;
+    const isLast = core.loaderOrder === 'last';
+    const loaderRule: RuleSetRule = {
+      test: INCLUDE_REGEXP,
+      enforce: isLast ? 'post' : 'pre',
+      include: isStylexSource,
+      use: [
+        {
+          loader: stylexLoaderPath,
+          options: core.loaderOption,
+          // Rspack writes the name of the options into the request of the
+          // module, and not the options. With the hash as the name, the disk
+          // cache does not give a module of other options.
+          ident: `stylex-${core.buildLoaderHash()}`,
+        },
+      ],
+    };
+
+    // The loader of the last rule runs first. At the start of the list, this one
+    // also runs after the `post` loaders of the user.
+    if (isLast) {
+      rules.unshift(loaderRule);
+    } else {
+      rules.push(loaderRule);
+    }
+
+    rules.push(
       {
         test: VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN,
         use: [

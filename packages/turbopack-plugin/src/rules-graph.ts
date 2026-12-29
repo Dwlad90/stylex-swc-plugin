@@ -227,12 +227,6 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
   }
 }
 
-/** Gives the visited files that are different now from the text that the graph read. */
-const changedFilesOf = ({ versions }: Run): string[] =>
-  Array.from(versions)
-    .filter(([file, version]) => fileStateOf(file)?.version !== version)
-    .map(([file]) => file);
-
 const driveOf = (file: string): string => path.parse(file).root.toLowerCase();
 
 /**
@@ -269,6 +263,93 @@ async function assertReadable(
   }
 }
 
+/** Gives the visited files that are different now from the text that the graph read. */
+const changedFilesOf = ({ versions }: Run): string[] =>
+  Array.from(versions)
+    .filter(([file, version]) => fileStateOf(file)?.version !== version)
+    .map(([file]) => file);
+
+/**
+ * Visits each module that the roots reach, one time each.
+ *
+ * Each module starts the visits of its imports at once, because each search is a message to
+ * Turbopack, and one slow module must not stop the others. A visit starts the next one only
+ * after an `await`, so a long chain of imports cannot fill the call stack.
+ */
+async function visitAll(
+  run: Run,
+  roots: readonly string[]
+): Promise<ReadonlyMap<string, VisitedModule | undefined>> {
+  /** The value is absent until the visit ends. */
+  const modules = new Map<string, VisitedModule | undefined>();
+  let hasFailed = false;
+
+  const visit = async (file: string): Promise<void> => {
+    // After an error, the loader has its result, and more work only takes time.
+    if (hasFailed || modules.has(file)) {
+      return;
+    }
+
+    modules.set(file, undefined);
+
+    const visited = await visitModule(run, file).catch((error: unknown) => {
+      hasFailed = true;
+      throw error;
+    });
+
+    modules.set(file, visited);
+    await Promise.all(visited.files.map(visit));
+  };
+
+  await Promise.all(roots.map(visit));
+
+  // Turbopack starts to watch the files only at the end of the loader, and it can read a file
+  // later than the graph. The code would then come from a newer text than the stylesheet.
+  for (let changed = changedFilesOf(run); changed.length > 0; changed = changedFilesOf(run)) {
+    for (const file of changed) {
+      modules.delete(file);
+      run.versions.delete(file);
+    }
+
+    // A module that still imports a deleted file gives the error.
+    await Promise.all(changed.filter(isFile).map(visit));
+  }
+
+  return modules;
+}
+
+/**
+ * Makes a loader context that sends each message to Turbopack one time. Many modules have the
+ * same `package.json`, and most modules of one directory import the same packages and token
+ * files.
+ */
+function withoutRepeats(loader: LoaderOfGraph): LoaderOfGraph {
+  const watched = new Set<string>();
+  const missing = new Set<string>();
+
+  // The methods of the context of Turbopack need their `this`, so a spread cannot copy them.
+  return {
+    addDependency: file => {
+      if (!watched.has(file)) {
+        watched.add(file);
+        loader.addDependency(file);
+      }
+    },
+    addMissingDependency: file => {
+      if (!missing.has(file)) {
+        missing.add(file);
+        loader.addMissingDependency(file);
+      }
+    },
+    emitWarning: warning => {
+      loader.emitWarning(warning);
+    },
+    getResolve: cacheResolves(loader),
+    mode: loader.mode,
+    sourceMap: loader.sourceMap,
+  };
+}
+
 /**
  * Gets the rules of each module that the roots reach, one time each, and gives each
  * warning one time.
@@ -288,32 +369,8 @@ export async function rulesOfGraph(
     );
   }
 
-  const watched = new Set<string>();
-  // The methods of the context of Turbopack need their `this`, so a spread cannot copy them.
-  // Most modules of one directory import the same packages and token files.
-  const cachedLoader: LoaderOfGraph = {
-    addDependency: file => {
-      // Many modules have the same `package.json`.
-      if (!watched.has(file)) {
-        watched.add(file);
-        loader.addDependency(file);
-      }
-    },
-    addMissingDependency: file => {
-      if (!watched.has(file)) {
-        watched.add(file);
-        loader.addMissingDependency(file);
-      }
-    },
-    emitWarning: warning => {
-      loader.emitWarning(warning);
-    },
-    getResolve: cacheResolves(loader),
-    mode: loader.mode,
-    sourceMap: loader.sourceMap,
-  };
   const run: Run = {
-    loader: cachedLoader,
+    loader: withoutRepeats(loader),
     loaderOptions,
     followedPackages: new Set(followedPackages),
     lookups: new Map(),
@@ -323,64 +380,21 @@ export async function rulesOfGraph(
     hasStylesByFile: new Map(),
     whenFree: limitConcurrency(MAX_COMPILES),
   };
-  const rulesByFile = new Map<string, readonly StyleXRule[]>();
-  const warnings = new Set(
-    unusedGlobs.map(glob => `The extractionRoots glob "${glob}" matches no file.`)
-  );
-  const reached = new Set<string>();
-  let hasFailed = false;
 
-  // Each module starts the visits of its imports at once, because each search is a message
-  // to Turbopack, and one slow module must not stop the others. A visit starts the next one
-  // only after an `await`, so a long chain of imports cannot fill the call stack.
-  const visit = async (file: string): Promise<void> => {
-    // After an error, the loader has its result, and more work only takes time.
-    if (hasFailed || reached.has(file)) {
-      return;
-    }
+  await assertReadable(run.loader, roots, loaderOptions.stateDir);
 
-    reached.add(file);
-
-    const {
-      rules,
-      files,
-      warnings: found,
-    } = await visitModule(run, file).catch((error: unknown) => {
-      hasFailed = true;
-      throw error;
-    });
-
-    rulesByFile.set(file, rules);
-
-    for (const warning of found) {
-      warnings.add(warning);
-    }
-
-    await Promise.all(files.map(visit));
-  };
-
-  await assertReadable(cachedLoader, roots, loaderOptions.stateDir);
-  await Promise.all(roots.map(visit));
-
-  // Turbopack starts to watch the files only at the end of the loader, and it can read a file
-  // later than the graph. The code would then come from a newer text than the stylesheet.
-  for (let changed = changedFilesOf(run); changed.length > 0; changed = changedFilesOf(run)) {
-    for (const file of changed) {
-      reached.delete(file);
-      run.versions.delete(file);
-    }
-
-    // A module that still imports a deleted file gives the error.
-    await Promise.all(changed.filter(isFile).map(visit));
-  }
+  const modules = await visitAll(run, roots);
+  const files = Array.from(modules.keys()).sort();
+  const visits = files.flatMap(file => modules.get(file) ?? []);
+  const rulesPerModule = visits.map(({ rules }) => rules);
 
   run.importLists.save();
+  saveSheetRecord(loaderOptions.stateDir, files, rulesPerModule.flat());
 
-  const rulesPerModule = Array.from(reached)
-    .sort()
-    .map(file => rulesByFile.get(file) ?? []);
-
-  saveSheetRecord(loaderOptions.stateDir, reached, rulesPerModule.flat());
+  const warnings = new Set([
+    ...unusedGlobs.map(glob => `The extractionRoots glob "${glob}" matches no file.`),
+    ...visits.flatMap(visit => visit.warnings),
+  ]);
 
   for (const warning of warnings) {
     loader.emitWarning(new Error(warning));

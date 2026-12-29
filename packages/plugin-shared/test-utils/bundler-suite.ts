@@ -270,4 +270,19 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
       expect(warm.css).toBe(cold.css);
     });
   });
+
+  test(`${name}: a config with no mode gives a production build`, async () => {
+    const project = createProject({
+      'entry.js': entryOf('red'),
+      'red.js': styledModule('red', "color: 'red'"),
+    });
+    const { css, files } = await project.build({
+      mode: 'unset',
+      plugin: bundler.createPlugin({}),
+    });
+
+    expect(css).toContain('color:red');
+    expect(css).not.toContain('.stylex-hashed-');
+    expect(files['main.js']).not.toContain('red__styles.root');
+  });
 }

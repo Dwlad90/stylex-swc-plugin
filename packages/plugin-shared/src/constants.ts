@@ -115,6 +115,11 @@ export function buildIncludeGlob(dir?: string): string {
  */
 export const BUILD_INFO_STYLEX_KEY = '~stylexswc_stylex_rules';
 
+/** Tells if a build is for production. webpack and Rspack use this mode if the config has none. */
+export function isProductionMode(mode: string | undefined): boolean {
+  return mode === undefined || mode === 'production';
+}
+
 /**
  * node_modules packages that ship untransformed StyleX source and must go
  * through the stylex-loader even though node_modules is excluded by default

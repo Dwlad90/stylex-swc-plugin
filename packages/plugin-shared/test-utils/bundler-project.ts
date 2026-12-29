@@ -100,7 +100,8 @@ export interface BuildResult {
 
 export interface BuildOptions<Plugin> {
   entry?: string;
-  mode?: ProjectConfig['mode'];
+  /** With `unset`, the config has no mode. The default is `production`. */
+  mode?: 'development' | 'production' | 'unset';
   filename?: string;
   plugin: Plugin;
   cacheDirectory?: string;
@@ -203,7 +204,7 @@ export class BundlerProject<Plugin> {
     filename = '[name].js',
     plugin,
     cacheDirectory,
-    concatenateModules = mode === 'production',
+    concatenateModules = mode !== 'development',
     otherPlugins = [],
   }: BuildOptions<Plugin>): { compiler: ProjectCompiler; output: string } {
     this.outputs += 1;
@@ -213,7 +214,7 @@ export class BundlerProject<Plugin> {
       {
         context: this.root,
         entry,
-        mode,
+        mode: mode === 'unset' ? undefined : mode,
         devtool: false,
         output: { path: output, filename },
         optimization: { concatenateModules, minimize: false, splitChunks: { chunks: 'all' } },

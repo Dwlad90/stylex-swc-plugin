@@ -11,6 +11,7 @@ import {
   INCLUDE_EXTENSIONS,
   NEXTJS_COMPILER_NAMES,
   VIRTUAL_ENTRYPOINT_CSS_PATTERN,
+  isProductionMode,
 } from './constants';
 import { withStylexImports } from './module-selection';
 import { mergeStyleXRulesInto, publishStyleXRules } from './nextjs-registry';
@@ -193,7 +194,7 @@ export class StyleXPluginCore {
    * was set when the plugin module was first `require`'d.
    */
   resolveDevOption(mode: string | undefined): void {
-    this.loaderOption.rsOptions.dev ??= mode !== 'production';
+    this.loaderOption.rsOptions.dev ??= !isProductionMode(mode);
   }
 
   /**

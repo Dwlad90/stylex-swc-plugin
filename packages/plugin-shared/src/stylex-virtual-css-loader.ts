@@ -1,6 +1,7 @@
 import { getHashDigest } from 'loader-utils';
 import type { LoaderContext } from 'webpack';
 
+import { isProductionMode } from './constants';
 import { runLoader } from './run-loader';
 import type { InputCode, LoaderOutput, SourceMap } from './types';
 
@@ -9,7 +10,7 @@ function transform(
   inputCode: InputCode,
   inputSourceMap?: SourceMap
 ): LoaderOutput {
-  if (loader._compiler?.options.mode === 'production') {
+  if (isProductionMode(loader._compiler?.options.mode)) {
     // In production the real CSS replaces the chunk asset during
     // processAssets; the pass-through content is stable and cacheable.
     return [inputCode, inputSourceMap];

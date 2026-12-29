@@ -105,36 +105,42 @@ function watchSwcPlugins(plugins: StyleXOptions['swcPlugins']): string[] | undef
 }
 
 /** The setup in which `@stylexswc/postcss-plugin` makes the stylesheet. */
-const withPostcssSetup =
-  ({ rsOptions, stylexImports, loaderOrder = 'first' }: StyleXTurbopackOptions) =>
-  (nextConfig: NextConfig = {}): NextConfig => {
-    warnAboutWebpackFunction(nextConfig);
+function withPostcssSetup(
+  { rsOptions, stylexImports, loaderOrder = 'first' }: StyleXTurbopackOptions,
+  nextConfig: NextConfig
+): NextConfig {
+  warnAboutWebpackFunction(nextConfig);
 
-    const swcPluginHashes = watchSwcPlugins(rsOptions?.swcPlugins);
+  // Only the options that the loader reads. Turbopack runs each loader again
+  // when its options change, so a different option must not be here.
+  const serializedOptions = serializeLoaderOptions({
+    rsOptions,
+    stylexImports,
+    swcPluginHashes: watchSwcPlugins(rsOptions?.swcPlugins),
+  } satisfies StyleXTurbopackLoaderOptions);
 
-    // Only the options that the loader reads. Turbopack runs each loader again
-    // when its options change, so a different option must not be here.
-    const serializedOptions = serializeLoaderOptions({
-      rsOptions,
-      stylexImports,
-      swcPluginHashes,
-    } satisfies StyleXTurbopackLoaderOptions);
-
-    return {
-      ...nextConfig,
-      webpack: warnAboutOtherBundlers(nextConfig.webpack),
-      turbopack: {
-        ...nextConfig?.turbopack,
-        // Reading the text again gives each rule its own deep copy, so a change
-        // to the options of one rule cannot reach another.
-        rules: addStyleXLoader(
-          nextConfig?.turbopack?.rules,
-          () => createStyleXLoader(serializedOptions, LOADER_NAME),
-          loaderOrder
-        ),
-      },
-    };
+  return {
+    ...nextConfig,
+    webpack: warnAboutOtherBundlers(nextConfig.webpack),
+    turbopack: {
+      ...nextConfig.turbopack,
+      // Reading the text again gives each rule its own deep copy, so a change
+      // to the options of one rule cannot reach another.
+      rules: addStyleXLoader(
+        nextConfig.turbopack?.rules,
+        () => createStyleXLoader(serializedOptions, LOADER_NAME),
+        loaderOrder
+      ),
+    },
   };
+}
+
+/** Makes a loader entry of the carrier setup. */
+const createCarrierSetupLoader = (
+  options: object,
+  name: keyof typeof CARRIER_SETUP_LOADERS
+): TurbopackLoaderItem =>
+  createStyleXLoader(serializeLoaderOptions(options), CARRIER_SETUP_LOADERS[name]);
 
 /** The setup in which the loaders of this plugin make the stylesheet. */
 function withCarrierSetup(
@@ -151,57 +157,51 @@ function withCarrierSetup(
     nextConfig,
     phase
   );
-  const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
-    [
-      `*.{${path.extname(carrierFileName).slice(1)}}`,
-      {
-        condition: { path: new RegExp(`(?:^|/)${escapeRegExp(carrierFileName)}$`) },
-        // Each loader changes only its own file, and returns a different one as it is.
-        loaders: carrierLoaders.map(options =>
-          createStyleXLoader(serializeLoaderOptions(options), CARRIER_SETUP_LOADERS.carrier)
-        ),
-      },
-    ],
-    [
-      TRANSFORMABLE_GLOB,
-      {
-        // Turbopack reads the pattern in its own process, so a module that the
-        // loader would only return costs no message to a loader process.
-        condition: {
-          all: [
-            {
-              content: selectionPattern(
-                withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
-              ),
-            },
-            { not: { path: NEXT_FILES } },
-          ],
+  const moduleRule: TurbopackRuleConfigItem = {
+    // Turbopack reads the pattern in its own process, so a module that the
+    // loader would only return costs no message to a loader process.
+    condition: {
+      all: [
+        {
+          content: selectionPattern(
+            withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
+          ),
         },
-        loaders: [
-          createStyleXLoader(serializeLoaderOptions(moduleLoader), CARRIER_SETUP_LOADERS.module),
-        ],
-      },
-    ],
-  ];
+        { not: { path: NEXT_FILES } },
+      ],
+    },
+    loaders: [createCarrierSetupLoader(moduleLoader, 'module')],
+  };
+  const carrierRule: TurbopackRuleConfigItem = {
+    condition: { path: new RegExp(`(?:^|/)${escapeRegExp(carrierFileName)}$`) },
+    // Each loader changes only its own file, and returns a different one as it is.
+    loaders: carrierLoaders.map(options => createCarrierSetupLoader(options, 'carrier')),
+  };
+
+  // StyleX must read the source that the user wrote, so its rules are before the rules of
+  // the user. Each call puts its rule in the first place, so the last call is the first rule.
+  let rules = nextConfig.turbopack?.rules ?? {};
+
+  rules = placeStyleXRule(rules, TRANSFORMABLE_GLOB, moduleRule, 'first');
+  rules = placeStyleXRule(
+    rules,
+    `*.{${path.extname(carrierFileName).slice(1)}}`,
+    carrierRule,
+    'first'
+  );
 
   if (phase === PHASE_DEVELOPMENT_SERVER) {
-    // A new version runs the loader again, also if the package has the same path.
-    const { pluginVersion } = moduleLoader;
-
     // This rule only adds code to the end of the file, and it is before the StyleX rule
     // because Turbopack does not join the source maps of two rules.
-    stylexRules.unshift([
-      PAGES_APP_GLOB,
-      {
-        condition: { path: PAGES_APP_PATH },
-        loaders: [
-          createStyleXLoader(
-            serializeLoaderOptions({ pluginVersion }),
-            CARRIER_SETUP_LOADERS.pagesApp
-          ),
-        ],
-      },
-    ]);
+    const pagesAppRule: TurbopackRuleConfigItem = {
+      condition: { path: PAGES_APP_PATH },
+      loaders: [
+        // A new version runs the loader again, also if the package has the same path.
+        createCarrierSetupLoader({ pluginVersion: moduleLoader.pluginVersion }, 'pagesApp'),
+      ],
+    };
+
+    rules = placeStyleXRule(rules, PAGES_APP_GLOB, pagesAppRule, 'first');
   }
 
   return {
@@ -211,16 +211,7 @@ function withCarrierSetup(
     ...(moduleLoader.transport === 'graph' && {
       compiler: checkStylesAfterCompile(nextConfig.compiler, pluginOptions, moduleLoader.stateDir),
     }),
-    turbopack: {
-      ...nextConfig.turbopack,
-      // StyleX must read the source that the user wrote, so its rules are before
-      // the rules of the user. Each one goes to the first place, so the last one
-      // that is placed is the first one that applies.
-      rules: stylexRules.reduceRight(
-        (rules, [glob, rule]) => placeStyleXRule(rules, glob, rule, 'first'),
-        nextConfig.turbopack?.rules ?? {}
-      ),
-    },
+    turbopack: { ...nextConfig.turbopack, rules },
   };
 }
 
@@ -286,7 +277,7 @@ function withStyleX(
     assertWritable({ rsOptions, stylexImports });
     warnAboutUnusedOptions(options);
 
-    return withPostcssSetup(options);
+    return (nextConfig = {}) => withPostcssSetup(options, nextConfig);
   }
 
   const loaderOptions = { rsOptions, stylexImports, useCSSLayers, extractionPackages };

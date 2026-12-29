@@ -74,7 +74,12 @@ module.exports = {
 };
 ```
 
-Modify your `next.config.ts` to configure the loader for Turbopack:
+Then add the loader to your `next.config.ts`. The rule must have each extension
+that your StyleX files use. A token file such as `tokens.stylex.ts` is one of
+them. `rsOptions` must be the same as in `postcss.config.js`, because the two
+must give the same class names.
+
+<!-- stylex:include-extensions -->
 
 ```ts
 import type { NextConfig } from 'next';
@@ -82,13 +87,13 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   turbopack: {
     rules: {
-      '*.tsx': {
+      '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}': {
         loaders: [
           {
             loader: '@stylexswc/turbopack-plugin/loader',
             options: {
               rsOptions: {
-                dev: process.env.NODE_ENV !== 'production',
+                dev: process.env.NODE_ENV === 'development',
                 // ... other StyleX options
               },
             },
@@ -150,13 +155,13 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   turbopack: {
     rules: {
-      '*.tsx': {
+      '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}': {
         loaders: [
           {
             loader: '@stylexswc/turbopack-plugin/loader',
             options: {
               rsOptions: {
-                dev: process.env.NODE_ENV !== 'production',
+                dev: process.env.NODE_ENV === 'development',
                 include: ['app/**/*.{ts,tsx}', 'components/**/*.{ts,tsx}'],
                 exclude: ['**/*.test.*', '**/*.stories.*', '**/__tests__/**'],
               },

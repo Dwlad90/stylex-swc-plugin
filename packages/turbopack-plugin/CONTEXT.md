@@ -60,7 +60,8 @@ _Avoid_: module graph, dependency graph, rules variant
 **Followed import**:
 An import that the rules graph goes through. It is an import of a file of the
 application, by a relative path or an alias, or an import of a **followed
-package**: a package in `transpilePackages` or `extractionPackages`. An alias
+package**: a package in `transpilePackages` or `extractionPackages`, or one with
+the scope `@stylexjs/`, but not the runtime `@stylexjs/stylex`. An alias
 looks the same as the name of a package. The file that Turbopack finds, and a
 link in `node_modules`, show the difference. If a workspace package has a link
 and an alias with the same name, it is a package, and it must be in one of the

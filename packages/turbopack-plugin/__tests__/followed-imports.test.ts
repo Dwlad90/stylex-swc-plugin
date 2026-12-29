@@ -149,6 +149,39 @@ describe('the imports whose rules are in the stylesheet', () => {
     expect(await follow(specifier, file)).toEqual({ files: [], warnings: [] });
   });
 
+  // The webpack plugin compiles these packages by default too.
+  test.each([
+    ['@stylexjs/open-props', '@stylexjs/open-props/lib/colors.stylex'],
+    ['an alias', 'props'],
+  ])('follow the packages of StyleX by default: %s', async (_name, specifier) => {
+    const file = 'node_modules/@stylexjs/open-props/lib/colors.stylex.js';
+
+    writePackage('node_modules/@stylexjs/open-props', '@stylexjs/open-props');
+
+    expect(await follow(specifier, file, { followedPackages: [] })).toEqual({
+      files: [file],
+      warnings: [],
+    });
+  });
+
+  // Almost each module imports the runtime, which has no styles. A search for its files
+  // in each directory would only cost time.
+  test('do not follow the runtime of StyleX', async () => {
+    writePackage('node_modules/@stylexjs/stylex', '@stylexjs/stylex');
+
+    for (const specifier of ['@stylexjs/stylex', 'runtime']) {
+      expect(await follow(specifier, 'node_modules/@stylexjs/stylex/lib/stylex.js')).toEqual({
+        files: [],
+        warnings: [],
+      });
+    }
+
+    expect(await follow('@stylexjs/stylex')).toEqual({ files: [], warnings: [] });
+    // The end of the scope is a part of the match.
+    writePackage('node_modules/@stylexjs-ui/a', '@stylexjs-ui/a');
+    expect((await follow('@stylexjs-ui/a', 'node_modules/@stylexjs-ui/a/i.js')).files).toEqual([]);
+  });
+
   test('stop at a package that a package of the list imports', async () => {
     writePackage('node_modules/ui', 'ui');
     writePackage('node_modules/other', 'other');

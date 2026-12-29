@@ -3,6 +3,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { DEFAULT_STYLEX_PACKAGES } from '@stylexswc/plugin-shared/constants';
+
 import { namedPackageOf, nearestPackageOf, packageNameIn } from './package-of';
 import type { PackageLookups } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
@@ -14,6 +16,14 @@ export interface FollowScope {
   /** Most modules are in the same few directories, and each import needs some lookups. */
   readonly lookups: PackageLookups;
 }
+
+/** The package of the runtime. It has no styles, and almost each module imports it. */
+const RUNTIME_PACKAGE = '@stylexjs/stylex';
+
+/** Tells whether the styles of a package go into the stylesheet, by a list or by default. */
+const isFollowedPackage = (name: string, { followedPackages }: FollowScope): boolean =>
+  followedPackages.has(name) ||
+  (name !== RUNTIME_PACKAGE && DEFAULT_STYLEX_PACKAGES.some(prefix => name.startsWith(prefix)));
 
 const isRelative = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
 
@@ -41,8 +51,8 @@ function isLinkedPackage(importer: string, name: string): boolean {
  * relative import, or it names a followed package. It needs no file, so it
  * also selects the imports that get a warning if there is no file.
  */
-export const isFollowedByName = (specifier: string, { followedPackages }: FollowScope): boolean =>
-  isRelative(specifier) || followedPackages.has(packageNameIn(specifier));
+export const isFollowedByName = (specifier: string, scope: FollowScope): boolean =>
+  isRelative(specifier) || isFollowedPackage(packageNameIn(specifier), scope);
 
 /**
  * Tells whether the rules graph goes from a module to a file that it imports.
@@ -63,7 +73,7 @@ export function isFollowed(
   const owner = namedPackageOf(file, scope.lookups);
 
   // An alias can go to a followed package.
-  if (owner?.name !== undefined && scope.followedPackages.has(owner.name)) {
+  if (owner?.name !== undefined && isFollowedPackage(owner.name, scope)) {
     return true;
   }
 

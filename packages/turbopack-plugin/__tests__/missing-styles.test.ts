@@ -179,6 +179,22 @@ test('a style is missing when a module of the sheet was compiled again later', (
   );
 });
 
+// The two loaders can read a module at two times, and the user can edit it between them.
+test.each([
+  ['before', [rule('x1'), rule('x2')], [rule('x1')]],
+  ['after', [rule('x1')], [rule('x1'), rule('x2')]],
+])('a style is missing when its text was compiled %s the one of the sheet', (_name, ...texts) => {
+  for (const rules of texts) {
+    compiled('page.js', ...rules);
+  }
+
+  inSheet(['page.js'], rule('x1'));
+
+  expect(check({ 'static/a.css': '.x1{color:red}', 'server/a.js': '"x1 x2"' })).toEqual(
+    missing('page.js')
+  );
+});
+
 describe('a style is not missing', () => {
   test('when a different module gives the same rule', () => {
     compiled('widget.js', rule('x1'));

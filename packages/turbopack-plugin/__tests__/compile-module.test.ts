@@ -291,9 +291,11 @@ describe('a module that is compiled for a build', () => {
     markSavedResult();
 
     expect((await run(change)).code).not.toBe('saved');
-    expect(
-      readdirSync(path.join(projectDir, '.next', 'cache', 'stylexswc', 'compile'))
-    ).toHaveLength(1);
+
+    const names = readdirSync(path.join(projectDir, '.next', 'cache', 'stylexswc', 'compile'));
+
+    // The check for missing styles reads the old rules from a different file.
+    expect(names.filter(name => !name.startsWith('replaced-'))).toHaveLength(1);
   });
 
   // The compiler reads the globs of `include` and `exclude` from this directory.

@@ -210,13 +210,16 @@ describe('the rules graph', () => {
 // The code would then come from the new text, and the sheet from the old one.
 describe('a file that changes after the graph read it', () => {
   /** Changes the files when the graph searches for the first import of `late.js`. */
-  const collectWith = (change: () => void): Promise<CollectedGraph> => {
+  const collectWith = (
+    change: () => void,
+    edited = styled(2, ['./old'])
+  ): Promise<CollectedGraph> => {
     let hasChanged = false;
 
     return collect(
       {
         'page.js': styled(1, ['./edited', './late']),
-        'edited.js': styled(2, ['./old']),
+        'edited.js': edited,
         'old.js': styled(3),
         'late.js': styled(4, ['./last']),
         'last.js': styled(5),
@@ -236,13 +239,85 @@ describe('a file that changes after the graph read it', () => {
     );
   };
 
-  test('gives the rules and the imports of its new text', async () => {
+  // Turbopack can read the file before the change or after it.
+  test('gives the rules of both texts, and the imports of the new one', async () => {
     const { marks } = await collectWith(() => {
       writeFiles(directory, { 'edited.js': styled(20, ['./new']), 'new.js': styled(30) });
     });
 
     // The rules of the old import do no harm.
-    expect(marks).toEqual([1, 3, 4, 5, 20, 30]);
+    expect(marks).toEqual([1, 2, 3, 4, 5, 20, 30]);
+  });
+
+  // The compiler uses the first value of a variable that it gets.
+  test('gives a variable only its new value', async () => {
+    const tokens = (color: string): string =>
+      `import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: '${color}' });`;
+
+    writeFiles(directory, { 'edited.stylex.js': tokens('red') });
+
+    const { rules } = await collectWith(() => {
+      writeFiles(directory, { 'edited.stylex.js': tokens('blue') });
+    }, "import './edited.stylex';");
+    const sheet = buildStylesheet(rules, {});
+
+    expect(sheet).toContain(':blue');
+    expect(sheet).not.toContain(':red');
+  });
+
+  test('gives its rules if it is absent for a short time', async () => {
+    let hasChanged = false;
+    const { marks } = await collect(
+      {
+        'page.js': styled(1, ['./edited', './late']),
+        'edited.js': styled(2),
+        'late.js': styled(3, ['./last']),
+        'last.js': styled(4),
+        'more.js': styled(5),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last' && !hasChanged) {
+            hasChanged = true;
+            await wait(100);
+            rmSync(path.join(directory, 'edited.js'));
+            writeFiles(directory, { 'late.js': styled(3, ['./last', './more']) });
+          } else if (specifier === './more') {
+            writeFiles(directory, { 'edited.js': styled(2) });
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(marks).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  test('gives a warning if it changes again and again', async () => {
+    let edits = 0;
+    const { marks, warnings } = await collect(
+      { 'page.js': styled(1, ['./edit0']), 'last.js': styled(2) },
+      {
+        resolve: (from, specifier) => {
+          if (!specifier.startsWith('.')) {
+            return undefined;
+          }
+
+          // The next text has a different import, so there is a new search for it.
+          if (edits < 100) {
+            edits += 1;
+            writeFiles(directory, { 'page.js': styled(1, [`./edit${edits}`]) });
+          }
+
+          return path.join(from, 'last.js');
+        },
+      }
+    );
+
+    expect(edits).toBeLessThan(20);
+    expect(marks).toContain(2);
+    expect(warnings).toEqual([expect.stringContaining(path.join(directory, 'page.js'))]);
   });
 
   test('gives no rules if it is deleted, and no error', async () => {

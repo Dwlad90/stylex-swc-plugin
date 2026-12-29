@@ -16,7 +16,13 @@ import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { compileModule, isTokenImport } from './compile-module';
-import { fileStateOf, isFile } from './file-state';
+import {
+  MAX_REPEATS,
+  changedFilesOf,
+  fileStateOf,
+  isFile,
+  unstableFileWarning,
+} from './file-state';
 import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-imports';
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
@@ -261,11 +267,15 @@ async function assertReadable(
   }
 }
 
-/** Gives the visited files that are different now from the text that the graph read. */
-const changedFilesOf = ({ versions }: Run): string[] =>
-  Array.from(versions)
-    .filter(([file, version]) => fileStateOf(file)?.version !== version)
-    .map(([file]) => file);
+/** What the visits of all modules give. */
+interface VisitedGraph {
+  /** The value is absent until the visit ends. */
+  readonly modules: ReadonlyMap<string, VisitedModule | undefined>;
+  /** The rules of the texts that an edit replaced during the visits. */
+  readonly replacedRules: readonly StyleXRule[];
+  /** The files that did not stop changing. */
+  readonly unstableFiles: readonly string[];
+}
 
 /**
  * Visits each module that the roots reach, one time each.
@@ -274,11 +284,8 @@ const changedFilesOf = ({ versions }: Run): string[] =>
  * Turbopack, and one slow module must not stop the others. A visit starts the next one only
  * after an `await`, so a long chain of imports cannot fill the call stack.
  */
-async function visitAll(
-  run: Run,
-  roots: readonly string[]
-): Promise<ReadonlyMap<string, VisitedModule | undefined>> {
-  /** The value is absent until the visit ends. */
+async function visitAll(run: Run, roots: readonly string[]): Promise<VisitedGraph> {
+  const replacedRules: StyleXRule[] = [];
   const modules = new Map<string, VisitedModule | undefined>();
   let hasFailed = false;
 
@@ -301,19 +308,40 @@ async function visitAll(
 
   await Promise.all(roots.map(visit));
 
-  // Turbopack starts to watch the files only at the end of the loader, and it can read a file
-  // later than the graph. The code would then come from a newer text than the stylesheet.
-  for (let changed = changedFilesOf(run); changed.length > 0; changed = changedFilesOf(run)) {
+  let changed = changedFilesOf(run.versions);
+
+  // Turbopack starts to watch the files only at the end of the loader. It can read a file before
+  // an edit or after it, so the stylesheet needs the rules of both texts.
+  for (let repeat = 0; repeat < MAX_REPEATS && changed.length > 0; repeat += 1) {
+    // A module that still imports a deleted file gives the error.
+    const present = changed.filter(isFile);
+
+    replacedRules.push(...present.flatMap(file => modules.get(file)?.rules ?? []));
+
     for (const file of changed) {
       modules.delete(file);
-      run.versions.delete(file);
+      // A deleted file can come back before the next comparison.
+      run.versions.set(file, undefined);
     }
 
-    // A module that still imports a deleted file gives the error.
-    await Promise.all(changed.filter(isFile).map(visit));
+    await Promise.all(present.map(visit));
+    changed = changedFilesOf(run.versions);
   }
 
-  return modules;
+  return { modules, replacedRules, unstableFiles: changed };
+}
+
+/**
+ * Gives the replaced rules whose key no present rule has. A variable keeps its key when its
+ * value changes, and the sheet must have only the new value.
+ */
+function rulesWithOwnKey(
+  replaced: readonly StyleXRule[],
+  present: readonly StyleXRule[]
+): StyleXRule[] {
+  const keys = new Set(present.map(([key]) => key));
+
+  return replaced.filter(([key]) => !keys.has(key));
 }
 
 /**
@@ -381,10 +409,14 @@ export async function rulesOfGraph(
 
   await assertReadable(run.loader, roots, loaderOptions.stateDir);
 
-  const modules = await visitAll(run, roots);
+  const { modules, replacedRules, unstableFiles } = await visitAll(run, roots);
   const files = Array.from(modules.keys()).sort();
   const visits = files.flatMap(file => modules.get(file) ?? []);
   const rulesPerModule = visits.map(({ rules }) => rules);
+
+  if (replacedRules.length > 0) {
+    rulesPerModule.push(rulesWithOwnKey(replacedRules, rulesPerModule.flat()));
+  }
 
   run.importLists.save();
   saveSheetRecord(loaderOptions.stateDir, files, rulesPerModule.flat());
@@ -392,6 +424,7 @@ export async function rulesOfGraph(
   const warnings = new Set([
     ...unusedGlobs.map(glob => `The extractionRoots glob "${glob}" matches no file.`),
     ...visits.flatMap(visit => visit.warnings),
+    ...unstableFiles.map(unstableFileWarning),
   ]);
 
   for (const warning of warnings) {

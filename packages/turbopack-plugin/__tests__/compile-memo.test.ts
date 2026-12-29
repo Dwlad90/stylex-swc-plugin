@@ -127,6 +127,23 @@ describe('the compile memo', () => {
     expect(readdirSync(memoDirectory())).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.json$/)]);
   });
 
+  test('keeps the rules of only one replaced text, and not its code', async () => {
+    for (let edit = 0; edit < 20; edit += 1) {
+      const rule: StyleXRule = [`x${edit}`, { ltr: `.x${edit}{color:red}`, rtl: null }, 3000];
+      const result = { code: `code ${edit}`, metadata: { stylex: [rule] } };
+
+      await memoizeCompile(request({ inputs: edit, compile: () => result }));
+    }
+
+    const texts = readdirSync(memoDirectory()).map(name =>
+      readFileSync(path.join(memoDirectory(), name), 'utf8')
+    );
+
+    expect(texts).toHaveLength(2);
+    expect(texts.filter(text => text.includes('.x18{'))).toHaveLength(1);
+    expect(texts.join('')).not.toContain('code 18');
+  });
+
   // A write into the old file would keep its inode, and a reader could see a part.
   test('replaces an entry with a new file', async () => {
     const file = await saveEntry();

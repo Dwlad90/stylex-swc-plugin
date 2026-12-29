@@ -33,6 +33,7 @@ import {
   hashOf,
   ignoreDiskError,
   isEntryName,
+  removeState,
   savedIdIn,
   stateDirectory,
   writeFileAtomic,
@@ -177,14 +178,39 @@ function removeAbandonedLock(lock: string): void {
   }
 }
 
-/** Writes an entry into the directory of the memo, which must exist. */
-function writeMemoEntry(file: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
-  const wasOnDisk = existsSync(entry.file);
+/**
+ * The name of the entry that the last one replaced. The user can edit a module between the read
+ * of Turbopack and the one of the carrier loader. The code then has a style that only this
+ * entry has.
+ */
+const replacedNameOf = (name: string): string => `replaced-${name}`;
 
-  writeFileAtomic(
-    file,
-    JSON.stringify({ ...entry, wasOnDisk } satisfies MemoEntry, writeConstantAsText)
-  );
+const rulesOf = ({ result }: Pick<MemoEntry, 'result'>): readonly StyleXRule[] =>
+  result.metadata.stylex ?? [];
+
+/**
+ * Writes an entry into the directory of the memo, which must exist. If the rules change, the old
+ * entry stays under a different name.
+ */
+function writeMemoEntry(directory: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
+  const name = entryNameOf(entry.file);
+  const file = path.join(directory, name);
+  const wasOnDisk = existsSync(entry.file);
+  const replaced = readMemoEntry(file);
+  const textOf = (value: unknown): string => JSON.stringify(value, writeConstantAsText);
+
+  if (
+    replaced !== undefined &&
+    rulesOf(replaced).length > 0 &&
+    textOf(rulesOf(replaced)) !== textOf(rulesOf(entry))
+  ) {
+    // Only the check for missing styles reads this, so the code is not necessary.
+    const result = { code: '', metadata: replaced.result.metadata };
+
+    writeFileAtomic(path.join(directory, replacedNameOf(name)), textOf({ ...replaced, result }));
+  }
+
+  writeFileAtomic(file, textOf({ ...entry, wasOnDisk } satisfies MemoEntry));
 }
 
 /** The version of an entry, or `undefined` if there is none or the disk refuses the question. */
@@ -290,7 +316,7 @@ export async function memoizeCompile<Files>(
       const { result, files, dependencies } = await compileWithDependencies(request);
 
       ignoreDiskError(() => {
-        writeMemoEntry(file, { file: request.file, inputs, dependencies, result });
+        writeMemoEntry(directory, { file: request.file, inputs, dependencies, result });
       });
 
       return { result, files };
@@ -314,7 +340,7 @@ export function recordRules(stateDir: string, { file, rules }: CompiledRules): v
 
   ignoreDiskError(() => {
     mkdirSync(directory, { recursive: true });
-    writeMemoEntry(path.join(directory, entryNameOf(file)), {
+    writeMemoEntry(directory, {
       file,
       // No hash is an empty text, so `memoizeCompile` does not use this entry.
       inputs: '',
@@ -325,9 +351,9 @@ export function recordRules(stateDir: string, { file, rules }: CompiledRules): v
 }
 
 /** @throws `UnreadableFileError` if the memo is lost. */
-function entryNamesIn(directory: string): string[] {
+function namesIn(directory: string): string[] {
   try {
-    return readdirSync(directory).filter(isEntryName);
+    return readdirSync(directory);
   } catch (error) {
     throw new UnreadableFileError(directory, error);
   }
@@ -342,8 +368,11 @@ export interface KnownModules {
 
 /**
  * Gives the rules of each module in the memo, without the modules that are known and those
- * whose file is deleted. The entry of a deleted file stays on the disk: if the same text comes
- * back, Turbopack uses its cache, and no loader writes the entry again.
+ * whose file is deleted. For a known module whose rules changed at some time, it gives the rules
+ * of the last two texts, because the caller can have either.
+ *
+ * The entry of a deleted file stays on the disk: if the same text comes back, Turbopack uses its
+ * cache, and no loader writes the entry again.
  *
  * @throws `UnreadableFileError` if the memo is lost.
  */
@@ -354,14 +383,30 @@ export function compiledRulesWithout(stateDir: string, known?: KnownModules): Co
   const isNew = (name: string): boolean =>
     (fileStateOf(path.join(directory, name))?.changeTime ?? 0) >= (known?.savedAt ?? 0);
 
-  return entryNamesIn(directory)
-    .filter(name => !knownNames.has(name) || isNew(name))
-    .flatMap(name => {
-      const entry = readMemoEntry(path.join(directory, name));
+  const names = new Set(namesIn(directory));
+  const readNow = (name: string): MemoEntry | undefined => {
+    const entry = readMemoEntry(path.join(directory, name));
 
-      return entry === undefined || (entry.wasOnDisk && !existsSync(entry.file))
-        ? []
-        : { file: entry.file, rules: entry.result.metadata.stylex ?? [] };
+    return entry?.wasOnDisk && !existsSync(entry.file) ? undefined : entry;
+  };
+
+  const namesToRead = (name: string): string[] => {
+    const replacedName = replacedNameOf(name);
+
+    if (knownNames.has(name) && names.has(replacedName)) {
+      return [name, replacedName];
+    }
+
+    return !knownNames.has(name) || isNew(name) ? [name] : [];
+  };
+
+  return Array.from(names)
+    .filter(isEntryName)
+    .flatMap(name => {
+      const entries = namesToRead(name).flatMap(nameToRead => readNow(nameToRead) ?? []);
+      const [first] = entries;
+
+      return first === undefined ? [] : { file: first.file, rules: entries.flatMap(rulesOf) };
     });
 }
 
@@ -383,6 +428,5 @@ export function openCompileMemo(stateDir: string): string {
 
 /** Removes all saved results. */
 export function clearCompileMemo(stateDir: string): void {
-  // A loader can write an entry at the same time, thus the retries.
-  rmSync(memoDirectory(stateDir), { recursive: true, force: true, maxRetries: 5 });
+  removeState(memoDirectory(stateDir));
 }

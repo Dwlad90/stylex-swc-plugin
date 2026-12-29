@@ -83,6 +83,16 @@ export function writeFileAtomic(file: string, text: string): void {
 }
 
 /**
+ * Deletes the directory of one kind of saved state. Its id goes first. If the process stops
+ * before the end, the state has no id, and nothing uses the files that remain.
+ */
+export function removeState(directory: string): void {
+  rmSync(path.join(directory, ID_NAME), { force: true });
+  // A loader can write an entry at the same time, thus the retries.
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+}
+
+/**
  * Writes a file that a watcher can see. A file with the same text is not written
  * again, because a watcher would see that as a change.
  */

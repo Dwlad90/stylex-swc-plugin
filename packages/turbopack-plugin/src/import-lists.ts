@@ -17,10 +17,10 @@ import { hasKnownPlugins } from './compile-module';
 import { readIfPresent } from './file-state';
 import { hashOf, ignoreDiskError, writeFileAtomic } from './generated-files';
 import type { GraphLoaderOptions } from './types';
-import { compilerOptionsOf } from './utils';
+import { compilerOptionsOf, isListOfTexts, isObject } from './utils';
 
-/** The hash of the source text of a module, and its imports. */
-type ImportList = readonly [hash: string, imports: readonly string[]];
+/** A tuple, because the file has thousands of these. */
+type ImportList = readonly [sourceHash: string, imports: readonly string[]];
 
 interface SavedLists {
   /** The hash of the options that made the lists. */
@@ -41,18 +41,9 @@ export interface ImportLists {
 }
 
 const isSavedLists = (value: unknown): value is SavedLists =>
-  typeof value === 'object' &&
-  value !== null &&
-  'options' in value &&
-  'lists' in value &&
-  typeof value.lists === 'object' &&
-  value.lists !== null &&
-  Object.values(value.lists).every(
-    list =>
-      Array.isArray(list) &&
-      Array.isArray(list[1]) &&
-      list[1].every(specifier => typeof specifier === 'string')
-  );
+  isObject(value) &&
+  isObject(value.lists) &&
+  Object.values(value.lists).every(list => Array.isArray(list) && isListOfTexts(list[1]));
 
 /** A file that is absent, damaged or from different options gives no lists. */
 function readLists(file: string, options: string): Map<string, ImportList> {
@@ -93,13 +84,16 @@ export function openImportLists(loaderOptions: GraphLoaderOptions): ImportLists 
 
   return {
     importsOf: (file, source) => {
-      const hash = hashOf(source);
-      const saved = known.get(file);
-      const list: ImportList = saved?.[0] === hash ? saved : [hash, findImports(file, source)];
+      const sourceHash = hashOf(source);
+      const [savedHash, savedImports] = known.get(file) ?? [];
+      const imports =
+        savedImports !== undefined && savedHash === sourceHash
+          ? savedImports
+          : findImports(file, source);
 
-      used.set(file, list);
+      used.set(file, [sourceHash, imports]);
 
-      return list[1];
+      return imports;
     },
     save: () => {
       ignoreDiskError(() => {

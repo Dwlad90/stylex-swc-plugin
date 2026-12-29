@@ -11,6 +11,7 @@ import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 
 import { UnreadableFileError, readIfPresent } from './file-state';
+import { isObject } from './utils';
 
 export interface OutputPage {
   /** The path of the page in the project, without the extension, such as `app/(shop)/page`. */
@@ -56,7 +57,7 @@ const NOT_A_PAGE = /^\/(?:_app|_document|api(?:\/.*)?)$/;
 type JsonObject = Readonly<Record<string, unknown>>;
 
 const isJsonObject = (value: unknown): value is JsonObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+  isObject(value) && !Array.isArray(value);
 
 /**
  * Reads a JSON file of Next.js. A project with one router does not have the files of the other.

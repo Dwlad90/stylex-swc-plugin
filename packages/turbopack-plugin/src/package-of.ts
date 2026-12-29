@@ -3,6 +3,7 @@
 import path from 'node:path';
 
 import { fileStateOf, readIfPresent } from './file-state';
+import { isObject } from './utils';
 
 interface Package {
   /** The directory of the `package.json`. */
@@ -31,18 +32,14 @@ function parseManifest(text: string): unknown {
 
 function readPackage(directory: string, manifest: string, version: string): Package {
   const fields = parseManifest(readIfPresent(manifest) ?? '');
-  const isObject = typeof fields === 'object' && fields !== null;
+  const { name, browser } = isObject(fields) ? fields : {};
 
   return {
     directory,
     manifest,
     version,
-    name: isObject && 'name' in fields && typeof fields.name === 'string' ? fields.name : undefined,
-    hasBrowserMap:
-      isObject &&
-      'browser' in fields &&
-      typeof fields.browser === 'object' &&
-      fields.browser !== null,
+    name: typeof name === 'string' ? name : undefined,
+    hasBrowserMap: isObject(browser),
   };
 }
 

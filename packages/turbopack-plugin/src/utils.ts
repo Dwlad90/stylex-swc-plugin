@@ -43,9 +43,13 @@ const compilerOptions = new WeakMap<CompileOptions, Partial<StyleXOptions>>();
 export const compilerOptionsOf = (loaderOptions: CompileOptions): Partial<StyleXOptions> =>
   memoized(compilerOptions, loaderOptions, readCompilerOptions);
 
+/** Tells whether a value that was read from a file is an object, which can be a list. */
+export const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null;
+
 /** Tells whether a value that was read from a file is a list of texts. */
-export const isListOfNames = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every(name => typeof name === 'string');
+export const isListOfTexts = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(text => typeof text === 'string');
 
 /** The message of a value that was thrown. */
 export const errorMessage = (error: unknown): string =>

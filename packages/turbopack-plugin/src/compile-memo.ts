@@ -38,6 +38,7 @@ import {
   writeFileAtomic,
   writeGeneratedFile,
 } from './generated-files';
+import { isObject } from './utils';
 
 /**
  * The longest time that a loader waits for a process that runs. A compile takes some
@@ -92,27 +93,19 @@ export interface MemoizedResult<Files> {
 export const memoDirectory = (stateDir: string): string => stateDirectory(stateDir, 'compile');
 
 const hasRules = (metadata: unknown): boolean =>
-  typeof metadata === 'object' &&
-  metadata !== null &&
-  (!('stylex' in metadata) || Array.isArray(metadata.stylex));
+  isObject(metadata) && (!('stylex' in metadata) || Array.isArray(metadata.stylex));
 
 const isEntry = (value: unknown): value is MemoEntry =>
-  typeof value === 'object' &&
-  value !== null &&
-  'file' in value &&
+  isObject(value) &&
   typeof value.file === 'string' &&
-  'wasOnDisk' in value &&
   typeof value.wasOnDisk === 'boolean' &&
   'inputs' in value &&
   'dependencies' in value &&
-  'result' in value &&
-  typeof value.result === 'object' &&
-  value.result !== null &&
-  'metadata' in value.result &&
+  isObject(value.result) &&
   hasRules(value.result.metadata);
 
 /** An entry that is absent or damaged gives `undefined`. */
-function readEntry(file: string): MemoEntry | undefined {
+function readMemoEntry(file: string): MemoEntry | undefined {
   try {
     const entry: unknown = JSON.parse(readFileSync(file, 'utf8'));
 
@@ -185,7 +178,7 @@ function removeAbandonedLock(lock: string): void {
 }
 
 /** Writes an entry into the directory of the memo, which must exist. */
-function writeEntry(file: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
+function writeMemoEntry(file: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
   const wasOnDisk = existsSync(entry.file);
 
   writeFileAtomic(
@@ -224,7 +217,7 @@ export async function memoizeCompile<Files>(
       return undefined;
     }
 
-    const entry = readEntry(file);
+    const entry = readMemoEntry(file);
 
     if (entry?.inputs === inputs) {
       const { key, files } = await dependenciesOf(entry.result);
@@ -272,7 +265,7 @@ export async function memoizeCompile<Files>(
       const { key: dependencies, files } = await dependenciesOf(result);
 
       ignoreDiskError(() => {
-        writeEntry(file, { file: request.file, inputs, dependencies, result });
+        writeMemoEntry(file, { file: request.file, inputs, dependencies, result });
       });
 
       return { result, files };
@@ -296,7 +289,7 @@ export function recordRules(stateDir: string, { file, rules }: CompiledRules): v
 
   ignoreDiskError(() => {
     mkdirSync(directory, { recursive: true });
-    writeEntry(path.join(directory, entryNameOf(file)), {
+    writeMemoEntry(path.join(directory, entryNameOf(file)), {
       file,
       // No hash is an empty text, so `memoizeCompile` does not use this entry.
       inputs: '',
@@ -339,7 +332,7 @@ export function compiledRulesWithout(stateDir: string, known?: KnownModules): Co
   return entryNamesIn(directory)
     .filter(name => !knownNames.has(name) || isNew(name))
     .flatMap(name => {
-      const entry = readEntry(path.join(directory, name));
+      const entry = readMemoEntry(path.join(directory, name));
 
       return entry === undefined || (entry.wasOnDisk && !existsSync(entry.file))
         ? []

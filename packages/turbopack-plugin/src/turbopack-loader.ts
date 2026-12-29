@@ -1,6 +1,7 @@
 import { EMPTY_ON_PURPOSE_REGEXP } from '@stylexswc/plugin-shared/compile';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import { runLoader } from '@stylexswc/plugin-shared/run-loader';
+import type { LoaderOutput } from '@stylexswc/plugin-shared/run-loader';
 import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
@@ -12,14 +13,11 @@ import { compilerOptionsOf } from './utils';
 
 export type { StyleXTurbopackLoaderOptions } from './types';
 
-/** What the loader gives to the next one: the code and its source map. */
-type Output = [code: InputCode, map: SourceMap];
-
 async function transform(
   loader: LoaderContext<StyleXTurbopackLoaderOptions>,
   inputCode: InputCode,
   inputSourceMap: SourceMap
-): Promise<Output> {
+): Promise<LoaderOutput> {
   const options = loader.getOptions();
 
   if (!inputCode) {

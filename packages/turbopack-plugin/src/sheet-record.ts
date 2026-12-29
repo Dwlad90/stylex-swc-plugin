@@ -11,7 +11,7 @@ import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { memoDirectory } from './compile-memo';
 import { fileStateOf, readIfPresent } from './file-state';
 import { writeFileAtomic } from './generated-files';
-import { isListOfNames } from './utils';
+import { isListOfTexts, isObject } from './utils';
 
 export interface SheetRecord {
   /** The absolute path of each module in the rules graph. */
@@ -32,12 +32,7 @@ const sheetRecordOf = (stateDir: string): string =>
   path.join(memoDirectory(stateDir), 'sheet.json');
 
 const isSheetRecord = (value: unknown): value is SheetRecord =>
-  typeof value === 'object' &&
-  value !== null &&
-  'files' in value &&
-  isListOfNames(value.files) &&
-  'keys' in value &&
-  isListOfNames(value.keys);
+  isObject(value) && isListOfTexts(value.files) && isListOfTexts(value.keys);
 
 /**
  * The keys that the text of the rules has. A constant has no text, and its key can be a usual

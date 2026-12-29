@@ -26,7 +26,7 @@ import {
   writeGeneratedFile,
 } from './generated-files';
 import type { CompileOptions } from './types';
-import { isListOfNames } from './utils';
+import { isListOfTexts, isObject } from './utils';
 
 const STAMP_NAME = 'stamp';
 
@@ -75,18 +75,12 @@ export interface RuleLedger {
 const ledgerDirectory = (stateDir: string): string => stateDirectory(stateDir, 'ledger');
 
 const isStoredEntry = (value: unknown): value is StoredEntry =>
-  typeof value === 'object' &&
-  value !== null &&
-  'file' in value &&
+  isObject(value) &&
   typeof value.file === 'string' &&
-  'wasOnDisk' in value &&
   typeof value.wasOnDisk === 'boolean' &&
-  'rules' in value &&
   Array.isArray(value.rules) &&
   value.rules.every(Array.isArray) &&
-  'tokenFiles' in value &&
-  isListOfNames(value.tokenFiles) &&
-  'source' in value &&
+  isListOfTexts(value.tokenFiles) &&
   typeof value.source === 'string';
 
 /** The directory of the project, which has the generated files. */
@@ -269,7 +263,7 @@ interface CachedEntry {
  */
 const cachedEntries = new Map<string, CachedEntry>();
 
-function readEntry(file: string): SavedEntry | undefined {
+function readLedgerEntry(file: string): SavedEntry | undefined {
   const state = fileStateOf(file);
 
   if (state === undefined) {
@@ -332,7 +326,7 @@ export function readEntries(stateDir: string): SavedEntry[] {
   }
 
   // A different loader can remove an entry at the same time.
-  return Array.from(files).flatMap(file => readEntry(file) ?? []);
+  return Array.from(files).flatMap(file => readLedgerEntry(file) ?? []);
 }
 
 /** Gives the entry in a text, or `undefined` if the text is absent or damaged. */

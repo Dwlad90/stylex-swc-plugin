@@ -12,7 +12,7 @@ export interface ProjectConfig {
   mode: 'development' | 'production' | undefined;
   devtool: false;
   output: { path: string; filename: string };
-  optimization: { minimize: false; splitChunks: { chunks: 'all' } };
+  optimization: { concatenateModules: boolean; minimize: false; splitChunks: { chunks: 'all' } };
   resolve: { alias: Record<string, string> };
   plugins: ProjectPlugin[];
 }
@@ -36,11 +36,32 @@ interface ProjectCompilation {
   };
 }
 
+interface StatsModule {
+  built?: boolean;
+  identifier?: string;
+  /** The parts of a module that the bundler joined from more than one. */
+  modules?: StatsModule[];
+}
+
 interface ProjectStats {
   hasErrors(): boolean;
   toString(options: { all: false; errors: true }): string;
-  toJson(options: { all: false; warnings: true }): { warnings?: Array<{ message: string }> };
+  toJson(options: typeof STATS_OPTIONS): {
+    modules?: StatsModule[];
+    warnings?: Array<{ message: string }>;
+  };
 }
+
+const STATS_OPTIONS = {
+  all: false,
+  warnings: true,
+  modules: true,
+  nestedModules: true,
+  cachedModules: true,
+  ids: true,
+  modulesSpace: Infinity,
+  nestedModulesSpace: Infinity,
+} as const;
 
 interface ProjectWatching {
   close(callback: () => void): void;
@@ -73,6 +94,8 @@ export interface BuildResult {
   /** The text of each file of the output, by its path in the output directory. */
   files: Record<string, string>;
   warnings: string[];
+  /** The identifier of each module that this build compiled, and did not take from a cache. */
+  builtModules: string[];
 }
 
 export interface BuildOptions<Plugin> {
@@ -81,7 +104,15 @@ export interface BuildOptions<Plugin> {
   filename?: string;
   plugin: Plugin;
   cacheDirectory?: string;
+  /** Rspack does not tell which parts of a joined module it compiled. */
+  concatenateModules?: boolean;
   otherPlugins?: ProjectPlugin[];
+}
+
+function builtModulesOf(modules: StatsModule[]): string[] {
+  return modules.flatMap(({ built, identifier = '', modules: parts }) =>
+    parts ? builtModulesOf(parts) : built ? [identifier] : []
+  );
 }
 
 function readFiles(directory: string): Record<string, string> {
@@ -155,12 +186,13 @@ export class BundlerProject<Plugin> {
       }
 
       const files = readFiles(output);
-      const { warnings = [] } = stats.toJson({ all: false, warnings: true });
+      const { modules = [], warnings = [] } = stats.toJson(STATS_OPTIONS);
 
       resolve({
         files,
         css: findStylexCss(files, this.bundler.chunkName),
         warnings: warnings.map(warning => warning.message),
+        builtModules: builtModulesOf(modules),
       });
     };
   }
@@ -171,6 +203,7 @@ export class BundlerProject<Plugin> {
     filename = '[name].js',
     plugin,
     cacheDirectory,
+    concatenateModules = mode === 'production',
     otherPlugins = [],
   }: BuildOptions<Plugin>): { compiler: ProjectCompiler; output: string } {
     this.outputs += 1;
@@ -183,7 +216,7 @@ export class BundlerProject<Plugin> {
         mode,
         devtool: false,
         output: { path: output, filename },
-        optimization: { minimize: false, splitChunks: { chunks: 'all' } },
+        optimization: { concatenateModules, minimize: false, splitChunks: { chunks: 'all' } },
         resolve: {
           alias: {
             [CARRIER_ALIAS]: this.bundler.carrierPath,

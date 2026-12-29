@@ -18,6 +18,8 @@ import type webpack from 'webpack';
 export const STYLEX_CHUNK_NAME = '_stylex-webpack-generated';
 
 const PACKAGE_NAME = '@stylexswc/webpack-plugin';
+/** The name of the loader hash among the values that webpack compares for a cached module. */
+const LOADER_HASH_KEY = `${PACKAGE_NAME} loader`;
 const DEFAULT_CARRIER_PATH = require.resolve('./stylex.css');
 
 export default class StyleXPlugin {
@@ -34,10 +36,19 @@ export default class StyleXPlugin {
     core.resolveDevOption(compiler.options.mode);
 
     const carrierPattern = core.getCarrierPattern();
+    const chunkHashMeta = core.buildChunkHashMeta(PACKAGE_NAME);
+    const loaderHash = core.buildLoaderHash();
+    // Without a name, webpack writes the options as JSON for each module, and
+    // stops at an option that JSON cannot hold.
+    const optionsName = `stylex-${loaderHash}`;
 
-    // The carrier stylesheet has no imports of its own, so force
-    // "sideEffects" to keep it from being tree shaken out of the graph.
     compiler.hooks.normalModuleFactory.tap(PLUGIN_NAME, nmf => {
+      // A pitch loader can import the other loaders again by their request, which
+      // has the name of the options. webpack finds the options here.
+      nmf.ruleSet.references.set(optionsName, core.loaderOption);
+
+      // The carrier stylesheet has no imports of its own, so force
+      // "sideEffects" to keep it from being tree shaken out of the graph.
       nmf.hooks.createModule.tap(PLUGIN_NAME, createData => {
         const modPath = createData.matchResource ?? createData.resourceResolveData?.path;
 
@@ -52,10 +63,12 @@ export default class StyleXPlugin {
     const { ConcatSource, RawSource } = sources;
 
     compiler.hooks.make.tap(PLUGIN_NAME, compilation => {
+      compilation.valueCacheVersions.set(LOADER_HASH_KEY, loaderHash);
+
       // Plugin options change the generated CSS without any module changing;
       // mix them into chunk hashes so long-term caching notices.
       compilation.hooks.chunkHash.tap(PLUGIN_NAME, (_chunk, hash) => {
-        hash.update(core.buildChunkHashMeta(PACKAGE_NAME));
+        hash.update(chunkHashMeta);
       });
 
       // Apply loader to JS modules.
@@ -68,6 +81,15 @@ export default class StyleXPlugin {
           const extname = path.extname(modResource);
 
           if (INCLUDE_REGEXP.test(extname)) {
+            // The loader is not in the request of the module, so the disk cache
+            // does not see its options. With this value webpack builds the module
+            // again after a change. A module without the loader needs it too,
+            // because different filters can select it.
+            if (mod.buildInfo) {
+              mod.buildInfo.valueDependencies ??= new Map();
+              mod.buildInfo.valueDependencies.set(LOADER_HASH_KEY, loaderHash);
+            }
+
             // Add path filtering check, including the node_modules allowlist
             if (!core.shouldProcessFile(mod.resource.split('?', 1)[0] ?? '')) {
               return;
@@ -80,7 +102,7 @@ export default class StyleXPlugin {
             mod.loaders[insertMethod]({
               loader: stylexLoaderPath,
               options: core.loaderOption,
-              ident: null,
+              ident: optionsName,
               type: null,
             });
           } else if (VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN.test(modResource)) {

@@ -1,5 +1,8 @@
+import path from 'path';
+
 import { afterEach, describe, expect, test } from 'vitest';
 
+import type { StyleXPluginOption } from '../src/types';
 import { BundlerProject } from './bundler-project';
 import type { Bundler, ProjectPlugin } from './bundler-project';
 
@@ -178,6 +181,93 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
 
       expect(Object.values(development.files).join('\n')).toMatch(debugName);
       expect(Object.values(production.files).join('\n')).not.toMatch(debugName);
+    });
+  });
+
+  describe(`${name}: a warm disk cache`, () => {
+    const buildTwice = async (
+      first: StyleXPluginOption['rsOptions'],
+      second: StyleXPluginOption['rsOptions']
+    ) => {
+      const project = createProject({
+        'entry.js': entryOf('red', 'blue'),
+        'red.js': styledModule('red', "color: 'red'"),
+        'blue.js': styledModule('blue', "color: 'blue'"),
+      });
+      const cacheDirectory = path.join(project.root, 'cache');
+      const build = (rsOptions: StyleXPluginOption['rsOptions']) =>
+        project.build({
+          cacheDirectory,
+          concatenateModules: false,
+          plugin: bundler.createPlugin({ rsOptions }),
+        });
+
+      return { cold: await build(first), warm: await build(second) };
+    };
+
+    test('gives the same sheet with no compile when nothing changed', async () => {
+      const { cold, warm } = await buildTwice(
+        // A new function and a new expression with the same text are no change.
+        { ...RS_OPTIONS, exclude: [/other/g], env: { wrap: (value: string) => value } },
+        { ...RS_OPTIONS, exclude: [/other/g], env: { wrap: (value: string) => value } }
+      );
+
+      expect(cold.builtModules.filter(id => id.endsWith('red.js'))).toHaveLength(1);
+      expect(warm.builtModules.filter(id => id.endsWith('red.js'))).toEqual([]);
+      expect(cold.css).toContain('color:red');
+      expect(warm.css).toBe(cold.css);
+    });
+
+    test('has only the new class names after a change of the prefix', async () => {
+      const { cold, warm } = await buildTwice(
+        { ...RS_OPTIONS, classNamePrefix: 'old' },
+        { ...RS_OPTIONS, classNamePrefix: 'new' }
+      );
+      const classNames = (css: string | null) => css?.match(/\.(?:old|new)\w+/g);
+
+      expect(classNames(cold.css)).toEqual([
+        expect.stringMatching(/^\.old/),
+        expect.stringMatching(/^\.old/),
+      ]);
+      expect(classNames(warm.css)).toEqual([
+        expect.stringMatching(/^\.new/),
+        expect.stringMatching(/^\.new/),
+      ]);
+      expect(Object.values(warm.files).join('\n')).not.toMatch(/\bold[a-z0-9]{6}/);
+    });
+
+    test('reads a filter again after a change of its regular expression', async () => {
+      const { cold, warm } = await buildTwice(
+        { ...RS_OPTIONS, exclude: [/red\.js$/] },
+        { ...RS_OPTIONS, exclude: [/blue\.js$/] }
+      );
+
+      expect(withoutComments(cold.css)).toMatch(/^\.\w+\{color:blue\}$/);
+      expect(withoutComments(warm.css)).toMatch(/^\.\w+\{color:red\}$/);
+    });
+
+    test('compiles again after a change of a function in the options', async () => {
+      const { cold, warm } = await buildTwice(
+        { ...RS_OPTIONS, env: { wrap: (value: string) => value } },
+        { ...RS_OPTIONS, env: { wrap: (value: string) => `${value}!` } }
+      );
+
+      expect(cold.builtModules.filter(id => id.endsWith('red.js'))).toHaveLength(1);
+      expect(warm.builtModules.filter(id => id.endsWith('red.js'))).toHaveLength(1);
+    });
+
+    test('accepts options that JSON cannot hold', async () => {
+      const cycle: Record<string, unknown> = { size: 1n };
+
+      cycle.self = cycle;
+
+      const { cold, warm } = await buildTwice(
+        { ...RS_OPTIONS, env: { cycle } },
+        { ...RS_OPTIONS, env: { cycle } }
+      );
+
+      expect(cold.css).toContain('color:red');
+      expect(warm.css).toBe(cold.css);
     });
   });
 }

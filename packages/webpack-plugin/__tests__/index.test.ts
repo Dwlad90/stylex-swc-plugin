@@ -27,6 +27,7 @@ function createMockCompiler() {
   const warnings: Error[] = [];
   const compilation = {
     warnings,
+    valueCacheVersions: new Map<string, string>(),
     hooks: {
       chunkHash: {
         tap: vi.fn(),

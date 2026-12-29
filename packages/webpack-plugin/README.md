@@ -395,6 +395,15 @@ them.
 Yes — through the `transformCss` option. The StyleX CSS is produced after the
 regular loader pipeline, so `postcss-loader` alone will not see it.
 
+### Can I use the disk cache of the bundler?
+
+Yes, with `cache: { type: 'filesystem' }`. After a change of the plugin options, or
+of the version of the plugin or the compiler, the bundler compiles the modules
+again. A function in the options is compared by its source text. If the result of
+such a function depends on a value from outside, for example an environment
+variable, add that value to `cache.version`. Also change `cache.version` if you
+build a `.wasm` file of `swcPlugins` again at the same path.
+
 ### Is this an official StyleX package?
 
 No. It is a community-maintained alternative to the official tooling and is not

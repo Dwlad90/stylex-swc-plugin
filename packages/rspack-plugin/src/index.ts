@@ -45,6 +45,10 @@ export default class StyleXPlugin {
           {
             loader: stylexLoaderPath,
             options: core.loaderOption,
+            // Rspack writes the name of the options into the request of the
+            // module, and not the options. With the hash as the name, the disk
+            // cache does not give a module of other options.
+            ident: `stylex-${core.buildLoaderHash()}`,
           },
         ],
       },
@@ -75,6 +79,8 @@ export default class StyleXPlugin {
       }
     );
 
+    const chunkHashMeta = Buffer.from(core.buildChunkHashMeta(PACKAGE_NAME));
+
     const { Compilation, sources: rspackSources } = compiler.webpack;
     const { ConcatSource, RawSource } = rspackSources;
 
@@ -82,7 +88,7 @@ export default class StyleXPlugin {
       // Plugin options change the generated CSS without any module changing;
       // mix them into chunk hashes so long-term caching notices.
       compilation.hooks.chunkHash.tap(PLUGIN_NAME, (_chunk, hash) => {
-        hash.update(Buffer.from(core.buildChunkHashMeta(PACKAGE_NAME)));
+        hash.update(chunkHashMeta);
       });
 
       // rspack rule transport: rebuild the rules map from the dummy-import

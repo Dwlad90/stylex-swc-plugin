@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import path from 'path';
 
 import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
@@ -14,6 +15,7 @@ import {
 import { withStylexImports } from './module-selection';
 import { mergeStyleXRulesInto, publishStyleXRules } from './nextjs-registry';
 import type { StyleXRulesMap } from './nextjs-registry';
+import { writeOptionsAsText } from './options-text';
 import { escapeRegExp } from './regexp';
 import { buildStylesheet } from './stylesheet';
 import { toTransformedOptions } from './transformed-options';
@@ -29,15 +31,20 @@ export type RegisterStyleXRules = (_resourcePath: string, _stylexRules: StyleXRu
 
 const identityTransform: CSSTransformer = css => css;
 
-let packageVersion = 'unknown';
-try {
-  // Resolved at runtime relative to the compiled module (dist/ and src/ are
-  // both one level below package.json); only used to cache-bust chunk hashes
-  // oxlint-disable-next-line typescript/no-require-imports
-  packageVersion = (require('../package.json') as { version?: string }).version ?? 'unknown';
-} catch {
-  // chunk hashes fall back to option-only metadata
+/** Reads the version of a package, which is a part of the hashes of the plugin. */
+function readVersion(manifest: string): string {
+  try {
+    // oxlint-disable-next-line typescript/no-require-imports
+    return (require(manifest) as { version?: string }).version ?? 'unknown';
+  } catch {
+    // The hashes then have the options only.
+    return 'unknown';
+  }
 }
+
+// `dist/` and `src/` are both one level below `package.json`.
+const packageVersion = readVersion('../package.json');
+const compilerVersion = readVersion('@stylexswc/rs-compiler/package.json');
 
 type ModuleWithBuildInfo = {
   buildInfo?: Record<string, unknown> | undefined;
@@ -276,18 +283,30 @@ export class StyleXPluginCore {
    * (which change the generated CSS) invalidate long-term caching.
    */
   buildChunkHashMeta(packageName: string): string {
-    return JSON.stringify(
-      {
-        name: packageName,
-        packageVersion,
-        loaderOption: this.loaderOption,
-        transformedOptions: this.transformedOptions,
-      },
-      // JSON.stringify drops functions and turns RegExp into {} — stringify
-      // them so changing such options actually invalidates the chunk hash
-      (_key, value: unknown) =>
-        value instanceof RegExp || typeof value === 'function' ? String(value) : value
-    );
+    return writeOptionsAsText({
+      name: packageName,
+      packageVersion,
+      loaderOption: this.loaderOption,
+      transformedOptions: this.transformedOptions,
+    });
+  }
+
+  /**
+   * A hash of all that decides the result of the loader for a source file: the options, the
+   * file filters and the versions. A bundler that keeps modules on the disk must not use a
+   * module that has a different hash. Call it after resolveDevOption().
+   */
+  buildLoaderHash(): string {
+    const text = writeOptionsAsText({
+      packageVersion,
+      compilerVersion,
+      loaderOption: this.loaderOption,
+      include: this.include,
+      exclude: this.exclude,
+      stylexPackages: this.stylexPackages,
+    });
+
+    return createHash('sha256').update(text).digest('hex').slice(0, 16);
   }
 
   /**

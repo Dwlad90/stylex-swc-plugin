@@ -18,6 +18,7 @@ export interface Settings {
   cacheComponents?: boolean;
   cleanBeforeBuild?: boolean;
   cleanDistDir?: boolean;
+  deploymentId?: string;
   extractionPackages?: string[];
   extractionRoots?: string[];
   loaderRuntime?: 'forceWorkerThreads';
@@ -70,6 +71,7 @@ const nextConfig: NextConfig = {
   basePath: settings.basePath,
   cacheComponents: settings.cacheComponents,
   cleanDistDir: settings.cleanDistDir,
+  deploymentId: settings.deploymentId,
   distDir: settings.distDir,
   output: settings.output,
   pageExtensions: settings.pageExtensions,

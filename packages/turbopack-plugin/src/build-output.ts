@@ -30,10 +30,19 @@ export interface OutputFile {
 export type ReadOutput = (file: string) => OutputFile | undefined;
 
 /**
- * The name of a script or of a stylesheet in the text of a different file. Without the limit
- * of the length, a long text with no quotes takes a very long time.
+ * The name of a script or of a stylesheet in the text of a different file. It can have a query,
+ * such as `?dpl=` with the `deploymentId` of the user. Without the limits of the length, a long
+ * text with no quotes takes a very long time.
  */
-const FILE_NAME = /(?:server|static)\/[^"`\\\n]{1,512}?\.(?:css|js)(?=["'`\\])/g;
+const FILE_NAME =
+  /(?:server|static)\/[^"`\\\n]{1,512}?\.(?:css|js)(?=(?:\?[^"'`\\\n]{0,512})?["'`\\])/g;
+
+/** The part of a URL before the name of a file. An `assetPrefix` can have `static/` in it. */
+const URL_PREFIX = /^.*\/_next\//;
+
+/** The names of the files in a text, as paths in the output. */
+const namesIn = (text: string): string[] =>
+  Array.from(new Set(text.match(FILE_NAME)), name => name.replace(URL_PREFIX, ''));
 
 /** The end of the name of the manifest that has the stylesheets of an App Router page. */
 const CLIENT_MANIFEST = '_client-reference-manifest.js';
@@ -177,7 +186,7 @@ export function outputReader(outputDir: string): ReadOutput {
 
     return isStylesheet(file)
       ? { isStylesheet: true, text, names: [] }
-      : { isStylesheet: false, text, names: [...new Set(text.match(FILE_NAME))] };
+      : { isStylesheet: false, text, names: namesIn(text) };
   };
 
   return file => {

@@ -469,12 +469,33 @@ describe('the pages of the output', () => {
       'a script with an apostrophe in its name',
       { 'server/app/page.js': 'load("server/it\'s.js")', "server/it's.js": '"x3"' },
     ],
+    [
+      'a script whose name has a deployment id',
+      { 'server/app/page.js': 'load("static/a.js?dpl=dpl_1")', 'static/a.js': '"x3"' },
+    ],
+    [
+      'a script with an assetPrefix that has the name of a directory',
+      {
+        'server/app/page.js': 'load("https://cdn.example.com/static/app/_next/static/a.js?dpl=1")',
+        'static/a.js': '"x3"',
+      },
+    ],
   ])('a style is missing if only %s uses it', (_name, output) => {
     compiled('other.js', rule('x3'));
 
     expect(checkPages({ page: ['static/sheet.css'] }, { ...SHEET, ...output })).toEqual(
       missing('other.js')
     );
+  });
+
+  test('have a stylesheet whose name has an assetPrefix and a deployment id', () => {
+    const prefix = 'https://cdn.example.com/server/static/_next';
+    const pages = {
+      'good/page': [`${prefix}/static/sheet.css?dpl=1`, 'server/a.js'],
+      'bare/page': ['server/a.js'],
+    };
+
+    expect(barePagesOf(pages, { ...SHEET, 'server/a.js': '"x1"' })).toEqual(['app/bare/page']);
   });
 
   test('can be many, and a long text with no quotes is not slow', () => {

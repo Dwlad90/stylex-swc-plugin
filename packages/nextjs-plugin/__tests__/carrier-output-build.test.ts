@@ -125,6 +125,39 @@ test(
   2 * BUILD_TEST_TIMEOUT
 );
 
+// The names of the scripts for the browser get a query. The scripts of the server have the styles
+// of most modules too, and no query.
+test(
+  'the check for missing styles finds a module that only the browser loads, with a deploymentId',
+  async () => {
+    const files: ProjectFiles = {
+      ...BASE,
+      ...settings({
+        deploymentId: 'dpl_1',
+        // The prefix has the name of a directory of the output.
+        assetPrefix: 'https://cdn.example.com/static/app',
+      }),
+      'app/page.js':
+        "'use client';\nimport Ui from 'ui';\nimport Styled from '../modules/styled';\nexport default function P() { return <Styled><Ui /></Styled>; }",
+      'modules/styled.js': styled(1),
+      'node_modules/ui/package.json': JSON.stringify({
+        name: 'ui',
+        exports: { browser: './browser.js', default: './server.js' },
+      }),
+      // Next.js reads no JSX in this file.
+      'node_modules/ui/browser.js':
+        "import * as stylex from '@stylexjs/stylex';\nconst styles = stylex.create({ root: { zIndex: 2 } });\nexport default function B() { return stylex.props(styles.root).className; }",
+      'node_modules/ui/server.js': 'export default function S() { return null; }',
+    };
+
+    await buildProject('carrier', files, result => {
+      expectMissing(result, ['node_modules/ui/browser.js']);
+      expect(result.output).toContain('The package "ui" has styles');
+    });
+  },
+  BUILD_TEST_TIMEOUT
+);
+
 test(
   'an MDX route gives a warning, and has its styles with extractionRoots',
   async () => {

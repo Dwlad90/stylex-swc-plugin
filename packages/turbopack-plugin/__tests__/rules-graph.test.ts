@@ -53,6 +53,53 @@ describe('the rules graph', () => {
     expect(warnings).toEqual([]);
   });
 
+  test('has the rules of a module that a `require` or a condition selects', async () => {
+    const { marks, warnings } = await collect({
+      'page.js': [
+        "const a = require('./a');",
+        "export const load = dark => import(dark ? './dark' : './light');",
+      ].join('\n'),
+      'a.js': styled(1),
+      'dark.js': styled(2),
+      'light.js': styled(3),
+    });
+
+    expect(marks).toEqual([1, 2, 3]);
+    expect(warnings).toEqual([]);
+  });
+
+  // Turbopack gives an error for each absent module that is not optional.
+  test('gives no warning for an optional module that is absent', async () => {
+    const { marks, warnings } = await collect(
+      {
+        'page.js': [
+          "import './a';",
+          "try { require('./optional'); } catch {}",
+          "try { require('ui/optional'); } catch {}",
+          "const b = c => require(c ? './one' : './two');",
+        ].join('\n'),
+        'a.js': styled(1),
+      },
+      {
+        followedPackages: ['ui'],
+        resolve: (from, specifier) =>
+          specifier === './a' ? path.join(from, `${specifier}.js`) : undefined,
+      }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([]);
+  });
+
+  test.each(["import './absent';", "export * from\n './absent';", 'import(`./absent`);'])(
+    'gives a warning for a module that is absent: %s',
+    async source => {
+      const { warnings } = await collect({ 'page.js': source }, { resolve: () => undefined });
+
+      expect(warnings).toEqual([expect.stringContaining('could not find ./absent')]);
+    }
+  );
+
   test('visits a module one time when many modules or a cycle reach it', async () => {
     const { marks, modules } = await collect(
       {

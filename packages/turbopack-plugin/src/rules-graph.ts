@@ -12,6 +12,7 @@ import path from 'node:path';
 
 import { INCLUDE_REGEXP } from '@stylexswc/plugin-shared/constants';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
+import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
@@ -91,6 +92,13 @@ interface Run extends FollowScope, PackageCheck {
 /** Each import and each export of a different module has one of these words. */
 const IMPORT_WORD = /\b(?:import|from)\b/;
 
+/**
+ * Tells whether a module has an `import` or `export` with this specifier. A `require` can be of
+ * an optional module, and Turbopack gives an error if a different one is absent.
+ */
+const hasImportOf = (source: string, specifier: string): boolean =>
+  new RegExp(`\\b(?:import|from)\\s*\\(?\\s*['"\`]${escapeRegExp(specifier)}['"\`]`).test(source);
+
 /** Compiles a module for its rules and its imports. */
 async function compile(
   { loaderOptions, importLists, whenFree, shared }: Run,
@@ -158,7 +166,7 @@ async function findImportedFiles(
 async function followImports(
   run: Run,
   loader: Context,
-  specifiers: readonly string[]
+  { source, specifiers }: { readonly source: string; readonly specifiers: readonly string[] }
 ): Promise<Omit<VisitedModule, 'rules'>> {
   const files: string[] = [];
   const warnings: string[] = [];
@@ -194,7 +202,7 @@ async function followImports(
     }
   }
 
-  for (const specifier of missing) {
+  for (const specifier of Array.from(missing).filter(name => hasImportOf(source, name))) {
     warnings.push(
       `StyleX could not find ${specifier}, which ${loader.resourcePath} imports. The styles of that module are not in the stylesheet. Correct the import, or add the file of the module to extractionRoots.`
     );
@@ -223,11 +231,12 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
   const loader: Context = { ...run.loader, context: path.dirname(file), resourcePath: file };
 
   try {
-    const { imports = [], metadata } = await compile(run, loader, readFileSync(file, 'utf8'));
+    const source = readFileSync(file, 'utf8');
+    const { imports = [], metadata } = await compile(run, loader, source);
 
     return {
       rules: metadata?.stylex ?? [],
-      ...(await followImports(run, loader, imports)),
+      ...(await followImports(run, loader, { source, specifiers: imports })),
     };
   } catch (error) {
     // Turbopack names only the carrier stylesheet, whose loader stops here.

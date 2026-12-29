@@ -171,6 +171,18 @@ describe('a style is missing', () => {
   });
 });
 
+// The user can edit a module between the last look of the carrier loader and the end of its run.
+// The code then has a style of a text that the stylesheet does not have.
+test('a style is missing when a module of the sheet was compiled again later', () => {
+  compiled('page.js', rule('x1'));
+  inSheet(['page.js'], rule('x1'));
+  compiled('page.js', rule('x1'), rule('x2'));
+
+  expect(check({ 'static/a.css': '.x1{color:red}', 'server/a.js': '"x1 x2"' })).toEqual(
+    missing('page.js')
+  );
+});
+
 describe('a style is in the stylesheet', () => {
   test('when a different module gives the same rule', () => {
     compiled('widget.js', rule('x1'));

@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 
 import { memoDirectory } from './compile-memo';
-import { readIfPresent } from './file-state';
+import { fileStateOf, readIfPresent } from './file-state';
 import { writeFileAtomic } from './generated-files';
 import { isListOfNames } from './utils';
 
@@ -21,6 +21,11 @@ export interface SheetRecord {
    * the compiled code of a module that uses the rule has it too.
    */
   readonly keys: readonly string[];
+}
+
+export interface SavedSheetRecord extends SheetRecord {
+  /** When the record was written, as `mtimeMs`. */
+  readonly savedAt: number;
 }
 
 const sheetRecordOf = (stateDir: string): string =>
@@ -57,11 +62,15 @@ export function saveSheetRecord(
 }
 
 /** Gives `undefined` if no loader made the stylesheet, or if the record is damaged. */
-export function readSheetRecord(stateDir: string): SheetRecord | undefined {
-  try {
-    const record: unknown = JSON.parse(readIfPresent(sheetRecordOf(stateDir)) ?? '');
+export function readSheetRecord(stateDir: string): SavedSheetRecord | undefined {
+  const file = sheetRecordOf(stateDir);
 
-    return isSheetRecord(record) ? record : undefined;
+  try {
+    const record: unknown = JSON.parse(readIfPresent(file) ?? '');
+
+    return isSheetRecord(record)
+      ? { ...record, savedAt: fileStateOf(file)?.changeTime ?? 0 }
+      : undefined;
   } catch {
     return undefined;
   }

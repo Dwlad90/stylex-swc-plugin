@@ -299,7 +299,7 @@ describe('a module that is compiled for a build', () => {
     const first = await run({ rsOptions });
 
     // The check for missing styles needs the rules, so the module has an entry.
-    expect(compiledRulesWithout(path.join(projectDir, '.next'), [])).toEqual([
+    expect(compiledRulesWithout(path.join(projectDir, '.next'))).toEqual([
       { file: path.join(projectDir, 'src', 'button.js'), rules: first.metadata.stylex },
     ]);
 

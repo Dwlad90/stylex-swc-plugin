@@ -315,19 +315,29 @@ function entryNamesIn(directory: string): string[] {
   }
 }
 
+/** The modules whose rules the caller has, and when it got them. */
+export interface KnownModules {
+  readonly files: Iterable<string>;
+  /** As `mtimeMs`. A module that was compiled again at this time or later is not known. */
+  readonly savedAt: number;
+}
+
 /**
- * Gives the rules of each module in the memo, without the modules in `skipped` and those
+ * Gives the rules of each module in the memo, without the modules that are known and those
  * whose file is deleted. The entry of a deleted file stays on the disk: if the same text comes
  * back, Turbopack uses its cache, and no loader writes the entry again.
  *
  * @throws `UnreadableFileError` if the memo is lost.
  */
-export function compiledRulesWithout(stateDir: string, skipped: Iterable<string>): CompiledRules[] {
+export function compiledRulesWithout(stateDir: string, known?: KnownModules): CompiledRules[] {
   const directory = memoDirectory(stateDir);
-  const skippedNames = new Set(Array.from(skipped, entryNameOf));
+  const knownNames = new Set(Array.from(known?.files ?? [], entryNameOf));
+  // A check of the time is much faster than a read of the entry.
+  const isNew = (name: string): boolean =>
+    (fileStateOf(path.join(directory, name))?.changeTime ?? 0) >= (known?.savedAt ?? 0);
 
   return entryNamesIn(directory)
-    .filter(name => !skippedNames.has(name))
+    .filter(name => !knownNames.has(name) || isNew(name))
     .flatMap(name => {
       const entry = readEntry(path.join(directory, name));
 

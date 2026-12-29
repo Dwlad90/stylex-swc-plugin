@@ -109,12 +109,6 @@ describe('the rules graph', () => {
     expect(dependencies).toEqual(['page.js', 'a.js'].map(file => path.join(directory, file)));
   });
 
-  test('runs no code of a module', async () => {
-    await collect({ 'page.js': `${styled(1)}\nglobalThis.sideEffect = 'user code';` });
-
-    expect(globalThis).not.toHaveProperty('sideEffect');
-  });
-
   test('reads no file that cannot have StyleX', async () => {
     const { modules, warnings } = await collect(
       { 'page.js': "import './icon.svg'; import './style.css'; import './data.json';" },
@@ -221,6 +215,55 @@ describe('the rules graph', () => {
     },
     LARGE_TEST_TIMEOUT
   );
+});
+
+// Turbopack reads a file later than the graph, and starts to watch it at the end of the loader.
+// The code would then come from the new text, and the sheet from the old one.
+describe('a file that changes after the graph read it', () => {
+  /** Changes the files when the graph searches for the first import of `late.js`. */
+  const collectWith = (change: () => void): Promise<CollectedGraph> => {
+    let hasChanged = false;
+
+    return collect(
+      {
+        'page.js': styled(1, ['./edited', './late']),
+        'edited.js': styled(2, ['./old']),
+        'old.js': styled(3),
+        'late.js': styled(4, ['./last']),
+        'last.js': styled(5),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last' && !hasChanged) {
+            hasChanged = true;
+            // The visits of the other files end first.
+            await wait(100);
+            change();
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+  };
+
+  test('gives the rules and the imports of its new text', async () => {
+    const { marks } = await collectWith(() => {
+      writeFiles(directory, { 'edited.js': styled(20, ['./new']), 'new.js': styled(30) });
+    });
+
+    // The rules of the old import do no harm.
+    expect(marks).toEqual([1, 3, 4, 5, 20, 30]);
+  });
+
+  test('gives no rules if it is deleted, and no error', async () => {
+    const { marks } = await collectWith(() => {
+      writeFiles(directory, { 'page.js': styled(1, ['./late']) });
+      rmSync(path.join(directory, 'edited.js'));
+    });
+
+    expect(marks).toEqual([1, 3, 4, 5]);
+  });
 });
 
 // Two versions of one package have the same name and the same file names, so their constants

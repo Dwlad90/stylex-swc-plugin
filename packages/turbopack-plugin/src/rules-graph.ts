@@ -16,6 +16,7 @@ import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { compileModule, isTokenImport } from './compile-module';
+import { fileStateOf, isFile } from './file-state';
 import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-imports';
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
@@ -74,6 +75,8 @@ interface Run extends FollowScope {
   readonly loaderOptions: GraphLoaderOptions;
   readonly importLists: ImportLists;
   readonly resolveOptions: ImportResolveOptions;
+  /** The version of each file before its read. */
+  readonly versions: Map<string, string | undefined>;
   /** Runs a compile when there is a free place for it. */
   readonly whenFree: ReturnType<typeof limitConcurrency>;
 }
@@ -206,6 +209,7 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
 
   // Turbopack does not see the read, and must run the loader again after an edit.
   loader.addDependency(file);
+  run.versions.set(file, fileStateOf(file)?.version);
 
   const context: Context = { ...loader, context: path.dirname(file), resourcePath: file };
 
@@ -224,6 +228,12 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
     );
   }
 }
+
+/** Gives the visited files that are different now from the text that the graph read. */
+const changedFilesOf = ({ versions }: Run): string[] =>
+  Array.from(versions)
+    .filter(([file, version]) => fileStateOf(file)?.version !== version)
+    .map(([file]) => file);
 
 const driveOf = (file: string): string => path.parse(file).root.toLowerCase();
 
@@ -311,6 +321,7 @@ export async function rulesOfGraph(
     lookups: new Map(),
     importLists: openImportLists(loaderOptions),
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
+    versions: new Map(),
     whenFree: limitConcurrency(MAX_COMPILES),
   };
   const rulesByFile = new Map<string, readonly StyleXRule[]>();
@@ -351,6 +362,19 @@ export async function rulesOfGraph(
 
   await assertReadable(cachedLoader, roots, loaderOptions.stateDir);
   await Promise.all(roots.map(visit));
+
+  // Turbopack starts to watch the files only at the end of the loader, and it can read a file
+  // later than the graph. The code would then come from a newer text than the stylesheet.
+  for (let changed = changedFilesOf(run); changed.length > 0; changed = changedFilesOf(run)) {
+    for (const file of changed) {
+      reached.delete(file);
+      run.versions.delete(file);
+    }
+
+    // A module that still imports a deleted file gives the error.
+    await Promise.all(changed.filter(isFile).map(visit));
+  }
+
   run.importLists.save();
 
   const rulesPerModule = Array.from(reached)

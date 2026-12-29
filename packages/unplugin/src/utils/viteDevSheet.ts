@@ -167,6 +167,16 @@ async function readIfExists(read: HmrContext['read']): Promise<string | undefine
   }
 }
 
+async function exists(file: string): Promise<boolean> {
+  try {
+    await promises.access(file);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The code that a load hook gave, or the text of the file if no hook loads the module. */
 function codeOf(loaded: Rollup.LoadResult, source: string): string {
   return (typeof loaded === 'string' ? loaded : loaded?.code) ?? source;
@@ -243,7 +253,7 @@ export interface ViteDevSheetHost {
   readonly cssPlaceholder: NormalizedOptions['useCssPlaceholder'];
   /** The rules of all modules. The plugin reads them, and this file changes them. */
   readonly rules: StyleXRules;
-  readonly bundledDevCss: Pick<BundledDevCss, 'configureServer' | 'enabled' | 'refresh'>;
+  readonly bundledDevCss: Pick<BundledDevCss, 'enabled' | 'refresh'>;
   /** The path of the standalone stylesheet, or `null` before a page asks for it. */
   readonly linkPath: () => string | null;
   /** Tells if the path of a file or a module has an extension that the user selected. */
@@ -637,6 +647,18 @@ export default function createViteDevSheet({
     }
   }
 
+  // The hook can compile the file at this moment, and it then records the rules again.
+  async function forgetAfterCompile(server: ViteDevServer, file: string): Promise<void> {
+    const running = runningCompiles.get(file);
+
+    if (!running) return;
+
+    // The hook tells Vite about its own errors.
+    await running.end.catch(() => {});
+
+    if (currentServer === server && !(await exists(file))) forgetDeletedFile(file);
+  }
+
   // The rules stay, because the next server compiles only the modules that a page asks for.
   function resetServerState(): void {
     cancelCssRefresh();
@@ -658,7 +680,6 @@ export default function createViteDevSheet({
   function configureServer(server: ViteDevServer): void {
     resetServerState();
     currentServer = server;
-    bundledDevCss.configureServer(server);
 
     // Editing a stylesheet is the only thing that can add or remove its
     // marker, so the cached answer is dropped for exactly that file.
@@ -671,7 +692,12 @@ export default function createViteDevSheet({
 
     server.watcher.on('change', pageReports.noteEdit);
     server.watcher.on('unlink', pageReports.noteEdit);
-    server.watcher.on('unlink', file => forgetDeletedFile(normalizePath(file)));
+    server.watcher.on('unlink', file => {
+      const deleted = normalizePath(file);
+
+      forgetDeletedFile(deleted);
+      void forgetAfterCompile(server, deleted);
+    });
 
     server.ws.on('connection', () => {
       if (isStylesheetUnannounced && currentServer === server) announceRulesChange();

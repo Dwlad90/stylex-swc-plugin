@@ -202,6 +202,67 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     });
 
+    // Vite then keeps the old server, and the page must still get its updates.
+    test('still updates the page after a restart that fails', async () => {
+      let isBroken = false;
+      const breakRestart: Plugin = {
+        name: 'break-restart',
+        // After StyleX has the new server.
+        enforce: 'post',
+        configureServer() {
+          if (isBroken) throw new Error('This plugin cannot start.');
+        },
+      };
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        { options: { useCssPlaceholder: placeholder }, plugins: [breakRestart] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        isBroken = true;
+        await hot.server.restart();
+        await hot.edit('main.js', styled('blue'));
+        await hot.quiet();
+
+        expect(hot.updatedPaths()).toContain('/global.css');
+        expect(await hot.css()).toMatch(/color:\s*blue/);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    test.each([
+      ['has no rules of a file that is deleted during its compile', false],
+      ['keeps the rules of a file that comes back during its compile', true],
+    ])('%s', async (_name, isWrittenAgain) => {
+      const held = holdCompile('blue', 1);
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'card.js': styled('green') },
+        { options: { useCssPlaceholder: placeholder }, plugins: [held] }
+      );
+      const card = hot.pathOf('card.js');
+
+      try {
+        await hot.open('/main.js', '/card.js');
+
+        const edit = hot.edit('card.js', styled('blue'));
+
+        await held.started;
+        await rm(card);
+        hot.server.watcher.emit('unlink', card);
+        if (isWrittenAgain) await writeFile(card, styled('blue'));
+        held.release();
+        await edit;
+        await hot.quiet();
+
+        expect(/color:\s*blue/.test(await hot.css())).toBe(isWrittenAgain);
+      } finally {
+        held.release();
+        await hot.close();
+      }
+    });
+
     test('drops the rules of a file that is deleted after a restart', async () => {
       const hot = await startHotServer(
         { 'main.js': styled('red'), 'card.js': styled('blue') },

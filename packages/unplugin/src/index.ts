@@ -971,7 +971,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         }
       },
       configureServer(server) {
-        devSheet.configureServer(server);
+        bundledDevCss.configureServer(server);
 
         server.middlewares.use(
           (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
@@ -1001,6 +1001,17 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
             })().catch(next);
           }
         );
+
+        if (!devSheet.server) {
+          devSheet.configureServer(server);
+          return undefined;
+        }
+
+        // A restart. Vite calls this function when all plugins know the new server. If one of
+        // them fails, Vite keeps the old server, so the dev sheet must keep it too.
+        return () => {
+          devSheet.configureServer(server);
+        };
       },
       handleHotUpdate: devSheet.handleHotUpdate,
       transformIndexHtml: async (_html, ctx) => {

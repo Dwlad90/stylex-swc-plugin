@@ -56,7 +56,7 @@ async function startServer(
 
 function createSheet({ isBundled = false, hasMarker = false, onBundledRefresh = () => {} } = {}) {
   return createViteDevSheet({
-    bundledDevCss: { enabled: isBundled, configureServer() {}, refresh: onBundledRefresh },
+    bundledDevCss: { enabled: isBundled, refresh: onBundledRefresh },
     cssPlaceholder: hasMarker ? placeholder : false,
     hasStyleX: () => true,
     hasValidExtension: () => true,

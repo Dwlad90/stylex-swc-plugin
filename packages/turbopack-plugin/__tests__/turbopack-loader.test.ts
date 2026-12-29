@@ -31,9 +31,9 @@ async function runLoaderForOutput(
 
   const context = loaderContext<Context>({
     sourceMap: undefined,
+    resourcePath: '/project/src/styles.js',
     ...carrierContext,
     context: '/project/src',
-    resourcePath: '/project/src/styles.js',
     getOptions: () => options,
     async: () => (error, code, map) => {
       if (error) {
@@ -139,6 +139,24 @@ describe('stylexTurbopackLoader', () => {
     );
 
     expect(code).not.toContain('css.create');
+  });
+
+  // Next.js has thousands of files, and some of them have a text that looks like StyleX.
+  test.each([
+    ['/project/node_modules/next/dist/client/a.js', false],
+    ['C:\\project\\node_modules\\next\\dist\\client\\a.js', false],
+    ['/p/node_modules/.pnpm/next@16.4.6/node_modules/next/dist/a.js', false],
+    ['/project/node_modules/next-ui/dist/a.js', true],
+    ['/project/node_modules/@scope/next/dist/a.js', true],
+    ['/project/next/dist/a.js', true],
+  ])('compiles %s: %s', async (resourcePath, isCompiled) => {
+    const code = await runLoader(
+      { stylexImports: ['design-system'], rsOptions },
+      CUSTOM_SOURCE_MODULE,
+      { resourcePath }
+    );
+
+    expect(code !== CUSTOM_SOURCE_MODULE).toBe(isCompiled);
   });
 
   test('returns a module that mentions no import source unchanged', async () => {

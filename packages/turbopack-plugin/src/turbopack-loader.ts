@@ -13,6 +13,9 @@ import { compilerOptionsOf } from './utils';
 
 export type { StyleXTurbopackLoaderOptions } from './types';
 
+/** The compiled files of Next.js, on each system. None of them uses StyleX. */
+const NEXT_FILE = /[\\/]node_modules[\\/]next[\\/]dist[\\/]/;
+
 async function transform(
   loader: LoaderContext<StyleXTurbopackLoaderOptions>,
   inputCode: InputCode,
@@ -31,9 +34,12 @@ async function transform(
 
   const source = inputCode.toString();
 
-  // bail out early when the module mentions neither a StyleX import nor the
-  // sx prop
-  if (!shouldProcessSource(source, compilerOptionsOf(options))) {
+  // Many modules mention neither a StyleX import nor the `sx` prop. Some files of Next.js have
+  // a similar text.
+  if (
+    NEXT_FILE.test(loader.resourcePath) ||
+    !shouldProcessSource(source, compilerOptionsOf(options))
+  ) {
     return [source, inputSourceMap];
   }
 

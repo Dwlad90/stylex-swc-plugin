@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{default::Default, env, fs::read_to_string};
 use stylex_macros::stylex_panic;
 
-use package_json::{PackageDependencies, PackageJsonManager};
+use package_json::PackageJsonManager;
 use std::path::{Path, PathBuf};
 
 use crate::file_system::find_closest_path;
@@ -18,10 +18,6 @@ pub struct PackageJsonExtended {
   pub main: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub module: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub dependencies: Option<PackageDependencies>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub dev_dependencies: Option<PackageDependencies>,
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]

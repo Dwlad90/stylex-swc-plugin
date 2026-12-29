@@ -31,6 +31,6 @@ _Avoid_: real path, store path
 
 **Extended package.json**:
 `PackageJsonExtended` — a manifest read for resolution purposes, carrying the
-name, the entry points and the dependency lists rather than the whole file.
+name and the entry points rather than the whole file.
 `exports` resolution is left to `oxc_resolver` and its condition names.
 _Avoid_: manifest, package info

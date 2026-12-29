@@ -322,6 +322,42 @@ describe.skipIf(process.platform === 'win32')('a symbolic link to a token file',
   });
 });
 
+// A development server compiles a module again after the user adds the file that it needs.
+describe('a token file that appears after a compile that did not find it', () => {
+  test.each<{ file: string; importPath: string; aliases?: Aliases }>([
+    { file: 'late/relative.stylex.js', importPath: './late/relative.stylex' },
+    {
+      file: 'late/alias.stylex.js',
+      importPath: '@late/alias.stylex',
+      aliases: { '@late/*': ['./late/*'] },
+    },
+    { file: 'node_modules/pkg/late.stylex.js', importPath: 'pkg/late.stylex' },
+    { file: 'node_modules/late-pkg/t.stylex.js', importPath: 'late-pkg/t.stylex.js' },
+  ])('is found for $importPath', ({ file, importPath, aliases }) => {
+    expect(() => ourRulesOf(importPath, { aliases })).toThrow(
+      'Could not resolve the path to the imported file.'
+    );
+
+    writeFile(file);
+
+    expect(ourRulesOf(importPath, { aliases })).toEqual(rulesOfFile(file));
+  });
+});
+
+describe('a package.json with fields of an unusual type', () => {
+  test('does not stop the compile', () => {
+    writeFile(
+      'unusual/package.json',
+      JSON.stringify({ name: 'unusual', main: false, module: { a: 1 } })
+    );
+    writeFile('unusual/t.stylex.js');
+
+    const { ours, babel: reference } = rulesOf('./t.stylex', { source: 'unusual/page.js' });
+
+    expect(ours).toEqual(reference);
+  });
+});
+
 describe('a package with conditions in its exports', () => {
   const files = ['a.stylex.js', 'b.stylex.js'];
 

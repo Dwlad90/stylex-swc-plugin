@@ -5,6 +5,7 @@ use path_clean::PathClean;
 use std::{
   fs,
   path::{Path, PathBuf},
+  sync::RwLock,
 };
 use stylex_utils::collections::Aliases;
 
@@ -74,6 +75,10 @@ static EXACT_RESOLVER: Lazy<Resolver> = Lazy::new(|| {
   })
 });
 
+/// Lets a thread delete the files that the resolvers keep only when no other thread searches.
+/// The three resolvers share these files.
+static KEPT_FILES: RwLock<()> = RwLock::new(());
+
 pub(crate) fn file_not_found_error(import_path: &str) -> std::io::Error {
   std::io::Error::new(
     std::io::ErrorKind::NotFound,
@@ -122,34 +127,69 @@ pub fn resolve_file_path(
   } else {
     let root_path = Path::new(root_path);
     let root_dir = root_dir.map(Path::new);
+    let resolved = resolve_with_kept_files(
+      import_path_str,
+      source_file_dir,
+      root_path,
+      aliases,
+      root_dir,
+    );
 
-    resolve_through_aliases(import_path_str, source_file_dir, aliases, root_dir).or_else(|| {
-      // The first resolver gets each extension before the second one starts, so the file
-      // that Babel finds always wins.
-      [&*RESOLVER, &*FALLBACK_RESOLVER]
-        .into_iter()
-        .find_map(|resolver| {
-          with_each_code_extension(import_path_str).find_map(|import_path| {
-            resolve_other_import(
-              resolver,
-              &import_path,
-              source_file_dir,
-              root_path,
-              aliases,
-              root_dir,
-            )
-          })
-        })
-    })
+    if resolved.is_none() {
+      forget_kept_files();
+    }
+
+    resolved
   };
 
   resolved.ok_or_else(|| file_not_found_error(import_path_str))
 }
 
+/// Finds the file of an import that does not start with a dot.
+fn resolve_with_kept_files(
+  import_path_str: &str,
+  source_file_dir: &Path,
+  root_path: &Path,
+  aliases: &Aliases,
+  root_dir: Option<&Path>,
+) -> Option<PathBuf> {
+  // The lock protects no data, so it is also correct after a panic of another thread.
+  let _searching = KEPT_FILES.read();
+
+  resolve_through_aliases(import_path_str, source_file_dir, aliases, root_dir).or_else(|| {
+    // The first resolver gets each extension before the second one starts, so the file
+    // that Babel finds always wins.
+    [&*RESOLVER, &*FALLBACK_RESOLVER]
+      .into_iter()
+      .find_map(|resolver| {
+        with_each_code_extension(import_path_str).find_map(|import_path| {
+          resolve_other_import(
+            resolver,
+            &import_path,
+            source_file_dir,
+            root_path,
+            aliases,
+            root_dir,
+          )
+        })
+      })
+  })
+}
+
+/// Makes the next search read the disk again.
+///
+/// The resolvers also keep that a file does not exist. A development server must find such a
+/// file after the user adds it. An import with no file stops the compile, so this is rare.
+fn forget_kept_files() {
+  let _no_search = KEPT_FILES.write();
+
+  RESOLVER.clear_cache();
+}
+
 /// Finds the file of an import that starts with a dot.
 ///
 /// This reads the disk each time and does not use a resolver, because a resolver keeps its
-/// answers, and a development server must see a new file.
+/// answers, and a development server must see that a file moved.
 fn resolve_relative_import(import_path_str: &str, source_file_dir: &Path) -> Option<PathBuf> {
   with_each_extension(import_path_str)
     .find_map(|import_path| real_file(&source_file_dir.join(import_path).clean()))
@@ -159,10 +199,15 @@ fn resolve_relative_import(import_path_str: &str, source_file_dir: &Path) -> Opt
 ///
 /// A bundler and Babel use this path too. It is in the hash of each variable name, so the
 /// module that declares a variable and the module that uses it must have the same one.
+///
+/// Some virtual drives of Windows cannot give a real path. The path of the file then stays as
+/// it is.
 fn real_file(path: &Path) -> Option<PathBuf> {
-  let real_path = fs::canonicalize(path).ok().filter(|real| real.is_file())?;
+  let real_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
 
-  Some(without_verbatim_prefix(real_path))
+  real_path
+    .is_file()
+    .then(|| without_verbatim_prefix(real_path))
 }
 
 /// Removes the prefix that Windows adds to a real path. No other path of a project has it,

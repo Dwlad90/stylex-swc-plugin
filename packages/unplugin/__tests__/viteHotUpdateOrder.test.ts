@@ -10,7 +10,7 @@ import {
   reloads,
   wait,
   slowCompile,
-  slowInTurn,
+  holdCompile,
   startHotServer,
 } from './viteHotServer';
 
@@ -32,9 +32,10 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
     // Only the new code accepts updates. The page gets it before the hook ends, so an
     // update is sufficient.
     test('does not reload a page that got the new code during the hook', async () => {
+      const held = holdCompile('blue', 1);
       const hot = await startHotServer(
         { 'main.js': styled('red', '') },
-        { options, plugins: [slowInTurn('blue', 500)] }
+        { options, plugins: [held] }
       );
 
       try {
@@ -42,24 +43,24 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
         const edit = hot.edit('main.js', styled('blue'));
 
-        await wait(100);
+        await held.started;
         await hot.get('/main.js');
+        held.release();
         await edit;
         await hot.quiet();
 
         expect(hot.updatedPaths()).toContain('/main.js');
         expect(reloads(hot.sent)).toBe(0);
       } finally {
+        held.release();
         await hot.close();
       }
     });
 
+    // The hook compiles each edit first, and the browser after it.
     test('keeps the rules of the newest edit when an older request ends last', async () => {
-      const hot = await startHotServer(
-        { 'main.js': styled('red') },
-        // The hook compiles first, and the browser after it.
-        { options, plugins: [slowInTurn('orange', 0, 500)] }
-      );
+      const held = holdCompile('orange', 2);
+      const hot = await startHotServer({ 'main.js': styled('red') }, { options, plugins: [held] });
 
       try {
         await hot.open('/main.js');
@@ -67,26 +68,25 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
         const oldRequest = hot.get('/main.js');
 
-        await wait(100);
+        await held.started;
         await hot.edit('main.js', styled('blue'));
         await hot.get('/main.js');
+        held.release();
         await oldRequest;
         await hot.quiet();
 
         expect(await hot.css()).toMatch(/color:\s*blue/);
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
       } finally {
+        held.release();
         await hot.close();
       }
     });
 
     // The page then runs the code of the older edit until it gets the newest one.
     test('keeps the replaced rules when an older request ends after a new edit', async () => {
-      const hot = await startHotServer(
-        { 'main.js': styled('red') },
-        // The hook compiles first, and the browser after it.
-        { options, plugins: [slowInTurn('orange', 0, 500)] }
-      );
+      const held = holdCompile('orange', 2);
+      const hot = await startHotServer({ 'main.js': styled('red') }, { options, plugins: [held] });
 
       try {
         await hot.open('/main.js');
@@ -94,11 +94,11 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
         const oldRequest = hot.get('/main.js');
 
-        await wait(100);
+        await held.started;
         await hot.edit('main.js', styled('blue'));
+        held.release();
         await oldRequest;
         await wait(2 * KEEP_REPLACED_RULES_MS);
-        await hot.server.transformRequest('/global.css');
 
         expect(await hot.css()).toMatch(/color:\s*orange/);
 
@@ -106,17 +106,16 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
         await hot.quiet();
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
       } finally {
+        held.release();
         await hot.close();
       }
     });
 
     // Nothing asks for the module after the last edit, so no request can correct the rules.
     test('keeps the rules of the newest edit when an older server request ends last', async () => {
-      const hot = await startHotServer(
-        { 'main.js': styled('red') },
-        // The hook compiles for the browser and for the server, and then the request comes.
-        { options, plugins: [slowInTurn('orange', 0, 0, 500)] }
-      );
+      // The hook compiles for the browser and for the server, and then the request comes.
+      const held = holdCompile('orange', 3);
+      const hot = await startHotServer({ 'main.js': styled('red') }, { options, plugins: [held] });
       const { ssr } = hot.server.environments;
 
       try {
@@ -126,38 +125,51 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
 
         const oldRequest = ssr.transformRequest('/main.js');
 
-        await wait(100);
+        await held.started;
         await hot.edit('main.js', styled('blue'));
+        held.release();
         await oldRequest;
         await hot.forgetReplacedRules();
 
         expect(await hot.css()).toMatch(/color:\s*blue/);
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
       } finally {
+        held.release();
         await hot.close();
       }
     });
 
+    // The request ends after the hook has the older rules, and before it has the newer ones.
     test('keeps the rules of a request that starts while the hook compiles an older edit', async () => {
+      const oldCompile = holdCompile('orange', 1);
+      const newCompile = holdCompile('blue', 1);
       const hot = await startHotServer(
         { 'main.js': styled('red') },
-        // The request ends after the hook has the older rules, and before it has the newer ones.
-        { options, plugins: [slowInTurn('orange', 300), slowCompile('blue', 300)] }
+        { options, plugins: [oldCompile, newCompile] }
       );
 
       try {
         await hot.open('/main.js');
         await hot.write('main.js', styled('orange'));
-        await wait(100);
-        await hot.write('main.js', styled('blue'));
-        await wait(50);
-        expect((await hot.get('/main.js')).ok).toBe(true);
-        await wait(500);
-        await hot.quiet();
+        await oldCompile.started;
+
+        const edit = hot.edit('main.js', styled('blue'));
+        // The hook waits for its older compile, so this is the first compile of the new text.
+        const request = hot.get('/main.js');
+
+        await newCompile.started;
+        oldCompile.release();
+        // The second compile of the new text is from the hook, and nothing holds it.
+        await edit;
+        newCompile.release();
+        expect((await request).ok).toBe(true);
+        await hot.forgetReplacedRules();
 
         expect(await hot.css()).toMatch(/color:\s*blue/);
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
       } finally {
+        oldCompile.release();
+        newCompile.release();
         await hot.close();
       }
     });
@@ -253,23 +265,28 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
     test.each(['client', 'ssr'] as const)(
       'keeps the rules of the newest edit when nobody asks for the module, in %s',
       async side => {
+        const held = holdCompile('orange', 1);
         const hot = await startHotServer(
           { 'main.js': styled('red') },
-          { options, plugins: [slowCompile('orange', 400)] }
+          { options, plugins: [held] }
         );
 
         try {
           await hot.server.environments[side].transformRequest('/main.js');
           await hot.open();
           await hot.write('main.js', styled('orange'));
-          await wait(100);
-          await hot.edit('main.js', styled('blue'));
-          await wait(600);
+          await held.started;
+
+          const edit = hot.edit('main.js', styled('blue'));
+
+          held.release();
+          await edit;
           await hot.forgetReplacedRules();
 
           expect(await hot.css()).toMatch(/color:\s*blue/);
           expect(await hot.css()).not.toMatch(/color:\s*orange/);
         } finally {
+          held.release();
           await hot.close();
         }
       }

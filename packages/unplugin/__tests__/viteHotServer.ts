@@ -52,15 +52,45 @@ export const slowCompile = (text: string, ms: number): Plugin => ({
   },
 });
 
-/** Makes the first compiles of a text slow, each with its own time. */
-export const slowInTurn = (text: string, ...delays: number[]): Plugin => ({
-  name: 'slow-in-turn',
-  enforce: 'pre',
-  async transform(code) {
-    if (code.includes(text)) await wait(delays.shift() ?? 0);
-    return null;
-  },
-});
+/** A plugin that stops one compile until the test lets it continue. */
+export interface HeldCompile extends Plugin {
+  /** Resolves when the compile stops. */
+  readonly started: Promise<true>;
+  readonly release: () => void;
+}
+
+/**
+ * Holds one compile of a text. The first compile has the turn 1. StyleX gets the text after
+ * that, or before it with `post`. A test that waits for a time measures the machine.
+ */
+export function holdCompile(
+  text: string,
+  turn: number,
+  enforce: 'pre' | 'post' = 'pre'
+): HeldCompile {
+  const start = Promise.withResolvers<true>();
+  const end = Promise.withResolvers<true>();
+  let compiles = 0;
+
+  return {
+    name: `hold-compile-${enforce}`,
+    enforce,
+    started: start.promise,
+    release: () => end.resolve(true),
+    async transform(code) {
+      if (!code.includes(text)) return null;
+
+      compiles += 1;
+
+      if (compiles === turn) {
+        start.resolve(true);
+        await end.promise;
+      }
+
+      return null;
+    },
+  };
+}
 
 /** Records each file that goes through the plugin pipeline, before StyleX gets it. */
 export function recordCompiles(): Plugin & { compiled: string[] } {
@@ -147,14 +177,14 @@ export async function startHotServer(
     'global.css': `${placeholder}\n`,
     ...files,
   });
-  // Resolves when each plugin saw the edit. Vite sends its message immediately
-  // after that. A test that only waits for a time measures a slow machine.
-  let hooksEnded = Promise.withResolvers<true>();
+  // An edit ends when each plugin saw it. Vite sends its message immediately after that.
+  let editCount = 0;
+  let endedEditCount = 0;
   const lastHook: Plugin = {
     name: 'last-hook',
     enforce: 'post',
     handleHotUpdate() {
-      hooksEnded.resolve(true);
+      endedEditCount += 1;
     },
   };
   const onConnection: Array<() => void> = [];
@@ -247,12 +277,19 @@ export async function startHotServer(
     },
     async write(file: string, source: string) {
       await writeFile(path.join(root, file), source);
+      editCount += 1;
       server.watcher.emit('change', path.join(root, file));
     },
     async edit(file: string, source: string) {
-      hooksEnded = Promise.withResolvers<true>();
       await this.write(file, source);
-      await hooksEnded.promise;
+
+      const ownNumber = editCount;
+
+      // Also the edits before this one, because their hooks can still run.
+      await vi.waitFor(() => expect(endedEditCount).toBeGreaterThanOrEqual(ownNumber), {
+        timeout: 30_000,
+        interval: 1,
+      });
     },
     firstMessage: () =>
       vi.waitFor(() => expect(sent).not.toEqual([]), { timeout: 10_000, interval: 5 }),

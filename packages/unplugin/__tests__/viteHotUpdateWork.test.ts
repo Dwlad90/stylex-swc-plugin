@@ -15,6 +15,7 @@ import {
   wait,
   slowCompile,
   recordCompiles,
+  holdCompile,
   recordMessages,
   updatedPathsIn,
   startHotServer,
@@ -667,25 +668,26 @@ const styles = stylex.create({ s: { color: '${color}' } });
     });
 
     test('keeps the rules of the newest edit when an older compile ends last', async () => {
+      const held = holdCompile('orange', 1);
       const hot = await startHotServer(
         { 'main.js': styled('red') },
-        { options: { useCssPlaceholder: placeholder }, plugins: [slowCompile('orange', 400)] }
+        { options: { useCssPlaceholder: placeholder }, plugins: [held] }
       );
 
       try {
         await hot.open('/main.js');
         await hot.write('main.js', styled('orange'));
-        // The first compile must have the old text before the next edit.
-        await wait(100);
-        await hot.edit('main.js', styled('blue'));
-        await hot.firstMessage();
+        await held.started;
+
+        await hot.write('main.js', styled('blue'));
         await hot.get('/main.js');
-        await wait(500);
+        held.release();
         await hot.quiet();
 
         expect(await hot.css()).toMatch(/color:\s*blue/);
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
       } finally {
+        held.release();
         await hot.close();
       }
     });

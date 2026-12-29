@@ -10,6 +10,7 @@ import {
   reloads,
   wait,
   recordCompiles,
+  holdCompile,
   updatedPathsIn,
   startHotServer,
 } from './viteHotServer';
@@ -83,21 +84,28 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
           return `import * as self from ${JSON.stringify(id)};\nvoid self;\n${code}`;
         },
       };
+      // The second event comes while the hook compiles the first one.
+      const held = holdCompile('blue', 1);
       const hot = await startHotServer(
         { 'main.js': "import './card.js';\n", 'card.js': styled('red', '') },
-        { options, plugins: [refreshPlugin, importItself], preTransformRequests: true }
+        { options, plugins: [held, refreshPlugin, importItself], preTransformRequests: true }
       );
 
       try {
         await hot.open('/main.js', '/card.js');
         await hot.write('card.js', styled('blue', component));
-        await wait(20);
-        await hot.edit('card.js', styled('blue', component));
+        await held.started;
+
+        const edit = hot.edit('card.js', styled('blue', component));
+
+        held.release();
+        await edit;
         await hot.quiet();
 
         expect(hot.updatedPaths()).not.toContain('/card.js');
         expect(reloads(hot.sent)).toBeGreaterThan(0);
       } finally {
+        held.release();
         await hot.close();
       }
     });

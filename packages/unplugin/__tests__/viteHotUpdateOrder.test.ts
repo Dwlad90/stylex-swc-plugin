@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+
 import type { Plugin } from 'vite';
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -79,6 +81,53 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
         expect(await hot.css()).not.toMatch(/color:\s*orange/);
       } finally {
         held.release();
+        await hot.close();
+      }
+    });
+
+    // Vite has no result of the newer request yet, so only its start tells which one is older.
+    test.each([
+      ['an edit that the hook compiled', true],
+      ['a change with no hook', false],
+    ])('keeps the newest rules when two requests overlap after %s', async (_name, hasHook) => {
+      const oldCompile = holdCompile('orange', hasHook ? 2 : 1);
+      const newCompile = holdCompile('blue-text', 1, 'post');
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        { options, plugins: [oldCompile, newCompile] }
+      );
+      const change = async (source: string) => {
+        if (hasHook) return hot.edit('main.js', source);
+
+        await writeFile(hot.pathOf('main.js'), source);
+        for (const { moduleGraph } of Object.values(hot.server.environments)) {
+          moduleGraph.onFileChange(hot.pathOf('main.js'));
+        }
+      };
+
+      try {
+        await hot.open('/main.js');
+        await change(styled('orange'));
+
+        const oldRequest = hot.get('/main.js');
+
+        await oldCompile.started;
+        await change(styled('blue', "export const text = 'blue-text';\n"));
+
+        const newRequest = hot.get('/main.js');
+
+        await newCompile.started;
+        oldCompile.release();
+        await oldRequest;
+        newCompile.release();
+        await newRequest;
+        await hot.forgetReplacedRules();
+
+        expect(await hot.css()).toMatch(/color:\s*blue/);
+        expect(await hot.css()).not.toMatch(/color:\s*orange/);
+      } finally {
+        oldCompile.release();
+        newCompile.release();
         await hot.close();
       }
     });

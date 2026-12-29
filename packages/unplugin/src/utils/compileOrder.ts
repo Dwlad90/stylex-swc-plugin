@@ -27,12 +27,14 @@ export interface CompileOrder {
   readonly runForRules: <T>(id: string, compile: () => Promise<T>) => Promise<T>;
   /** Tells if a call for this module comes from the hot update hook. */
   readonly isOnlyForRules: (id: string) => boolean;
-  /** Notes that a compile of the module starts, which is when a plugin loads it. */
+  /** Notes that a plugin loads the module, which is the start of a compile. */
   readonly noteLoad: (module: CompiledModule) => void;
-  /** Notes that the compile of the hook has the rules of the module. */
+  /** Notes that the first transform hook gets the module. */
+  readonly noteTransform: (module: CompiledModule) => void;
+  /** Notes that this compile has the newest rules of the module. */
   readonly noteRules: (module: CompiledModule) => void;
-  /** Tells if a request started before the compile of the hook that has the newest rules. */
-  readonly isOlderThanHook: (module: CompiledModule) => boolean;
+  /** Tells if a compile that started later has the rules of the module. */
+  readonly isOutdated: (module: CompiledModule) => boolean;
   /** Forgets the modules whose id agrees. */
   readonly forget: (isForgotten: (id: string) => boolean) => void;
   readonly clear: () => void;
@@ -46,12 +48,21 @@ const idOf = (key: string): string => key.slice(key.indexOf(':') + 1);
 export default function createCompileOrder(): CompileOrder {
   // The compile of the hook that the current call is a part of.
   const rulesCompile = new AsyncLocalStorage<RulesCompile>();
-  // The hook counts its compiles when they start. For each module and environment: the number
-  // of the last compile that gave rules, and the count at the moment when the last request
-  // started.
-  let hookCompileCount = 0;
-  const hookCompiles = new Map<string, number>();
-  const requestStarts = new Map<string, number>();
+  // Each compile gets the next number when it starts.
+  let compileCount = 0;
+  // For each module and environment: the number of the compile that gave the newest rules, and
+  // of the last request that started.
+  const newestRules = new Map<string, number>();
+  const lastRequests = new Map<string, number>();
+  // The number of each request, by its context. Two requests for one module can run at the
+  // same time, and Vite can start the second one before the first one ends.
+  const requests = new WeakMap<object, number>();
+
+  function nextNumber(): number {
+    compileCount += 1;
+
+    return compileCount;
+  }
 
   // A plugin can start a request for the same module during the compile. The two are then not
   // different here, so both get the full pipeline: that is slower, but it stops no request.
@@ -61,41 +72,49 @@ export default function createCompileOrder(): CompileOrder {
     return compile?.id === id && compile.loads < 2;
   }
 
+  function numberOf(module: CompiledModule): number {
+    const compile = rulesCompile.getStore();
+
+    if (compile && isOnlyForRules(module.id)) return compile.order;
+
+    return requests.get(module.context) ?? lastRequests.get(keyOf(module)) ?? compileCount;
+  }
+
   return {
     isOnlyForRules,
     clear() {
-      hookCompiles.clear();
-      requestStarts.clear();
+      newestRules.clear();
+      lastRequests.clear();
     },
     forget(isForgotten) {
-      for (const compiles of [hookCompiles, requestStarts]) {
-        for (const key of compiles.keys()) if (isForgotten(idOf(key))) compiles.delete(key);
+      for (const numbers of [newestRules, lastRequests]) {
+        for (const key of numbers.keys()) if (isForgotten(idOf(key))) numbers.delete(key);
       }
     },
-    // The request can then have the code before the edit. Vite does not know this, because it
-    // gets no result of the hook. There is one exception: if a different plugin loads the
-    // module, Vite does not call the load hook of this plugin, so the start of the request is
-    // not known. An old request can then replace newer rules, until the browser asks for the
-    // module again.
-    isOlderThanHook(module) {
-      const key = keyOf(module);
-      const start = requestStarts.get(key) ?? hookCompileCount;
-
-      return (hookCompiles.get(key) ?? 0) > start;
+    // An older compile can have the code before the edit. Vite does not know this, because it
+    // gets no result of the hook, and it keeps no result of a request that still runs.
+    isOutdated(module) {
+      return (newestRules.get(keyOf(module)) ?? 0) > numberOf(module);
     },
     noteLoad(module) {
       const compile = rulesCompile.getStore();
 
       if (compile?.id === module.id) compile.loads += 1;
-      if (!isOnlyForRules(module.id)) requestStarts.set(keyOf(module), hookCompileCount);
+      if (!isOnlyForRules(module.id)) lastRequests.set(keyOf(module), nextNumber());
     },
     noteRules(module) {
-      hookCompiles.set(keyOf(module), rulesCompile.getStore()?.order ?? 0);
+      newestRules.set(keyOf(module), numberOf(module));
+    },
+    // The load has a different context, so the number goes from there to the request here. If
+    // a different plugin loads the module, Vite does not call the load hook of this plugin, and
+    // the request starts here. An edit between that load and this moment is then not seen.
+    noteTransform(module) {
+      if (isOnlyForRules(module.id)) return;
+
+      requests.set(module.context, lastRequests.get(keyOf(module)) ?? nextNumber());
     },
     runForRules(id, compile) {
-      hookCompileCount += 1;
-
-      return rulesCompile.run({ id, order: hookCompileCount, loads: 0 }, compile);
+      return rulesCompile.run({ id, order: nextNumber(), loads: 0 }, compile);
     },
   };
 }

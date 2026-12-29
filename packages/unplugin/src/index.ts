@@ -46,7 +46,10 @@ import {
   createPageReportTag,
   createStylesheetReporter,
 } from './utils/stylesheetReport';
-import createViteDevSheet, { createCompileObserver } from './utils/viteDevSheet';
+import createViteDevSheet, {
+  createCompileObserver,
+  createCompileStart,
+} from './utils/viteDevSheet';
 import { compiledModuleOf, isForBrowser } from './utils/viteEnvironment';
 import type { CompiledModule } from './utils/viteEnvironment';
 
@@ -897,9 +900,10 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
         if (config.command === 'serve') {
           // The type is read-only, but this is the only moment to add a plugin that must
-          // be between two plugins of Vite, or after all of them.
+          // be between two plugins of Vite, or before or after all of them.
           const plugins = config.plugins as Plugin[];
 
+          plugins.unshift(createCompileStart(devSheet.noteTransform));
           plugins.push(createCompileObserver(devSheet.noteBrowserCompile));
 
           if (normalizedOptions.useCssPlaceholder) {

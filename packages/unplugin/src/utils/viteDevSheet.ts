@@ -172,6 +172,21 @@ function codeOf(loaded: Rollup.LoadResult, source: string): string {
   return (typeof loaded === 'string' ? loaded : loaded?.code) ?? source;
 }
 
+/** Calls `onStart` for each compile. It must be the first plugin, because each one takes time. */
+export function createCompileStart(onStart: ViteDevSheet['noteTransform']): Plugin {
+  return {
+    name: 'unplugin-stylex-rs:compile-start',
+    transform: {
+      order: 'pre',
+      handler(_code, id, hostOptions) {
+        onStart(compiledModuleOf(this, id, hostOptions));
+
+        return null;
+      },
+    },
+  };
+}
+
 /**
  * Calls `onCompile` for each module that all plugins compiled for the browser. It must be the
  * last plugin: a compile can still stop after StyleX, for example at a wrong import.
@@ -265,6 +280,8 @@ export interface ViteDevSheet extends Pick<
   readonly recordRules: (id: string, moduleRules: StyleXMetadata['stylex'] | undefined) => void;
   /** Notes the start of a compile. Without it, an old compile can replace newer rules. */
   readonly noteLoad: (module: CompiledModule) => void;
+  /** Notes that the first transform hook gets a module. */
+  readonly noteTransform: (module: CompiledModule) => void;
   /**
    * Notes a compile of a module, and tells if its rules can be recorded. They cannot if a newer
    * compile or a different environment has the rules.
@@ -525,10 +542,9 @@ export default function createViteDevSheet({
 
     const { environment, id, isServer } = module;
 
-    if (compileOrder.isOnlyForRules(id)) compileOrder.noteRules(module);
-    else if (compileOrder.isOlderThanHook(module)) return false;
+    if (compileOrder.isOutdated(module) || isOlderThanRequest(currentServer, module)) return false;
 
-    if (isOlderThanRequest(currentServer, module)) return false;
+    compileOrder.noteRules(module);
 
     const previous = devModules.get(id);
     const isServerOnly =
@@ -555,7 +571,7 @@ export default function createViteDevSheet({
   function noteBrowserCompile(module: CompiledModule): void {
     const record = devModules.get(module.id);
 
-    if (!record || compileOrder.isOlderThanHook(module)) return;
+    if (!record || compileOrder.isOutdated(module)) return;
 
     record.isInBrowser = true;
     replacedRules.release(module.id);
@@ -768,6 +784,7 @@ export default function createViteDevSheet({
     noteBrowserCompile,
     noteLinkedStylesheet: pageReports.noteLinkedStylesheet,
     noteLoad: compileOrder.noteLoad,
+    noteTransform: compileOrder.noteTransform,
     notePage: pageReports.notePage,
     noteStylesheetRules: pageReports.noteStylesheetRules,
     recordRules,

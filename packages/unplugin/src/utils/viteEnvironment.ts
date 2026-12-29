@@ -22,6 +22,8 @@ function hasDevEnvironment(
 
 /** One module in one environment, because each environment compiles it. */
 export interface CompiledModule {
+  /** The `this` of the hook. In one compile, Vite gives the same one to each transform hook. */
+  readonly context: object;
   readonly id: string;
   /** The name of the environment. */
   readonly environment: string;
@@ -42,10 +44,16 @@ export function compiledModuleOf(
   if (hasDevEnvironment(context)) {
     const { moduleGraph, name } = context.environment;
 
-    return { id, environment: name, isServer, moduleGraph };
+    return { context, id, environment: name, isServer, moduleGraph };
   }
 
-  return { id, environment: isServer ? 'ssr' : 'client', isServer, moduleGraph: undefined };
+  return {
+    context,
+    id,
+    environment: isServer ? 'ssr' : 'client',
+    isServer,
+    moduleGraph: undefined,
+  };
 }
 
 /** Tells if a hook runs for the browser. */

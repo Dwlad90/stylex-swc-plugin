@@ -34,8 +34,6 @@ vi.mock('@stylexswc/rspack-plugin', () => ({
   default: function (options: Record<string, unknown>) {
     rspackPluginOptions.push(options);
   },
-  DEFAULT_STYLEX_PACKAGES: ['@stylexjs/stylex'],
-  buildVirtualCssPattern: vi.fn(),
 }));
 
 const originalNextRspack = process.env.NEXT_RSPACK;

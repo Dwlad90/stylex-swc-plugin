@@ -50,35 +50,3 @@ export const isListOfNames = (value: unknown): value is string[] =>
 /** The message of a value that was thrown. */
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
-
-/** Makes a function that starts a task only when fewer than `limit` tasks run. */
-export function limitConcurrency(
-  limit: number
-): <Result>(task: () => Promise<Result>) => Promise<Result> {
-  const waiting: Array<() => void> = [];
-  let running = 0;
-
-  return async task => {
-    if (running >= limit) {
-      // The task that ends gives its place to this one.
-      await new Promise<void>(resolve => {
-        waiting.push(resolve);
-      });
-    } else {
-      running += 1;
-    }
-
-    try {
-      return await task();
-    } finally {
-      // The order has no meaning, and the end of a long list is the fast one to remove.
-      const next = waiting.pop();
-
-      if (next === undefined) {
-        running -= 1;
-      } else {
-        next();
-      }
-    }
-  };
-}

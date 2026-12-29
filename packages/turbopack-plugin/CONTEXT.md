@@ -138,16 +138,20 @@ _Avoid_: import cache, module list
 The rules of each module that is compiled in dev, in `cache/stylexswc/ledger` of
 the Next.js output directory. It has one entry for each module. The loader
 writes the entry after a compile, and the carrier loader reads all entries. An
-entry also names the **token files** that the module imports. The entry of a
-module that is deleted, or that has no StyleX now, stays on the disk, but the
-carrier loader does not use it. If the same text comes back, Turbopack can use
-its cache and run no loader, and then the entry is correct again.
+entry also names the **token files** that the module imports, and has a hash of
+the source text. The entry of a module that is deleted, or that has no StyleX
+now, stays on the disk, but the carrier loader does not use it. If a file is
+newer than its entry and has a different text, the carrier loader compiles the
+file itself. The reason is that Turbopack can have the result for that text in
+its cache, for example after a revert, and then no loader writes the entry
+again.
 _Avoid_: rule store, rule cache, manifest
 
 **Ledger id**:
-A random text and the path of the project. It is in the rule ledger and also in
-`.stylexswc/id`. A ledger with the path of a different project came with a copy
-of that project, and the start of the dev server removes it. The JavaScript
+A random text, a hash of the options and versions that make the rules, and the
+path of the project. It is in the rule ledger and also in `.stylexswc/id`. The
+start of the dev server removes a ledger with the hash of different options, or
+with the path of a different project, which came with a copy. The JavaScript
 loader of each module watches the second file. A loader that finds a ledger with
 no id gives both files a new id, and Turbopack then runs each loader again.
 Without the id, Turbopack would use its cache, no loader would write its entry,

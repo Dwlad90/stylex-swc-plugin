@@ -5,6 +5,7 @@ import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
 import { PLUGIN_NAME } from './constants';
+import { hashOf } from './generated-files';
 import { recordEntry, watchedIdFileOf } from './rule-ledger';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
@@ -48,7 +49,12 @@ async function transform(
   if (options.transport === 'ledger') {
     // This is first, so that a new id also runs this loader again if the write fails.
     loader.addDependency(watchedIdFileOf(options));
-    recordEntry(options, { file: loader.resourcePath, rules: metadata.stylex, tokenFiles });
+    recordEntry(options, {
+      file: loader.resourcePath,
+      rules: metadata.stylex,
+      tokenFiles,
+      source: hashOf(source),
+    });
   }
 
   // This loader does not write the CSS. In the PostCSS setup, PostCSS makes the

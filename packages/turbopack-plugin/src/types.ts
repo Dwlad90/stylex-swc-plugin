@@ -60,6 +60,8 @@ export interface LedgerLoaderOptions extends CompileOptions {
   readonly stateDir: string;
   /** The absolute path of the change stamp. */
   readonly changeStamp: string;
+  /** The hash of the options that made the rules in the ledger. */
+  readonly optionsHash: string;
 }
 
 /** The options of a loader in the carrier setup. */

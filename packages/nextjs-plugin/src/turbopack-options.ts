@@ -302,7 +302,7 @@ export function resolveCarrierSetup(
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
-      ...generate([projectDir, stateDir], () => openLedger(projectDir, stateDir)),
+      ...generate([projectDir, stateDir], () => openLedger(projectDir, stateDir, sharedLoader)),
     };
 
     return {

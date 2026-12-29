@@ -20,6 +20,7 @@ import { canHaveServerFile, isFollowed, isFollowedByName } from './followed-impo
 import type { FollowScope } from './followed-imports';
 import { openImportLists } from './import-lists';
 import type { ImportLists } from './import-lists';
+import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
 import {
   cacheResolves,
   canRead,
@@ -31,7 +32,7 @@ import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
 import { saveSheetRecord } from './sheet-record';
 import type { GraphLoaderOptions } from './types';
 import { unlistedPackageWarning } from './unlisted-packages';
-import { compilerOptionsOf, errorMessage, limitConcurrency } from './utils';
+import { compilerOptionsOf, errorMessage } from './utils';
 
 export interface RulesGraphOptions {
   /** The absolute path of each file where the graph starts. */
@@ -76,12 +77,6 @@ interface Run extends FollowScope {
   /** Runs a compile when there is a free place for it. */
   readonly whenFree: ReturnType<typeof limitConcurrency>;
 }
-
-/**
- * The largest number of compiles that the graph starts at the same time. Each one holds a
- * lock of the compile memo, and the other loaders wait for the modules that are locked.
- */
-const MAX_COMPILES = 16;
 
 /** Each import and each export of a different module has one of these words. */
 const IMPORT_WORD = /\b(?:import|from)\b/;

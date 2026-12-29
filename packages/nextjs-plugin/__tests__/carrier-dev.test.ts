@@ -1,6 +1,7 @@
 /** The carrier setup in `next dev`. These tests load each page again, so they do not test HMR. */
 
 import {
+  cpSync,
   existsSync,
   globSync,
   mkdirSync,
@@ -419,6 +420,42 @@ describe.concurrent('the carrier setup in next dev', () => {
             // which the modules with no edit must stay.
             writeFiles(projectDir, { 'modules/client.js': styled(20, [], "'use client';") });
             await waitForMarks(server, [1, 3, 4, 20]);
+          });
+        },
+        CACHE_ENVIRONMENT
+      );
+    },
+    DEV_TEST_TIMEOUT
+  );
+
+  // The copy of the cache is what stays if the second server stops before Turbopack saves it.
+  test(
+    'gives the styles of a restored text when the cache of Turbopack is older than the ledger',
+    async () => {
+      const shared = (mark: number): ProjectFiles => ({ 'modules/shared.js': styled(mark) });
+
+      await withDevProject(
+        'carrier',
+        { ...BASE, ...shared(2), 'app/page.js': styled(1, ['../modules/shared']) },
+        async (projectDir, develop) => {
+          const cache = path.join(projectDir, '.next', 'dev', 'cache', 'turbopack');
+          const copy = path.join(projectDir, 'old-cache');
+
+          await develop(async server => {
+            await waitForMarks(server, [1, 2]);
+            await waitForDiskCache(server);
+          });
+          cpSync(cache, copy, { recursive: true });
+
+          writeFiles(projectDir, shared(20));
+          await develop(server => waitForMarks(server, [1, 20]));
+
+          rmSync(cache, { recursive: true, maxRetries: 5 });
+          renameSync(copy, cache);
+          writeFiles(projectDir, shared(2));
+          await develop(async server => {
+            await waitForMarks(server, [1, 2]);
+            expect(await cssOf(server)).toContain('.own-content');
           });
         },
         CACHE_ENVIRONMENT

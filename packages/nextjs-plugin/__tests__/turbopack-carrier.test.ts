@@ -941,6 +941,18 @@ describe('the generated files of dev', () => {
     );
   });
 
+  test('give the error of an option that JSON cannot hold, and not an error of the disk', () => {
+    const circular: Record<string, unknown> = {};
+
+    circular.self = circular;
+
+    for (const phase of [PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD]) {
+      expect(() => carrierConfig({ rsOptions: { env: circular } }, {}, phase)).toThrow(
+        'cannot be written as JSON'
+      );
+    }
+  });
+
   // In dev, the ledger is in the output directory, which can be in a different place.
   test('give an error that also names the output directory', () => {
     writeFileSync(path.join(projectDir, 'out'), '');

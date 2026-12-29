@@ -27,6 +27,7 @@ import { loaderContext } from './loader-context';
 let projectDir: string;
 let stateDir: string;
 let changeStamp: string;
+let optionsHash: string;
 /** A file that the disk refuses to read. */
 let refusedFile: string | undefined;
 /** The files outside this directory are not in the root of Turbopack. */
@@ -46,7 +47,7 @@ beforeEach(() => {
   projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
   turbopackRoot = projectDir;
   stateDir = path.join(projectDir, '.next', 'dev');
-  ({ changeStamp } = openLedger(projectDir, stateDir));
+  start();
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
   writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
 });
@@ -55,13 +56,23 @@ afterEach(() => {
   rmSync(projectDir, { recursive: true, force: true });
 });
 
-const loaderOptions = (rsOptions: object = {}) => ({
+const compileOptions = (rsOptions: object = {}) => ({
   stylexImports: ['@stylexjs/stylex'],
   rsOptions: { dev: true, runtimeInjection: false, ...rsOptions },
+});
+
+const loaderOptions = (rsOptions?: object) => ({
+  ...compileOptions(rsOptions),
   transport: 'ledger' as const,
   stateDir,
   changeStamp,
+  optionsHash,
 });
+
+/** Opens the ledger, as the start of the dev server does. */
+function start(rsOptions?: object): void {
+  ({ changeStamp, optionsHash } = openLedger(projectDir, stateDir, compileOptions(rsOptions)));
+}
 
 const isInRoot = (file: string): boolean => !path.relative(turbopackRoot, file).startsWith('..');
 
@@ -138,13 +149,13 @@ function load(
 async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: string[] }> {
   const carrierPath = path.join(projectDir, 'carrier.css');
   const watchedFiles = new Set<string>();
+  // Turbopack watches this path, also if a file is there again.
   const watch = (file: string): void => {
     watchedFiles.add(path.relative(projectDir, file).replaceAll(path.sep, '/'));
   };
   const context = loaderContext<ThisParameterType<typeof carrierLoader>>({
     resourcePath: carrierPath,
-    addDependency: () => undefined,
-    // Turbopack watches this path, also if a file is there again.
+    addDependency: watch,
     addMissingDependency: watch,
     sourceMap: false,
     fs: {
@@ -257,14 +268,14 @@ describe('the change stamp', () => {
     writeFileSync(changeStamp, beforeEntry);
     utimesSync(changeStamp, new Date(0), new Date(0));
 
-    openLedger(projectDir, stateDir);
+    start();
 
     const atStart = readStamp();
 
     expect(atStart).not.toBe(beforeEntry);
 
     // The next start has nothing to correct.
-    openLedger(projectDir, stateDir);
+    start();
     expect(readStamp()).toBe(atStart);
   });
 
@@ -278,8 +289,8 @@ describe('the change stamp', () => {
 });
 
 describe('the ledger id', () => {
-  const start = (): string => {
-    openLedger(projectDir, stateDir);
+  const idAtStart = (): string => {
+    start();
 
     return readId();
   };
@@ -296,7 +307,7 @@ describe('the ledger id', () => {
 
     await load('a.js', styled(1));
     await load('a.js', styled(2));
-    expect([readId(), start(), start()]).toEqual([id, id, id]);
+    expect([readId(), idAtStart(), idAtStart()]).toEqual([id, id, id]);
   });
 
   test('is new after the ledger is lost, and the next starts keep it', () => {
@@ -307,12 +318,12 @@ describe('the ledger id', () => {
     // The clock can have large steps, so a new ledger is not always newer than the stamp.
     utimesSync(changeStamp, new Date(editTime), new Date(editTime));
 
-    const id = start();
+    const id = idAtStart();
 
     expect(id).not.toBe(lostId);
     // The stylesheet in the cache of Turbopack is from the lost ledger.
     expect(readStamp()).not.toBe(lostStamp);
-    expect(start()).toBe(id);
+    expect(idAtStart()).toBe(id);
   });
 
   test('is new one time when the ledger is deleted while the server runs', async () => {
@@ -333,7 +344,7 @@ describe('the ledger id', () => {
     await load('b.js', styled(2));
     expect(readId()).toBe(id);
     expect(marksIn((await makeSheet()).css)).toEqual([1, 2]);
-    expect(start()).toBe(id);
+    expect(idAtStart()).toBe(id);
   });
 
   // Each loader watches this file, so a loader that runs must make it again.
@@ -379,10 +390,10 @@ describe('the ledger id', () => {
 
     writeFileSync(path.join(ledgerDirectory(), 'id'), '');
 
-    const id = start();
+    const id = idAtStart();
 
     expect(['', lostId]).not.toContain(id);
-    expect(start()).toBe(id);
+    expect(idAtStart()).toBe(id);
   });
 
   // The ledger is complete, so its id is the correct one and no loader must run again.
@@ -397,13 +408,13 @@ describe('the ledger id', () => {
         writeFileSync(watchedId(), text);
       }
 
-      expect(start()).toBe(id);
+      expect(idAtStart()).toBe(id);
     }
   );
 
   // Two servers can run in one project with different output directories.
   test('does not change for a new rule when a different server wrote its id', async () => {
-    openLedger(projectDir, path.join(projectDir, 'other', 'dev'));
+    openLedger(projectDir, path.join(projectDir, 'other', 'dev'), compileOptions());
 
     const id = readId();
 
@@ -449,7 +460,6 @@ describe('the stylesheet in dev', () => {
     await load('a.js', `${STYLEX}\nexport const p = 1;`);
     expect(readStamp()).not.toBe(before);
     expect(marksIn((await makeSheet()).css)).toEqual([]);
-    expect(savedEntries()).toEqual([]);
   });
 
   // Turbopack runs no StyleX loader on a text with no StyleX, so the entry stays.
@@ -547,10 +557,113 @@ describe('the stylesheet in dev', () => {
     await load('a.js', styled(1));
 
     for (const text of ['// one', '// two']) {
+      await load('a.js', styled(1, text));
+      // For example, a checkout writes the same text again.
       editLater('a.js', styled(1, text));
       expect(await makeSheet()).toMatchObject({ watched: ['.stylexswc/stamp'] });
       expect(marksIn((await makeSheet()).css)).toEqual([1]);
     }
+  });
+
+  // The dev server can stop before Turbopack saves its cache. If the user then restores the
+  // text of the last saved cache, no loader runs, and the ledger has the rules of a different text.
+  test.each([
+    ['has other rules', styled(2)],
+    ['has no rules', `${STYLEX}\nexport const p = 1;`],
+    ['has no StyleX', 'export const p = 1;'],
+  ])('has the rules of the text on the disk after a revert from one that %s', async (_, edited) => {
+    await load('a.js', styled(1));
+    await load('a.js', edited);
+    editLater('a.js', styled(1));
+
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+
+  // The user can then make the same edit again. Its rules are in the entry, so the loader of the
+  // module writes no stamp.
+  test('watches a module whose entry is from a different text', async () => {
+    await load('a.js', styled(2));
+    editLater('a.js', styled(1));
+    await makeSheet();
+    expect((await makeSheet()).watched).toContain('a.js');
+
+    const before = readStamp();
+
+    await load('a.js', styled(2));
+    expect(readStamp()).toBe(before);
+    expect(marksIn((await makeSheet()).css)).toEqual([2]);
+  });
+
+  test('has the token file that only the restored text imports', async () => {
+    const withTokens = styled(1, "import { t } from './t.stylex.js';");
+
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', withTokens);
+    await load('a.js', styled(1));
+    editLater('a.js', withTokens);
+
+    expect((await makeSheet()).css).toContain(':red');
+  });
+
+  // The page shows the error, if it uses the module. The other pages must keep their styles.
+  test('keeps the old rules of a changed module that does not compile', async () => {
+    await load('a.js', styled(1));
+    await load('b.js', styled(2));
+    editLater('a.js', `${STYLEX} (`);
+
+    const { css, watched } = await makeSheet();
+
+    expect(marksIn(css)).toEqual([1, 2]);
+    expect(watched).toContain('a.js');
+  });
+
+  // After a change of the branch, many modules can have a new text before a page opens them.
+  test('sends few messages for many changed modules', async () => {
+    const marks = Array.from({ length: 50 }, (_, index) => index + 1);
+
+    await Promise.all(marks.map(mark => load(`m/${mark}.js`, styled(mark))));
+
+    for (const mark of marks) {
+      editLater(`m/${mark}.js`, styled(mark + 100));
+    }
+
+    messages = 0;
+
+    const { css, watched } = await makeSheet();
+
+    expect(marksIn(css)).toEqual(marks.map(mark => mark + 100));
+    expect(watched).toEqual(expect.arrayContaining(marks.map(mark => `m/${mark}.js`)));
+    // The change stamp, and the check of the `package.json` that each compile can start.
+    expect(messages).toBeLessThan(marks.length);
+  });
+
+  // Turbopack starts to watch such a module only at the end of the loader.
+  test('has the last text of a changed module that changes again while the loader runs', async () => {
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    await load('b.js', styled(2));
+    editLater('b.js', styled(3));
+
+    const sheet = makeSheet();
+
+    onRead = file => {
+      if (file.endsWith('t.stylex.js') && onRead !== undefined) {
+        onRead = undefined;
+        editLater('b.js', styled(4));
+      }
+    };
+
+    expect(marksIn((await sheet).css)).toEqual([1, 4]);
+  });
+
+  test('has the rules of a module whose damaged entry its loader replaces', async () => {
+    await load('a.js', styled(1));
+
+    const [name = ''] = savedEntries();
+
+    writeFileSync(path.join(ledgerDirectory(), name), '{"file":');
+    await load('a.js', styled(1));
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
   });
 
   // A rule of the user can make JavaScript with a new name from a different file.
@@ -584,9 +697,10 @@ describe('the stylesheet in dev', () => {
     '{}',
     'null',
     '[]',
-    '{"file":"/a.js","wasOnDisk":true,"rules":[42],"tokenFiles":[]}',
-    '{"file":"/a.js","wasOnDisk":true,"rules":[],"tokenFiles":[7]}',
-    '{"file":"/a.js","wasOnDisk":"yes","rules":[],"tokenFiles":[]}',
+    '{"file":"/a.js","wasOnDisk":true,"rules":[42],"tokenFiles":[],"source":""}',
+    '{"file":"/a.js","wasOnDisk":true,"rules":[],"tokenFiles":[7],"source":""}',
+    '{"file":"/a.js","wasOnDisk":"yes","rules":[],"tokenFiles":[],"source":""}',
+    '{"file":"/a.js","wasOnDisk":true,"rules":[],"tokenFiles":[]}',
   ])('gives an error that names a damaged entry: %s', async text => {
     await load('a.js', styled(1));
 
@@ -594,6 +708,42 @@ describe('the stylesheet in dev', () => {
 
     writeFileSync(path.join(ledgerDirectory(), name), text);
     await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
+  });
+});
+
+describe('a ledger from different options', () => {
+  // The option changes the text for right-to-left pages and keeps the class name, so the rule
+  // of a page that is not open could win.
+  test('gives no rules', async () => {
+    const source = `${STYLEX}\nexport const s = stylex.create({ r: { textShadow: '4px 0 red' } });`;
+    const flipped = { enableLegacyValueFlipping: true };
+
+    await load('a.js', source);
+    await load('z.js', source);
+    start(flipped);
+    await load('m.js', source, flipped);
+
+    expect((await makeSheet(flipped)).css).toContain('-4px 0 red');
+  });
+
+  // Turbopack has the results for the first options in its cache, and they watch the id.
+  test('gets a new id for each change, also back to the first options', () => {
+    const ids = [undefined, { debug: true }, undefined].map(rsOptions => {
+      start(rsOptions);
+
+      return readId();
+    });
+
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  // The id of an older version of this plugin has no hash of the options.
+  test('is removed if its id has only the project', async () => {
+    await load('a.js', styled(1));
+    writeFileSync(path.join(ledgerDirectory(), 'id'), `0-0-0 ${projectDir}`);
+    start();
+
+    expect(savedEntries()).toEqual([]);
   });
 });
 
@@ -642,11 +792,12 @@ describe('the rules of the ledger', () => {
     // The last module is the first one that a loader records.
     for (const place of Array.from(places).reverse()) {
       recordEntry(
-        { stateDir, changeStamp },
+        { stateDir, changeStamp, optionsHash },
         {
           file: path.join(projectDir, `m/${place}.js`),
           rules: [[`x${place}`, { ltr: '' }, 0]],
           tokenFiles: [],
+          source: '',
         }
       );
     }
@@ -696,13 +847,13 @@ describe('a ledger that came with a copy of the project', () => {
     projectDir = copyDir;
     turbopackRoot = copyDir;
     stateDir = path.join(copyDir, '.next', 'dev');
-    ({ changeStamp } = openLedger(copyDir, stateDir));
+    start();
 
     const copy = { css: (await makeSheet()).css, entries: savedEntries() };
 
     ({ projectDir, stateDir, changeStamp } = firstProject);
     turbopackRoot = projectDir;
-    openLedger(projectDir, stateDir);
+    start();
 
     expect(marksIn(copy.css)).toEqual([]);
     expect(copy.entries).toEqual([]);
@@ -729,7 +880,12 @@ describe('a token file that no loader compiles', () => {
     expect(css).toContain(':red');
     expect(css).toContain(':blue');
     // The stamp is first, so that a change during the reads is not lost.
-    expect(watched).toEqual(['.stylexswc/stamp', 't.stylex.js', 'deep/u.stylex.js']);
+    expect(watched).toEqual([
+      '.stylexswc/stamp',
+      't.stylex.js',
+      'package.json',
+      'deep/u.stylex.js',
+    ]);
   });
 
   test('is read one time when many modules or a cycle import it', async () => {
@@ -742,7 +898,7 @@ describe('a token file that no loader compiles', () => {
 
     const { css, watched } = await makeSheet();
 
-    expect(watched).toEqual(['.stylexswc/stamp', 't.stylex.js', 'u.stylex.js']);
+    expect(watched).toEqual(['.stylexswc/stamp', 't.stylex.js', 'package.json', 'u.stylex.js']);
     expect(css.split(':red')).toHaveLength(2);
     expect(css.split(':blue')).toHaveLength(2);
   });

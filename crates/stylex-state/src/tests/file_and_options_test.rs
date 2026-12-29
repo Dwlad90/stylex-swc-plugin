@@ -502,6 +502,58 @@ fn common_js_resolves_an_import_to_the_name_the_file_is_hashed_under() {
   ));
 }
 
+/// Each search reads the disk, so one module asks it one time for each import source. The
+/// answer stays when the file goes, and another module gets its own answer.
+#[test]
+fn an_import_source_is_searched_once_for_each_module() {
+  let root = std::env::temp_dir().join(format!("stylex-import-once-{}", std::process::id()));
+  std::fs::create_dir_all(&root).unwrap();
+  std::fs::write(root.join("package.json"), r#"{ "name": "app" }"#).unwrap();
+  std::fs::write(root.join("a.stylex.js"), "").unwrap();
+
+  let new_state = || {
+    state_for(
+      real(&root.join("app.js").to_string_lossy()),
+      common_js(None, None),
+    )
+  };
+  let found = |name: &str| ImportPathResolution::Resolved {
+    path: format!("app:{name}"),
+  };
+  let mut state = new_state();
+
+  assert_eq!(
+    state.resolve_import_path("./a.stylex"),
+    found("a.stylex.js")
+  );
+  assert_eq!(
+    state.resolve_import_path("./b.stylex"),
+    ImportPathResolution::Unresolved
+  );
+
+  std::fs::rename(root.join("a.stylex.js"), root.join("b.stylex.js")).unwrap();
+
+  assert_eq!(
+    state.resolve_import_path("./a.stylex"),
+    found("a.stylex.js")
+  );
+  assert_eq!(
+    state.resolve_import_path("./b.stylex"),
+    ImportPathResolution::Unresolved
+  );
+  // Another spelling of the source is another search.
+  assert_eq!(
+    state.resolve_import_path("./b.stylex.js"),
+    found("b.stylex.js")
+  );
+  assert_eq!(
+    new_state().resolve_import_path("./b.stylex"),
+    found("b.stylex.js")
+  );
+
+  std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The resolution is written as well as returned, because the name a file is
 /// hashed under is what a reader of the log matches against the CSS. The
 /// message is built from the resolved path, which a `log` macro does not build

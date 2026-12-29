@@ -533,6 +533,11 @@ impl CallExpressionState {
 pub(crate) struct CacheState {
   css_property_seen: FxHashMap<String, String>,
   short_filename_cache: FxHashMap<String, String>,
+  /// What each import of variables resolved to, by its source. A module can read many names
+  /// of one file, and each search reads the disk.
+  import_paths: FxHashMap<String, ImportPathResolution>,
+  /// The manifests that these searches read.
+  package_json_seen: FxHashMap<String, PackageJsonExtended>,
   default_marker_values: Option<Rc<FlatCompiledStyles>>,
   /// The function maps the `keyframes`, `positionTry` and `viewTransitionClass`
   /// calls evaluate their argument with, built on the first call of the module
@@ -2126,6 +2131,24 @@ impl StateManager {
       .to_string_lossy();
 
     format!("_unknown_path_:{}", file_name)
+  }
+
+  /// The answer of [`Self::import_path_resolver`], which is found one time for each source.
+  pub fn resolve_import_path(&mut self, import_path: &str) -> ImportPathResolution {
+    if let Some(resolution) = self.cache.import_paths.get(import_path) {
+      return resolution.clone();
+    }
+
+    let mut package_json_seen = std::mem::take(&mut self.cache.package_json_seen);
+    let resolution = self.import_path_resolver(import_path, &mut package_json_seen);
+
+    self.cache.package_json_seen = package_json_seen;
+    self
+      .cache
+      .import_paths
+      .insert(import_path.to_owned(), resolution.clone());
+
+    resolution
   }
 
   pub fn import_path_resolver(

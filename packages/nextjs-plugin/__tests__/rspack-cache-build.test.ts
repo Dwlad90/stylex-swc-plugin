@@ -58,7 +58,7 @@ const cachesOfBuild = (
         output: result.output,
       };
     },
-    { bundler: 'rspack' }
+    { bundler: 'no-flag' }
   );
 
 // Only the config of the installed Next.js shows where the cache is.

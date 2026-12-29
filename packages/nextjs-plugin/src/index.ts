@@ -6,7 +6,7 @@ import StyleXWebpackPlugin, {
   buildVirtualCssPattern,
 } from '@stylexswc/webpack-plugin';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
-import { warn } from 'next/dist/build/output/log';
+import { warn, warnOnce } from 'next/dist/build/output/log';
 import { lazyPostCSS } from 'next/dist/build/webpack/config/blocks/css';
 import type { ConfigurationContext as WebpackConfigurationContext } from 'next/dist/build/webpack/config/utils';
 import nextMiniCssExtractPluginExports from 'next/dist/build/webpack/plugins/mini-css-extract-plugin';
@@ -98,9 +98,39 @@ function getStyleXVirtualCssLoader(
   return loaders;
 }
 
+/**
+ * Warns if Turbopack compiles the project. It ignores webpack plugins, so StyleX does not
+ * compile, and Next.js does not always tell.
+ *
+ * Next.js sets `TURBOPACK` before it reads the config, and uses Rspack if `NEXT_RSPACK` is
+ * there too. A production server also sets it and compiles nothing, so the warning is only
+ * for `next build` and for development. A project with its own Turbopack rules can compile
+ * StyleX with them.
+ */
+const warnAboutTurbopack = ({ turbopack }: NextConfig): void => {
+  // Next.js sets this variable in its own process, so no Turbo task reads it.
+  // oxlint-disable-next-line turbo/no-undeclared-env-vars
+  const isTurbopack = Boolean(process.env.TURBOPACK) && !process.env.NEXT_RSPACK;
+  const isCompiling = process.env.NODE_ENV === 'development' || process.argv.includes('build');
+  const hasOwnRules = Object.keys(turbopack?.rules ?? {}).length > 0;
+
+  if (isTurbopack && isCompiling && !hasOwnRules) {
+    warnOnce(
+      [
+        '@stylexswc/nextjs-plugin works with webpack, and Next.js uses Turbopack now.',
+        'StyleX does not compile. Add the flag `--webpack` to `next dev` and `next build`,',
+        'use `next({ webpack: true })` in a custom server,',
+        'or import the plugin from `@stylexswc/nextjs-plugin/turbopack`.',
+      ].join(' ')
+    );
+  }
+};
+
 const withStyleX =
   (pluginOptions?: StyleXPluginOption) =>
   (nextConfig: NextConfig = {}): NextConfig => {
+    warnAboutTurbopack(nextConfig);
+
     // Scoped per `withStyleX(...)` call rather than module-level, so it doesn't
     // leak across unrelated Next.js configs sharing this process (e.g. a
     // monorepo building multiple apps, or repeated calls in tests).

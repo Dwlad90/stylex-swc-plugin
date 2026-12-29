@@ -27,8 +27,11 @@ export interface Link {
 /** The text or the link of each file of a project, by path with `/` separators. */
 export type ProjectFiles = Record<string, string | Link>;
 
-/** The bundler that `next build` uses. Rspack has no flag: the config selects it. */
-export type Bundler = 'turbopack' | 'webpack' | 'rspack';
+/**
+ * The bundler flag of the command. With `no-flag`, Next.js uses Turbopack, or Rspack if the
+ * config selects it.
+ */
+export type Bundler = 'turbopack' | 'webpack' | 'no-flag';
 
 /** More environment variables of a build. */
 export type BuildEnvironment = Record<string, string>;
@@ -47,6 +50,8 @@ export interface BuildOptions {
   environment?: BuildEnvironment;
   /** The default is `turbopack`. */
   bundler?: Bundler;
+  /** The Next.js command that runs. The default is `build`. */
+  command?: 'build' | 'typegen';
 }
 
 export interface DevServer {
@@ -134,15 +139,15 @@ export function assertBuilt({ succeeded, output }: BuildResult): void {
   }
 }
 
-/** Runs `next build` one time in a project that exists. */
+/** Runs the command one time in a project that exists. */
 async function runBuild(
   cwd: string,
-  { environment, bundler = 'turbopack' }: BuildOptions
+  { environment, bundler = 'turbopack', command = 'build' }: BuildOptions
 ): Promise<Pick<BuildResult, 'output' | 'succeeded'>> {
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
-      [NEXT_CLI, 'build', ...(bundler === 'rspack' ? [] : [`--${bundler}`])],
+      [NEXT_CLI, command, ...(bundler === 'no-flag' ? [] : [`--${bundler}`])],
       {
         cwd,
         timeout: BUILD_TEST_TIMEOUT - 10_000,

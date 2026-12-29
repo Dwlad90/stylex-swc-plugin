@@ -370,23 +370,57 @@ describe('the checks of the carrier setup', () => {
     );
   });
 
-  test('refuses the option of the webpack plugin for packages, and names the correct one', () => {
-    // @ts-expect-error -- the types do not have this option.
-    expect(() => carrierConfig({ stylexPackages: ['@acme/ui'] })).toThrow(/Use extractionPackages/);
-  });
-
-  test.each([
-    ['transformCss', () => ''],
-    ['extractCSS', false],
-    ['cacheGroup', { name: 'styles' }],
-    ['nextjsMode', true],
-    ['nextjsAppRouterMode', false],
-  ])('refuses %s, which has no effect with Turbopack', (name, value) => {
+  test.each<[string, unknown, RegExp]>([
+    ['transformCss', () => '', /Move it to your PostCSS config/],
+    ['extractCSS', false, /set cssExtraction: 'postcss'/],
+    ['cacheGroup', { name: 'styles' }, /Remove it/],
+    ['nextjsMode', false, /Remove it/],
+    ['nextjsAppRouterMode', false, /Remove it/],
+    ['stylexPackages', ['@acme/ui'], /Use extractionPackages/],
+    ['rspackServerPersistentCache', false, /Remove it/],
+    // The options of the official plugins.
+    ['importSources', ['stylex'], /Use stylexImports/],
+    ['include', ['src/**'], /Use rsOptions\.include/],
+    ['exclude', ['src/**'], /Use rsOptions\.exclude/],
+    ['babelConfig', {}, /Remove it/],
+  ])('refuses %s, and names the remedy', (name, value, remedy) => {
     expect(() => carrierConfig({ [name]: value })).toThrow(
-      `cssExtraction: 'carrier' does not use ${name}. Remove it.`
+      new RegExp(`does not have these options:\\n {2}- ${name}: .*${remedy.source}`)
     );
     // A shared config can turn the option off in this way.
     expect(() => carrierConfig({ [name]: undefined })).not.toThrow();
+  });
+
+  test('names all options that it refuses in one error', () => {
+    const options = { cacheGroup: false, include: [], extractCSS: true, transformCss: () => '' };
+
+    expect(() => carrierConfig(options as CarrierOptions)).toThrow(
+      /\n {2}- transformCss: .*\n {2}- cacheGroup: .*\n {2}- include: [^\n]*$/
+    );
+  });
+
+  test('accepts the options of webpack whose value asks for what it always does', () => {
+    const options = { extractCSS: true, nextjsMode: true, nextjsAppRouterMode: true };
+
+    expect(carrierConfig(options as CarrierOptions)).toEqual({
+      ...carrierConfig(),
+      compiler: expect.anything() as object,
+    });
+  });
+
+  test.each(['@my-org/', '@my-org', 'ui/button', './ui', '../ui', '/ui', 'C:\\ui', '', 5, null])(
+    'refuses %o in extractionPackages, which is not the name of a package',
+    name => {
+      expect(() => carrierConfig({ extractionPackages: ['ui', name as string] })).toThrow(
+        /extractionPackages must have the full name of each package, such as '@my-org\/ui', but it has /
+      );
+    }
+  );
+
+  test('accepts the names of packages in extractionPackages', () => {
+    const extractionPackages = ['ui', 'my.ui_kit', '@my-org/ui', '@stylexjs/open-props'];
+
+    expect(() => carrierConfig({ extractionPackages })).not.toThrow();
   });
 
   test("refuses a loader order other than 'first'", () => {
@@ -413,8 +447,36 @@ describe('the checks of the carrier setup', () => {
 
     // @ts-expect-error -- the config must be an object.
     expect(() => wrapped(wrapped({ reactStrictMode: true }))).toThrow(
-      /give the Next\.js config as an object, not as a function/
+      /give the Next\.js config as an object, .*phase => withStyleX\(options\)\(config\(phase\)\)\(phase\)/
     );
+  });
+
+  // A plugin such as `withMDX` copies the config that it gets. Without the error, the copy of a
+  // function is an empty object, and the build has no option of the user.
+  test.each<[string, (config: object) => object]>([
+    ['a spread', config => ({ ...config })],
+    ['Object.assign', config => Object.assign({}, config)],
+  ])('stops a different plugin that copies the config with %s', (_name, copy) => {
+    const config = withStyleX({ cssExtraction: 'carrier' })({ reactStrictMode: true });
+
+    expect(() => copy(config)).toThrow(/Make this plugin the outermost one/);
+    // Next.js itself reads only these.
+    expect('default' in config).toBe(false);
+    expect(config(PHASE_PRODUCTION_BUILD)).toHaveProperty('reactStrictMode', true);
+  });
+
+  // The form that the error and the README give.
+  test('works in a config function of the user', async () => {
+    const config = (phase: string): NextConfig => ({ env: { PHASE: phase } });
+    const asyncConfig = (phase: string): Promise<NextConfig> => Promise.resolve(config(phase));
+    const withCarrier = withStyleX({ cssExtraction: 'carrier' });
+    const sync = (phase: string) => withCarrier(config(phase))(phase);
+    const later = async (phase: string) => withCarrier(await asyncConfig(phase))(phase);
+
+    for (const result of [sync(PHASE_PRODUCTION_BUILD), await later(PHASE_PRODUCTION_BUILD)]) {
+      expect(result.env).toEqual({ PHASE: PHASE_PRODUCTION_BUILD });
+      expect(rulesOf(result)).toHaveProperty([CARRIER_GLOB]);
+    }
   });
 
   test('accepts options whose value is known only when the config runs', () => {
@@ -707,13 +769,15 @@ describe('the rules that make the stylesheet in a build', () => {
     (itemsAt(carrierConfig(options), CARRIER_GLOB)[0]?.loaders ?? []).map(
       loader => typeof loader !== 'string' && loader.options?.carrierPath
     );
-  /** The documented import, and the one that needs a package of its own. */
+  /** The documented import, the first one of this setup, and those of the other bundlers. */
   const DEFAULT_CARRIERS = [
     '@stylexswc/nextjs-plugin/stylex.css',
     '@stylexswc/turbopack-plugin/stylex.css',
+    '@stylexswc/webpack-plugin/stylex.css',
+    '@stylexswc/rspack-plugin/stylex.css',
   ];
 
-  test('use the two default stylesheets when the options name no other one', () => {
+  test('use each default stylesheet when the options name no other one', () => {
     expect(carrierPaths()).toEqual(
       DEFAULT_CARRIERS.map(name => realpathSync(require.resolve(name)))
     );
@@ -860,7 +924,7 @@ describe('the generated files of dev', () => {
     writeFileSync(path.join(projectDir, '.stylexswc'), '');
 
     expect(() => carrierConfig({}, {}, PHASE_DEVELOPMENT_SERVER)).toThrow(
-      `cannot write to ${projectDir}`
+      new RegExp(`cannot write to ${projectDir}.*Permit Next\\.js to write there`)
     );
   });
 
@@ -1078,7 +1142,5 @@ test('the types give an object for each form of the PostCSS setup', () => {
 
   expect(configs.every(config => typeof config === 'object')).toBe(true);
   // @ts-expect-error -- the carrier setup gives a function.
-  expect(withOther(withStyleX({ cssExtraction: 'carrier' })({}))).toEqual({
-    reactStrictMode: true,
-  });
+  expect(() => withOther(withStyleX({ cssExtraction: 'carrier' })({}))).toThrow(/outermost/);
 });

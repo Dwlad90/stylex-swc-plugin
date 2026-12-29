@@ -24,6 +24,7 @@ import {
   assertCarrierSetup,
   assertNoLostValues,
   assertOneOf,
+  assertWritable,
   warnAboutLostValues,
   warnAboutUnusedOptions,
 } from './option-checks';
@@ -64,35 +65,13 @@ const PAGES_APP_GLOB = '_app.*';
 const PAGES_APP_PATH = /(?:^|\/)pages\/_app(?:\.\w+)*\.[cm]?[jt]sx?$/;
 
 /**
- * Writes the plugin options as JSON text.
- *
- * Next.js gives loader options to the Turbopack worker as JSON, and it refuses
- * a value that JSON cannot hold. Write the text once here, so that a bad value
- * is reported against this plugin and not much later in the build.
+ * Writes the options of a loader as JSON text. The loader makes each RegExp again from this form.
+ * `assertWritable` refuses a value of the user that JSON cannot hold.
  */
-const serializeLoaderOptions = (options: object): string => {
-  try {
-    // The loader makes each RegExp again from this form.
-    return JSON.stringify(options, writeRegExpAsJson);
-  } catch (error) {
-    // For example, a circular reference, a BigInt or a value with too many levels.
-    throw new Error(
-      [
-        `${PLUGIN_NAME}: the plugin options cannot be written as JSON,`,
-        'which Next.js needs in order to give them to the StyleX loader.',
-        'Remove the value that cannot be written.',
-      ].join(' '),
-      { cause: error }
-    );
-  }
-};
+const serializeLoaderOptions = (options: object): string =>
+  JSON.stringify(options, writeRegExpAsJson);
 
-/**
- * Makes one loader entry from the options that `serializeLoaderOptions` wrote.
- *
- * The write succeeded, which proves that the options hold only what JSON can
- * carry. The named type states that proof. It passes no check by.
- */
+/** Makes one loader entry from the options that `serializeLoaderOptions` wrote. */
 const createStyleXLoader = (serializedOptions: string, loader: string): TurbopackLoaderItem => ({
   loader,
   options: JSON.parse(serializedOptions) as TurbopackLoaderOptions,
@@ -238,6 +217,21 @@ function withCarrierSetup(
 type NextConfigFunction = (phase: string) => NextConfig;
 
 /**
+ * Makes a copy of the function fail. A different plugin that expects an object copies the config,
+ * and the copy of a function has no property and gives no error. Next.js calls the function, and
+ * reads no property of it that has this name.
+ */
+const refuseCopy = (config: NextConfigFunction): NextConfigFunction =>
+  Object.defineProperty(config, 'stylexConfigIsAFunction', {
+    enumerable: true,
+    get() {
+      throw new TypeError(
+        `${PLUGIN_NAME}: with cssExtraction: 'carrier', this plugin gives a function, and a different plugin reads it as an object. Make this plugin the outermost one: withStyleX(options)(withOtherPlugin(config)).`
+      );
+    },
+  });
+
+/**
  * Adds StyleX to a Next.js config for Turbopack.
  *
  * With `cssExtraction: 'carrier'` the result is a function, because a build and
@@ -278,24 +272,29 @@ function withStyleX(
 
   if (cssExtraction === 'postcss') {
     warnAboutLostValues({ rsOptions, stylexImports });
+    assertWritable({ rsOptions, stylexImports });
     warnAboutUnusedOptions(options);
 
     return withPostcssSetup(options);
   }
 
-  assertNoLostValues({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
+  const loaderOptions = { rsOptions, stylexImports, useCSSLayers, extractionPackages };
+
+  assertNoLostValues(loaderOptions);
+  assertWritable(loaderOptions);
 
   return (nextConfig = {}) => {
     // A spread of a function gives an empty object, with no error. In a phase that
     // compiles nothing, Next.js would get the function in the place of the config.
     if (typeof nextConfig === 'function') {
       throw new TypeError(
-        `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. Call this plugin inside your config function.`
+        `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. If your config is a function, write: phase => withStyleX(options)(config(phase))(phase).`
       );
     }
 
-    return phase =>
-      PHASES_WITHOUT_COMPILE.has(phase) ? nextConfig : withCarrierSetup(options, nextConfig, phase);
+    return refuseCopy(phase =>
+      PHASES_WITHOUT_COMPILE.has(phase) ? nextConfig : withCarrierSetup(options, nextConfig, phase)
+    );
   };
 }
 

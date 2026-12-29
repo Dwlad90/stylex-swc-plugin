@@ -584,13 +584,24 @@ describe('loader options that JSON cannot hold', () => {
     circular.self = circular;
 
     expect(buildWithUnsupportedValue({ rsOptions: circular })).toThrow(
-      /@stylexswc\/nextjs-plugin\/turbopack: the plugin options cannot be written as JSON/
+      /@stylexswc\/nextjs-plugin\/turbopack: rsOptions\.self cannot be written as JSON/
     );
   });
 
   test('names the plugin when an option holds a BigInt', () => {
     expect(buildWithUnsupportedValue({ rsOptions: { dev: 1n } })).toThrow(
-      /nextjs-plugin\/turbopack/
+      /nextjs-plugin\/turbopack: rsOptions\.dev cannot/
+    );
+  });
+
+  test('names the option in the carrier setup too', () => {
+    const prefix = JSON.parse('{}') as Record<string, unknown>;
+
+    prefix.self = prefix;
+
+    // @ts-expect-error -- a JavaScript config has no type check.
+    expect(() => withStyleX({ cssExtraction: 'carrier', useCSSLayers: { prefix } })).toThrow(
+      /useCSSLayers\.prefix cannot be written as JSON/
     );
   });
 

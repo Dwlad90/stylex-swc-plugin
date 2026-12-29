@@ -23,19 +23,17 @@ export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
  * The options of the webpack and Rspack plugins that have no effect with Turbopack. The types do not
  * have them, but a JavaScript config has no type check.
  */
-export const WEBPACK_ONLY_OPTIONS = [
-  'nextjsMode',
-  'nextjsAppRouterMode',
-  'transformCss',
-  'extractCSS',
-  'cacheGroup',
-  'stylexPackages',
-] as const satisfies ReadonlyArray<keyof StyleXPluginOption>;
+export type WebpackOnlyOption = Extract<
+  keyof StyleXPluginOption,
+  | 'cacheGroup'
+  | 'extractCSS'
+  | 'nextjsAppRouterMode'
+  | 'nextjsMode'
+  | 'stylexPackages'
+  | 'transformCss'
+>;
 
-export type StyleXTurbopackOptions = Omit<
-  StyleXPluginOption,
-  (typeof WEBPACK_ONLY_OPTIONS)[number]
-> & {
+export type StyleXTurbopackOptions = Omit<StyleXPluginOption, WebpackOnlyOption> & {
   /**
    * What makes the stylesheet under Turbopack.
    *
@@ -117,10 +115,15 @@ export const loadCarrierSetup = (): typeof CarrierSetupModule =>
 export const DEFAULT_CARRIER = '@stylexswc/nextjs-plugin/stylex.css';
 
 /**
- * The two stylesheets of our packages that an application can import. The second one was the only
- * one before. A strict package manager finds it only if the application installs its package.
+ * The stylesheets of our packages that an application can import. A project that had a different
+ * setup before can still import one of the last three, and gets its styles.
  */
-const DEFAULT_CARRIERS = [DEFAULT_CARRIER, '@stylexswc/turbopack-plugin/stylex.css'];
+const DEFAULT_CARRIERS = [
+  DEFAULT_CARRIER,
+  '@stylexswc/turbopack-plugin/stylex.css',
+  '@stylexswc/webpack-plugin/stylex.css',
+  '@stylexswc/rspack-plugin/stylex.css',
+];
 
 const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
 
@@ -216,7 +219,7 @@ function generate<T>(directories: readonly string[], write: () => T): T {
     return write();
   } catch (error) {
     throw new Error(
-      `${PLUGIN_NAME}: cannot write to ${directories.join(' or to ')}. cssExtraction: 'carrier' keeps generated files there.`,
+      `${PLUGIN_NAME}: cannot write to ${directories.join(' or to ')}. cssExtraction: 'carrier' keeps generated files there. Permit Next.js to write there.`,
       { cause: error }
     );
   }

@@ -84,3 +84,4 @@ lefthook-local.yml
 
 # Projects that a test makes from a fixture, left behind when the test is killed
 **/__fixtures__/.build-*/
+apps/*/browser-tests/.project-*/

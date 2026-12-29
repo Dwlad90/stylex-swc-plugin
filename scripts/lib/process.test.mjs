@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { quoteArguments } from './pnpm.mjs';
-import { hasEnded, run, runPnpm, start } from './process.mjs';
+import { hasEnded, run, runPnpm, start, stop } from './process.mjs';
 
 /** Signal 0 sends nothing. It only asks if the process exists. */
 const isAlive = pid => {
@@ -122,5 +122,35 @@ void describe('hasEnded', () => {
 
     assert.equal(child.exitCode, null);
     assert.equal(hasEnded(child), true);
+  });
+});
+
+void describe('stop', () => {
+  void it('lets a server end itself', { skip: process.platform === 'win32' }, async () => {
+    const script =
+      'process.once("SIGINT", () => { console.log("closed"); process.exit(0); }); setInterval(() => {}, 1000); console.log("ready")';
+    const server = start(process.execPath, ['-e', script]);
+
+    while (!server.output().includes('ready')) await sleep(20);
+    await stop(server);
+
+    assert.equal(hasEnded(server.child), true);
+    assert.match(server.output(), /closed/);
+  });
+
+  void it('returns for a server that has ended', async () => {
+    const server = start(process.execPath, ['-e', '']);
+
+    await server.exited;
+    await stop(server);
+
+    assert.equal(server.child.exitCode, 0);
+  });
+
+  void it('returns for a command that did not start', async () => {
+    const server = start('no-such-command-here', []);
+
+    await stop(server);
+    await assert.rejects(server.exited, /ENOENT/);
   });
 });

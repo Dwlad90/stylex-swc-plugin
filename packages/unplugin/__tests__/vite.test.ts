@@ -3,7 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { build, createServer } from 'vite';
-import type { Plugin, PluginOption } from 'vite';
+import type { InlineConfig, Plugin, PluginOption } from 'vite';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
@@ -1005,6 +1005,46 @@ export const styles = stylex.create({
     } finally {
       await server.close();
     }
+  });
+
+  // The build must get the edit, and not what the dev server knew.
+  test('builds the newest rules after its dev server closed', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-dev-build-', {
+      'index.html': buildFixtureHtml,
+      'global.css': `${placeholder}\n`,
+      'main.js': `import './global.css';\n${buildFixtureSource}`,
+    });
+    const config: InlineConfig = {
+      build: { cssCodeSplit: false },
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [
+        stylexRuntimeStub,
+        stylexSwc({
+          useCssPlaceholder: placeholder,
+          rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } },
+        }),
+      ],
+      root,
+    };
+    const server = await createServer({
+      ...config,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, watch: NO_FILE_EVENTS },
+    });
+
+    await server.transformRequest('/main.js');
+    await server.close();
+    await writeFile(
+      path.join(root, 'main.js'),
+      `import './global.css';\n${buildFixtureSource.replace("'red'", "'blue'")}`
+    );
+    await build(config);
+
+    const [stylesheet] = await readBuiltCss(path.join(root, 'dist'), '');
+
+    expect(stylesheet?.source).toContain('color:#00f');
+    expect(stylesheet?.source).not.toContain('color:red');
   });
 
   // The rules go in after the host has already named and hashed the

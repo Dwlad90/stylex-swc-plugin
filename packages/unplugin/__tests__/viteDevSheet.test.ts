@@ -143,7 +143,7 @@ describe('the dev stylesheet', () => {
     sheet.recordRules('a', rulesOf('a'));
     sheet.configureServer(newServer);
     // Vite closes the old server after it starts the new one.
-    oldServer.watcher.emit('close');
+    await oldServer.close();
     await passTime();
 
     expect(sheet.server).toBe(newServer);
@@ -268,7 +268,7 @@ describe('the dev stylesheet', () => {
       ]) {
         report(data);
       }
-      server.watcher.emit('close');
+      await server.close();
       report({ id, revision });
 
       expect(send).not.toHaveBeenCalled();
@@ -382,7 +382,7 @@ describe('the dev stylesheet', () => {
       ]) {
         reportPage(data);
       }
-      server.watcher.emit('close');
+      await server.close();
       reportPage(oldPage);
 
       expect(send).not.toHaveBeenCalled();

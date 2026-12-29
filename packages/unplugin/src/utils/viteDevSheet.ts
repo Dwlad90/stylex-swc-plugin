@@ -704,14 +704,24 @@ export default function createViteDevSheet({
       answerPage(server, report, client);
     });
 
-    server.watcher.once('close', () => {
-      if (currentServer !== server) return;
+    // The watcher sends no event when it closes, and most versions of Vite have no hook for it.
+    const closeWatcher = server.watcher.close.bind(server.watcher);
 
-      currentServer = null;
-      cssMarkerCache.clear();
-      replacedRules.clear();
-      cancelCssRefresh();
-    });
+    server.watcher.close = () => {
+      forgetServer(server);
+
+      return closeWatcher();
+    };
+  }
+
+  // A restart closes the old server after it starts the new one, which must stay.
+  function forgetServer(server: ViteDevServer): void {
+    if (currentServer !== server) return;
+
+    currentServer = null;
+    cssMarkerCache.clear();
+    replacedRules.clear();
+    cancelCssRefresh();
   }
 
   // Vite tells the browser about an edit after this hook. A page reload can

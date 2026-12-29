@@ -74,7 +74,7 @@ describe('the replaced rules', () => {
     expect(onDrop).toHaveBeenCalledOnce();
   });
 
-  test('stops the timer when the server closes', async () => {
+  test('drops nothing later if all rules are cleared', async () => {
     const onDrop = vi.fn<() => void>();
     const replaced = createReplacedRules(onDrop);
 

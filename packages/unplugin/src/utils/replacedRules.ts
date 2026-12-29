@@ -57,6 +57,8 @@ export default function createReplacedRules(onDrop: () => void): ReplacedRules {
         clear();
         onDrop();
       }, KEEP_REPLACED_RULES_MS);
+      // The process can end before this.
+      timer.unref();
     },
     addTo(rules) {
       if (replaced.size === 0) return rules;

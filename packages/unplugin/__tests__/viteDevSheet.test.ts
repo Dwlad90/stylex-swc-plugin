@@ -9,6 +9,7 @@ import { normalizePath } from '../src/utils/filePath';
 import type { StyleXRules } from '../src/utils/getStyleXRules';
 import { PAGE_REPORT_EVENT, STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
 import createViteDevSheet from '../src/utils/viteDevSheet';
+import { compiledModuleOf } from '../src/utils/viteEnvironment';
 import { placeholder, removeFixtureRoots, settle, writeFixtureRoot } from './viteFixtures';
 
 const STYLESHEET = '/stylex.css';
@@ -502,7 +503,7 @@ describe('the dev stylesheet', () => {
     await passTime();
 
     expect(sheet.server).toBeNull();
-    expect(sheet.noteCompile({}, 'a', false, undefined)).toBe(true);
+    expect(sheet.acceptCompile(compiledModuleOf({}, 'a', undefined), false)).toBe(true);
     expect(logged).not.toHaveBeenCalled();
   });
 });

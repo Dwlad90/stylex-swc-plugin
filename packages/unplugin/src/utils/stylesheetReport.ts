@@ -15,7 +15,7 @@
 
 import type { HtmlTagDescriptor, Plugin } from 'vite';
 
-import { environmentOf } from './viteEnvironment';
+import { compiledModuleOf, isForBrowser } from './viteEnvironment';
 
 export const STYLESHEET_REPORT_EVENT = 'stylexswc:stylesheet';
 
@@ -68,7 +68,9 @@ export function createStylesheetReporter(revisionOf: (id: string) => number | un
     transform(code, id, hostOptions) {
       const revision = revisionOf(id);
 
-      if (revision === undefined || environmentOf(this, hostOptions) !== 'client') return null;
+      if (revision === undefined || !isForBrowser(compiledModuleOf(this, id, hostOptions))) {
+        return null;
+      }
 
       const report: StylesheetReport = { id, revision };
 

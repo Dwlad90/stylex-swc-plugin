@@ -46,11 +46,9 @@ import {
   createPageReportTag,
   createStylesheetReporter,
 } from './utils/stylesheetReport';
-import createViteDevSheet, {
-  createCompileObserver,
-  stopIfOnlyForRules,
-} from './utils/viteDevSheet';
-import { environmentOf } from './utils/viteEnvironment';
+import createViteDevSheet, { createCompileObserver } from './utils/viteDevSheet';
+import { compiledModuleOf, isForBrowser } from './utils/viteEnvironment';
+import type { CompiledModule } from './utils/viteEnvironment';
 
 function hasValidExtension(filePath: string, pageExtensions: string[]): boolean {
   return pageExtensions.includes(extensionOf(filePath));
@@ -83,6 +81,22 @@ const { writeFile, mkdir, readFile, readdir, rename } = promises;
 const PLUGIN_NAME = 'unplugin-stylex-rs';
 const DIRECT_REQUEST_RE = /(?:\?|&)direct(?:&|$)/;
 const SPECIAL_CSS_QUERY_RE = /(?:\?|&)(?:inline|url|raw)(?:[=&]|$)/;
+
+/**
+ * The file of a stylesheet that can have the marker, or `null` for a different module. A
+ * stylesheet the browser fetched through `<link>` arrives with the `direct` flag Vite adds
+ * alongside any existing cache-busting query. Alternate imports (`inline`, `url`, `raw`) keep
+ * their own semantics.
+ */
+function markerFileOf(id: string): string | null {
+  const [file = id] = id.split('?', 1);
+  const isStylesheet =
+    file.endsWith('.css') &&
+    !SPECIAL_CSS_QUERY_RE.test(id) &&
+    (file === id || DIRECT_REQUEST_RE.test(id));
+
+  return isStylesheet ? file : null;
+}
 
 /**
  * Whether the host minifies CSS, taken from Vite's `build.cssMinify`. Undefined
@@ -641,6 +655,62 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   let placeholderSeen = false;
   let viteIsSsrBuild = false;
 
+  // The marker stylesheet with the rules of the dev server, or with the build placeholder.
+  // Gives `null` for each other module.
+  async function loadMarkerStylesheet(module: CompiledModule): Promise<string | null> {
+    const { useCssPlaceholder: marker } = normalizedOptions;
+    const cssFile = markerFileOf(module.id);
+
+    if (!marker || cssFile === null) return null;
+
+    let cssContent: string;
+
+    try {
+      cssContent = await promises.readFile(cssFile, 'utf-8');
+    } catch {
+      return null;
+    }
+
+    if (!cssContent.includes(marker)) return null;
+
+    const { server } = devSheet;
+
+    // In a build the rule set is still incomplete here: modules reached
+    // through a dynamic import are transformed long after this stylesheet
+    // is loaded. Leave the build placeholder for generateBundle to fill with
+    // the final rules, so they are injected once and at the marker's position.
+    // The dev server has no bundle step and keeps inlining what it has.
+    if (!server) {
+      placeholderSeen = true;
+
+      // Every occurrence, so a stray second marker cannot survive into the
+      // output: generateBundle fills the first and removes the rest.
+      return toBuildPlaceholder(cssContent, marker);
+    }
+
+    const isForPage = isForBrowser(module);
+
+    // Without this wait, a page shows its content before its styles.
+    if (isForPage) await devSheet.waitForPage(module.id);
+
+    let devCss = collectDevCss();
+
+    if (!devCss.isServable) {
+      // Static imports can be registered but not transformed when Vite's request
+      // pre-transform is disabled, leaving defineConsts metadata unavailable.
+      await transformStyleXDependencies(server, stylexRules, normalizedOptions);
+      devCss = collectDevCss();
+    }
+
+    // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
+    if (isForPage) {
+      if (module.id === cssFile) devSheet.noteStylesheetRules(module.id);
+      else devSheet.noteLinkedStylesheet(module.id);
+    }
+
+    return replaceFirstMarker(cssContent, marker, await renderDevRules(devCss, module.id));
+  }
+
   // One hook object, registered by both Rollup-style hosts below.
   //
   // `post` is load-bearing twice over, and this is the most order-dependent
@@ -703,12 +773,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
     async transform(inputCode, id, ...hostOptions: unknown[]) {
       const hasStyleX = hasStyleXCode(normalizedOptions, inputCode);
 
-      const ownsRules = devSheet.noteCompile(this, id, hasStyleX, hostOptions[0]);
+      const ownsRules = devSheet.acceptCompile(
+        compiledModuleOf(this, id, hostOptions[0]),
+        hasStyleX
+      );
 
       if (!hasStyleX) {
         if (ownsRules) devSheet.recordRules(id, undefined);
         saveModuleRules(this, id, []);
-        stopIfOnlyForRules(id);
+        devSheet.stopIfOnlyForRules(id);
         return null;
       }
 
@@ -739,7 +812,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         if (normalizedOptions.extractCSS) devSheet.recordRules(id, metadata.stylex);
       }
       saveModuleRules(this, id, metadata.stylex);
-      stopIfOnlyForRules(id);
+      devSheet.stopIfOnlyForRules(id);
 
       return {
         code,
@@ -852,79 +925,15 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       // Load CSS files to replace placeholder before Vite's CSS processing
       async load(id, hostOptions) {
         if (id === PAGE_REPORT_PATH) return PAGE_REPORT_CODE;
-        if (devSheet.server) devSheet.noteLoad(this, id, hostOptions);
+
+        const module = compiledModuleOf(this, id, hostOptions);
+
+        if (devSheet.server) devSheet.noteLoad(module);
 
         // The runtime that links a served stylesheet under bundled serve. Any
         // other id, including the stylesheet as another environment sees it,
         // takes the regular path below.
-        const runtime = bundledDevCss.load(id);
-        if (runtime) return runtime;
-        // Only handle CSS files with useCssPlaceholder
-        if (!normalizedOptions.useCssPlaceholder) return null;
-        // A stylesheet the browser fetched through `<link>` arrives with the
-        // `direct` flag Vite adds alongside any existing cache-busting query.
-        // Alternate imports (`inline`, `url`, `raw`) keep their own semantics.
-        const queryStart = id.indexOf('?');
-        const cssFile = queryStart === -1 ? id : id.slice(0, queryStart);
-        if (
-          !cssFile.endsWith('.css') ||
-          SPECIAL_CSS_QUERY_RE.test(id) ||
-          (queryStart !== -1 && !DIRECT_REQUEST_RE.test(id))
-        ) {
-          return null;
-        }
-
-        // Read the CSS file
-        let cssContent: string;
-        try {
-          cssContent = await promises.readFile(cssFile, 'utf-8');
-        } catch {
-          return null;
-        }
-
-        // Check if it contains the placeholder
-        if (!cssContent.includes(normalizedOptions.useCssPlaceholder)) return null;
-
-        // In a build the rule set is still incomplete here: modules reached
-        // through a dynamic import are transformed long after this stylesheet
-        // is loaded. Leave the build placeholder for generateBundle to fill with
-        // the final rules, so they are injected once and at the marker's position.
-        // The dev server has no bundle step and keeps inlining what it has.
-        const { server } = devSheet;
-
-        if (!server) {
-          placeholderSeen = true;
-
-          // Every occurrence, so a stray second marker cannot survive into the
-          // output: generateBundle fills the first and removes the rest.
-          return toBuildPlaceholder(cssContent, normalizedOptions.useCssPlaceholder);
-        }
-
-        const isForPage = environmentOf(this, hostOptions) === 'client';
-
-        // Without this wait, a page shows its content before its styles.
-        if (isForPage) await devSheet.waitForPage(id);
-
-        // Get collected StyleX CSS
-        let devCss = collectDevCss();
-
-        if (!devCss.isServable) {
-          // Static imports can be registered but not transformed when Vite's request
-          // pre-transform is disabled, leaving defineConsts metadata unavailable.
-          await transformStyleXDependencies(server, stylexRules, normalizedOptions);
-          devCss = collectDevCss();
-        }
-        // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
-        if (isForPage) {
-          if (queryStart === -1) devSheet.noteStylesheetRules(id);
-          else devSheet.noteLinkedStylesheet(id);
-        }
-
-        return replaceFirstMarker(
-          cssContent,
-          normalizedOptions.useCssPlaceholder,
-          await renderDevRules(devCss, id)
-        );
+        return bundledDevCss.load(id) ?? loadMarkerStylesheet(module);
       },
 
       generateBundle: placeholderGenerateBundle,

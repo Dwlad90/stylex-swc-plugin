@@ -16,13 +16,7 @@ doctest = false
 cssparser.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
-swc_core = { workspace = true, features = [
-  "common",
-  "ecma_codegen",
-  "ecma_parser",
-  "ecma_plugin_transform",
-  "ecma_utils",
-] }
+swc_core = { workspace = true, features = ["common", "ecma_ast", "swc_atoms"] }
 thiserror.workspace = true
 
 stylex_macros = { path = "../stylex-macros" }

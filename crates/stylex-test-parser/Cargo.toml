@@ -18,10 +18,13 @@ swc_compiler_base = { workspace = true, features = ["node"] }
 swc_config.workspace = true
 swc_core = { workspace = true, features = [
   "common",
+  "common_concurrent",
+  "common_tty",
+  "ecma_ast",
   "ecma_codegen",
   "ecma_parser",
-  "ecma_plugin_transform",
   "ecma_utils",
+  "ecma_visit",
 ] }
 swc_ecma_parser = { workspace = true, features = ["verify"] }
 

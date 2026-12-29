@@ -551,12 +551,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cbor4ii"
-version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "faed1a83001dc2c9201451030cc317e35bef36c84d3781d7c5bb9f343c397da8"
-
-[[package]]
 name = "cc"
 version = "1.2.61"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3621,7 +3615,6 @@ version = "10.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c70a493080ceb12dabddb96905a3ddac679fbe9c71ddc81a2a769126e8cde7c4"
 dependencies = [
- "cbor4ii",
  "hstr 4.0.0",
  "once_cell",
  "serde",
@@ -3648,7 +3641,6 @@ dependencies = [
  "ast_node 7.0.0",
  "better_scoped_tls 1.0.1",
  "bytes-str",
- "cbor4ii",
  "either",
  "from_variant 3.0.0",
  "num-bigint 0.4.6",
@@ -3771,10 +3763,6 @@ dependencies = [
  "swc_ecma_transforms_typescript",
  "swc_ecma_utils",
  "swc_ecma_visit",
- "swc_plugin",
- "swc_plugin_macro",
- "swc_plugin_proxy",
- "swc_transform_common",
 ]
 
 [[package]]
@@ -3784,7 +3772,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2839d2cf4e611b944438c304ec59396221b3db4580acd172fcd70522bb450ee9"
 dependencies = [
  "bitflags",
- "cbor4ii",
  "is-macro",
  "num-bigint 0.4.6",
  "once_cell",
@@ -4136,40 +4123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "swc_plugin"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92b27449420554de6ad8d49004ad3d36e6ac64ecb51d1b0fe1002afcd7a45d85"
-dependencies = [
- "once_cell",
-]
-
-[[package]]
-name = "swc_plugin_macro"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "584f7e74ca311c843d67e143331d9fb17bd5468f6216f3feac0b012d7cc268c0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "swc_plugin_proxy"
-version = "30.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b13ffe2fc1fb9b1936f6ceaf21d8e2e68f23ac9f0022db414e5f30c5fc52a966"
-dependencies = [
- "better_scoped_tls 1.0.1",
- "cbor4ii",
- "rustc-hash",
- "swc_common 26.0.0",
- "swc_ecma_ast",
- "tracing",
-]
-
-[[package]]
 name = "swc_sourcemap"
 version = "10.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4186,18 +4139,6 @@ dependencies = [
  "serde_json",
  "unicode-id-start",
  "url",
-]
-
-[[package]]
-name = "swc_transform_common"
-version = "20.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "693ff873dd31f50c44f5c05182631715bc03f7e1123e7805279b25d1db2bed20"
-dependencies = [
- "better_scoped_tls 1.0.1",
- "rustc-hash",
- "serde",
- "swc_common 26.0.0",
 ]
 
 [[package]]

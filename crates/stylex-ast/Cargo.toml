@@ -18,10 +18,9 @@ indexmap.workspace = true
 rustc-hash.workspace = true
 swc_core = { workspace = true, features = [
   "common",
-  "ecma_codegen",
+  "ecma_ast",
   "ecma_parser",
-  "ecma_plugin_transform",
-  "ecma_utils",
+  "swc_atoms",
 ] }
 
 stylex_constants = { path = "../stylex-constants" }

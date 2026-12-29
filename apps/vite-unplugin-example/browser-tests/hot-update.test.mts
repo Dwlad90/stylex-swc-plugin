@@ -344,6 +344,49 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
       await expect(secondPage.getByText('second', { exact: true })).toHaveCSS('color', BLUE);
     });
 
+    test('updates two open pages in place', async ({ context, page, project }) => {
+      const pages = [page, await context.newPage()];
+      const buttons = pages.map(current => current.getByRole('button'));
+
+      for (const [index, current] of pages.entries()) {
+        await current.goto(project.url);
+        await expect(current.getByRole('button')).toHaveCSS('color', RED);
+        // A page in the background gets no real click.
+        await current.getByRole('button').dispatchEvent('click');
+        await expect(current.getByRole('button'), `page ${index}`).toHaveText('1');
+      }
+
+      await project.edit('counter.tsx', counter(BLUE));
+
+      for (const button of buttons) {
+        await expect(button).toHaveCSS('color', BLUE);
+        await expect(button).toHaveText('1');
+      }
+    });
+
+    // The rules of the page came after its HTML, but no file changed.
+    for (const html of ['index.html', 'linked-counter.html']) {
+      test(`loads ${html} one time after a step back with no edit`, async ({ page, project }) => {
+        const button = page.getByRole('button');
+
+        await page.goto(new URL(html, project.url).href);
+        await expect(button).toHaveCSS('color', RED);
+        await page.goto(new URL('plain.html', project.url).href);
+
+        let loads = 0;
+
+        page.on('load', () => {
+          loads += 1;
+        });
+        await page.goBack();
+        await expect(button).toHaveCSS('color', RED);
+        // A wrong page reload would come in this time.
+        await page.waitForTimeout(1000);
+        expect(loads).toBe(1);
+        await expect(button).toHaveCSS('color', RED);
+      });
+    }
+
     // The browser can show the old page from its cache, and the server has no old rules.
     for (const html of ['index.html', 'linked-counter.html']) {
       test(`shows the newest styles of ${html} after a step back`, async ({ page, project }) => {

@@ -1,3 +1,4 @@
+import { promises } from 'node:fs';
 import path from 'node:path';
 
 import { createServer } from 'vite';
@@ -171,6 +172,47 @@ describe('the dev stylesheet', () => {
     sheet.recordRules('b', rulesOf('b'));
     await passTime();
     expect(sendNew.mock.calls).toEqual([[[STYLESHEET]]]);
+  });
+
+  test('ignores the end of a refresh that an old server started', async () => {
+    const root = await writeFixtureRoot('.stylex-dev-sheet-', { 'global.css': placeholder });
+    const send = vi.fn<(paths: string[]) => void>();
+    const [oldServer, server] = [await startServer(send, root), await startServer(() => {}, root)];
+    const sheet = createSheet({ hasMarker: true });
+    const isReading = Promise.withResolvers<true>();
+    const answer = Promise.withResolvers<string>();
+    const readFile = vi.spyOn(promises, 'readFile').mockImplementationOnce(() => {
+      isReading.resolve(true);
+
+      return answer.promise;
+    });
+
+    try {
+      await Promise.all(
+        [oldServer, server].map(({ moduleGraph }) => moduleGraph.ensureEntryFromUrl('/global.css'))
+      );
+      sheet.configureServer(oldServer);
+      sheet.recordRules('a', rulesOf('a'));
+      await isReading.promise;
+      sheet.recordRules('b', rulesOf('b'));
+      sheet.configureServer(server);
+      answer.resolve(placeholder);
+      await settle();
+
+      expect(send).not.toHaveBeenCalled();
+      // No rule changed after the restart, so Vite must not update the stylesheet.
+      expect(
+        await sheet.handleHotUpdate({
+          file: '/a.js',
+          modules: [],
+          read: () => '',
+          server,
+          timestamp: 0,
+        })
+      ).toBeUndefined();
+    } finally {
+      readFile.mockRestore();
+    }
   });
 
   test('refreshes again for rules that come during a refresh', async () => {
@@ -378,9 +420,10 @@ describe('the dev stylesheet', () => {
     });
 
     // The browser can show old code and an old stylesheet from its cache.
-    test('loads a page again after a step back if the rules changed', async () => {
-      const { oldPage, reportPage, send, sheet } = await startPage();
+    test('loads a page again after a step back if an edit changed the rules', async () => {
+      const { oldPage, reportPage, send, server, sheet } = await startPage();
 
+      server.watcher.emit('change', '/a.js');
       reportPage({ page: sheet.notePage(), isRestored: true });
       expect(send).not.toHaveBeenCalled();
 
@@ -389,6 +432,20 @@ describe('the dev stylesheet', () => {
       reportPage({ ...oldPage, isRestored: true });
       expect(send).toHaveBeenCalledTimes(2);
       expect(send).toHaveBeenLastCalledWith({ type: 'full-reload', path: '*' });
+    });
+
+    // The modules of the first page compile after its HTML, and this also changes the rules.
+    test('sends only an update after a step back if no file changed', async () => {
+      const { oldPage, reportPage, send } = await startPage();
+
+      reportPage(oldPage);
+      reportPage({ ...oldPage, isRestored: true });
+
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1]?.[0]).toMatchObject({
+        type: 'update',
+        updates: [{ type: 'css-update', path: STYLESHEET }],
+      });
     });
 
     test('sends one update to the first page, which got no message before', async () => {

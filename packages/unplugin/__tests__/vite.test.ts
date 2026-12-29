@@ -383,20 +383,22 @@ async function createPlaceholderDevServer(prefix: string) {
 async function countDevCssInvalidations(): Promise<number> {
   const server = await createPlaceholderDevServer('.stylex-vite-dev-refresh-');
   const invalidate = vi.spyOn(server.moduleGraph, 'invalidateModule');
+  const invalidations = () =>
+    invalidate.mock.calls.filter(([module]) => module.id?.endsWith('/global.css')).length;
 
   try {
     await server.transformRequest('/main.js');
     await server.transformRequest('/global.css');
     await settle();
 
-    const beforeLateModule = invalidate.mock.calls.length;
+    const beforeLateModule = invalidations();
 
     // The module behind the dynamic import is transformed only now, long after
     // the stylesheet was served.
     await server.transformRequest('/lazy.js');
     await settle();
 
-    return invalidate.mock.calls.length - beforeLateModule;
+    return invalidations() - beforeLateModule;
   } finally {
     invalidate.mockRestore();
     await server.close();
@@ -850,6 +852,62 @@ export const styles = stylex.create({
 
       expect(stylesheet?.code).toContain('color:red');
       expect(scans).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  });
+
+  // Vite 4 and the first versions of Vite 5 cannot tell when the page has its modules.
+  test('gives the stylesheet if the server cannot wait for the page', async () => {
+    const server = await createPlaceholderDevServer('.stylex-vite-dev-old-');
+
+    Object.assign(server, { waitForRequestsIdle: undefined });
+
+    try {
+      await server.transformRequest('/main.js');
+
+      expect((await server.transformRequest('/global.css'))?.code).toContain('color:red');
+    } finally {
+      await server.close();
+    }
+  });
+
+  // The developer tools show this line, so it must be the one that the user wrote. The
+  // compiler cannot look for it in the file, because the module is not on the disk.
+  test('gives the authored line after a plugin that moves the code', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-lines-', linkFixtureFiles);
+    const moveCode: Plugin = {
+      name: 'move-code',
+      enforce: 'pre',
+      resolveId: id => (id === '/virtual.js' ? path.join(root, 'virtual.js') : null),
+      load: id => (id.endsWith('virtual.js') ? buildFixtureSource : null),
+      transform(code, id) {
+        if (!id.endsWith('virtual.js')) return null;
+
+        // The first line of the source is line 21 now.
+        const mappings = `${';'.repeat(20)}AAAA${';AACA'.repeat(code.split('\n').length - 1)}`;
+
+        return {
+          code: 'void 0;\n'.repeat(20) + code,
+          map: { mappings, names: [], sources: [id], sourcesContent: [code], version: 3 },
+        };
+      },
+    };
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: [
+        moveCode,
+        stylexRuntimeStub,
+        stylexSwc({ rsOptions: { debug: true, unstable_moduleResolution: { type: 'commonJS' } } }),
+      ],
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+
+    try {
+      expect((await server.transformRequest('/virtual.js'))?.code).toContain('virtual.js:4');
     } finally {
       await server.close();
     }

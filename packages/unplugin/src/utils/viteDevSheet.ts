@@ -61,6 +61,16 @@ interface DevModuleRecord {
   loggedError?: string | undefined;
 }
 
+/** What the dev server knows about the HTML of a page. */
+interface PageRecord {
+  /** The revision of the rules when the server made the HTML. */
+  readonly madeAt: number;
+  /** The number of edits at that moment. */
+  readonly editCount: number;
+  /** The revision of the rules in the last answer to the page. */
+  answeredAt: number;
+}
+
 /** The compile of an edited file, which the edits that come during it share. */
 interface RunningCompile {
   hasNewEdit: boolean;
@@ -383,10 +393,12 @@ export default function createViteDevSheet({
   const stylesheetRevisions = new Map<string, number>();
   // The marker stylesheets that a page has behind a `<link>`, by module id.
   const linkedStylesheets = new Set<string>();
-  // For each HTML, by its number: the revision of the rules when the server made it, and the
-  // revision of the last answer. The server keeps them, because a browser can send anything.
+  // The number of the changed and deleted files. The first compile of a module also changes the
+  // rules, but it makes no code old.
+  let editCount = 0;
+  // By the number of the HTML. The server keeps them, because a browser can send anything.
   let lastPage = 0;
-  const pages = new Map<number, { readonly madeAt: number; answeredAt: number }>();
+  const pages = new Map<number, PageRecord>();
   // An old rule in the browser does no harm, so the browser gets no message about this.
   const replacedRules = createReplacedRules(forgetClientStylesheets);
 
@@ -460,8 +472,7 @@ export default function createViteDevSheet({
     return current.end;
   }
 
-  // `currentServer` is read here rather than passed: it is mutable and the server can be
-  // torn down during a wait.
+  // The current server can close, or a new one can start, while this reads the stylesheets.
   async function sendCss(): Promise<void> {
     const server = currentServer;
     if (!server) return;
@@ -475,6 +486,10 @@ export default function createViteDevSheet({
         bundledDevCss.refresh();
       } else {
         const cssModules = await collectMarkerModules(server, cssPlaceholder, cssMarkerCache);
+
+        // The state is now that of a different server.
+        if (currentServer !== server) return;
+
         const oldModules = cssModules.filter(module => !hasEditUpdate(server, module));
         const paths = oldModules.map(({ url }) => url);
         const standalonePath = cssPlaceholder ? null : linkPath();
@@ -496,7 +511,7 @@ export default function createViteDevSheet({
       cssRefreshFailures = 0;
 
       // Rules that arrived while this refresh was in flight need their own.
-      if (currentServer === server) scheduleCssRefresh();
+      scheduleCssRefresh();
     } catch (error) {
       console.error('StyleX: failed to refresh the stylesheet in the browser', error);
 
@@ -560,11 +575,17 @@ export default function createViteDevSheet({
     if (!page) return;
 
     // The code, the stylesheet and the HTML can each be an old copy from the cache of the
-    // browser. A new stylesheet does not have the classes of old code, so the page must get
-    // all of them again. This occurs one time, because a reload is not a step back.
+    // browser.
     if (report.isRestored) {
-      if (page.madeAt < rulesRevision) client.send({ type: 'full-reload', path: '*' });
-      return;
+      // A new stylesheet does not have the classes of old code, so the page must get all of
+      // them again. This occurs one time, because a reload is not a step back.
+      if (page.madeAt < rulesRevision && page.editCount < editCount) {
+        client.send({ type: 'full-reload', path: '*' });
+        return;
+      }
+
+      // The code is not old, but the stylesheet can be from before the last answer.
+      page.answeredAt = page.madeAt;
     }
 
     const paths = linkedPaths(server);
@@ -622,7 +643,10 @@ export default function createViteDevSheet({
   }
 
   // Tells if the hook started a compile of the module after this request, and has its rules.
-  // The request can then have the code before the edit. Vite does not know this, because it gets no result of the hook.
+  // The request can then have the code before the edit. Vite does not know this, because it
+  // gets no result of the hook. There is one exception: if a different plugin loads the module,
+  // Vite does not call the load hook of this plugin, so the start of the request is not known.
+  // An old request can then replace newer rules, until the browser asks for the module again.
   function isOlderThanHook(compileKey: string): boolean {
     const start = requestStarts.get(compileKey) ?? hookCompileCount;
 
@@ -787,6 +811,13 @@ export default function createViteDevSheet({
     server.watcher.on('change', forgetMarker);
     server.watcher.on('unlink', forgetMarker);
     server.watcher.on('add', forgetMarker);
+
+    const countEdit = () => {
+      editCount += 1;
+    };
+
+    server.watcher.on('change', countEdit);
+    server.watcher.on('unlink', countEdit);
     server.watcher.on('unlink', file => forgetDeletedFile(normalizePath(file)));
 
     server.ws.on('connection', () => {
@@ -925,7 +956,11 @@ export default function createViteDevSheet({
       lastPage += 1;
       // Not the newest revision: until the next refresh, Vite can give the stylesheet with
       // the marker from its cache. The page thus never has older rules than this.
-      pages.set(lastPage, { madeAt: refreshedRulesRevision, answeredAt: refreshedRulesRevision });
+      pages.set(lastPage, {
+        madeAt: refreshedRulesRevision,
+        editCount,
+        answeredAt: refreshedRulesRevision,
+      });
       // The numbers have no gap, so this is the oldest page.
       pages.delete(lastPage - MAX_PAGES);
 

@@ -113,8 +113,8 @@ _Avoid_: ack, ping, handshake
 The message that a script in the dev HTML sends when the socket of the page
 opens, with the number of that HTML. It is for a stylesheet behind a `<link>`,
 which runs no code. The server knows the rules revision of each number. If the
-rules are old, it answers with an update, or with a page reload after a step
-back in the browser. HTML that does not go through `transformIndexHtml` has no
+rules are old, it answers with an update, or with a page reload if the user steps
+back in the browser after an edit. HTML that does not go through `transformIndexHtml` has no
 script, and a bundled dev server has none.
 _Avoid_: link report, page ping, handshake
 

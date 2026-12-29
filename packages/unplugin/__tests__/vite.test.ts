@@ -7,6 +7,7 @@ import type { InlineConfig, Plugin, PluginOption } from 'vite';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
+import hasUnresolvedDefineConstAtRule from '../src/utils/hasUnresolvedDefineConstAtRule';
 import stylexSwc from '../src/vite';
 import {
   NO_FILE_EVENTS,
@@ -18,6 +19,9 @@ import {
   waitUntilSteady,
   writeFixtureRoot,
 } from './viteFixtures';
+
+// Only counts the calls.
+vi.mock('../src/utils/hasUnresolvedDefineConstAtRule', { spy: true });
 
 afterEach(removeFixtureRoots);
 
@@ -793,6 +797,23 @@ export const styles = stylex.create({
         },
         { timeout: 4000 }
       );
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('looks for unresolved constants one time for each load of the stylesheet', async () => {
+    const server = await createPlaceholderDevServer('.stylex-vite-dev-scan-');
+    const scans = vi.mocked(hasUnresolvedDefineConstAtRule);
+
+    try {
+      await server.transformRequest('/main.js');
+      scans.mockClear();
+
+      const stylesheet = await server.transformRequest('/global.css');
+
+      expect(stylesheet?.code).toContain('color:red');
+      expect(scans).toHaveBeenCalledOnce();
     } finally {
       await server.close();
     }

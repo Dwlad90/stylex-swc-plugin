@@ -67,6 +67,13 @@ function shouldTransformStyleXFile(id: string, normalizedOptions: NormalizedOpti
   );
 }
 
+/** The css of the dev server at one moment. */
+interface DevCss {
+  readonly css: string | null;
+  /** The css has all the `defineConsts` values of its at-rules, so it can be served. */
+  readonly isServable: boolean;
+}
+
 const { writeFile, mkdir, readFile, readdir, rename } = promises;
 
 const PLUGIN_NAME = 'unplugin-stylex-rs';
@@ -586,14 +593,12 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   let hasCssToExtract = false;
   let cssFileName: string | null = null;
 
-  // The rules as the dev server puts them at the marker. Rules that still
-  // carry an unresolved `defineConsts` at-rule cannot be served; a comment
-  // stands in until a later transform resolves them and refreshes the sheet.
-  async function renderDevRules(collectedCSS: string | null | undefined, id: string) {
-    if (!collectedCSS?.trim() || hasUnresolvedDefineConstAtRule(collectedCSS)) {
-      return '/* StyleX styles will load after transformation */';
-    }
-    return transformStyleXCSS(collectedCSS, id, normalizedOptions);
+  // The rules as the dev server puts them at the marker. A comment stands in for css that
+  // cannot be served, until a later transform gives the constants and refreshes the sheet.
+  async function renderDevRules({ css, isServable }: DevCss, id: string): Promise<string> {
+    if (!css?.trim() || !isServable) return '/* StyleX styles will load after transformation */';
+
+    return transformStyleXCSS(css, id, normalizedOptions);
   }
 
   // Vite's bundled dev server, where the marker stylesheet is served by the
@@ -612,15 +617,18 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
     rules: stylexRules,
   });
 
-  // The css of the dev server, with the rules that the last edits replaced. An old rule can
-  // use a constant that no file has now, and such css cannot be served.
-  function collectDevCss(): string | null {
-    const servedRules = devSheet.servedRules();
-    const css = getStyleXRules(servedRules, transformedOptions);
+  function toDevCss(rules: StyleXRules): DevCss {
+    const css = getStyleXRules(rules, transformedOptions);
 
-    return servedRules !== stylexRules && css && hasUnresolvedDefineConstAtRule(css)
-      ? getStyleXRules(stylexRules, transformedOptions)
-      : css;
+    return { css, isServable: !css || !hasUnresolvedDefineConstAtRule(css) };
+  }
+
+  // The css of the dev server, with the rules that the last edits replaced. An old rule can
+  // use a constant that no file has now, so it must not stop the new rules.
+  function collectDevCss(): DevCss {
+    const devCss = toDevCss(devSheet.servedRules());
+
+    return devCss.isServable ? devCss : toDevCss(stylexRules);
   }
 
   // Only the Vite load hook can tell that the marker really is part of this
@@ -890,13 +898,13 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         if (isForPage) await devSheet.server.waitForRequestsIdle?.(id);
 
         // Get collected StyleX CSS
-        let collectedCSS = collectDevCss();
+        let devCss = collectDevCss();
 
-        if (collectedCSS && hasUnresolvedDefineConstAtRule(collectedCSS)) {
+        if (!devCss.isServable) {
           // Static imports can be registered but not transformed when Vite's request
           // pre-transform is disabled, leaving defineConsts metadata unavailable.
           await transformStyleXDependencies(devSheet.server, stylexRules, normalizedOptions);
-          collectedCSS = collectDevCss();
+          devCss = collectDevCss();
         }
         // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
         if (isForPage) {
@@ -907,7 +915,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         return replaceFirstMarker(
           cssContent,
           normalizedOptions.useCssPlaceholder,
-          await renderDevRules(collectedCSS, id)
+          await renderDevRules(devCss, id)
         );
       },
 
@@ -960,10 +968,10 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
             // Connect does not forward async rejections, hence the explicit catch
             void (async () => {
-              const collectedCSS = collectDevCss();
-              const finalCSS = collectedCSS
-                ? await transformStyleXCSS(collectedCSS, requestedCssFileName, normalizedOptions)
-                : collectedCSS;
+              const { css } = collectDevCss();
+              const finalCSS = css
+                ? await transformStyleXCSS(css, requestedCssFileName, normalizedOptions)
+                : css;
 
               res.setHeader('Content-Type', 'text/css');
               res.end(finalCSS);

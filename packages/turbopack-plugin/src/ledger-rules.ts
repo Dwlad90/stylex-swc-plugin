@@ -42,19 +42,9 @@ type ModuleStyles = Pick<LedgerEntry, 'rules' | 'tokenFiles'>;
 const textOf = (bytes: Uint8Array): string =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8');
 
-/**
- * Reads a file, or gives `undefined` if Turbopack finds no such file in its root. The
- * ledger can have a file from before `turbopack.root` changed.
- *
- * Turbopack starts to watch the file before it reads the text. With `addDependency`, it
- * starts at the end of the loader, and would not see a change that comes before that.
- */
-async function readWatched(loader: LedgerContext, file: string): Promise<string | undefined> {
-  if (!(await canRead(loader, file))) {
-    return undefined;
-  }
-
-  return new Promise((resolve, reject) => {
+/** Reads a file through Turbopack, or gives `undefined` if it does not exist now. */
+const readThroughTurbopack = (loader: LedgerContext, file: string): Promise<string | undefined> =>
+  new Promise((resolve, reject) => {
     loader.fs.readFile(file, (error, text) => {
       // The file can be deleted after the search.
       if (error && existsSync(file)) {
@@ -65,6 +55,39 @@ async function readWatched(loader: LedgerContext, file: string): Promise<string 
       }
     });
   });
+
+/**
+ * The files that Turbopack found before. Each search is a message to Turbopack, and each style
+ * edit reads all token files again. The root of Turbopack stays the same in one process.
+ */
+const readableFiles = new Set<string>();
+
+/**
+ * Reads a file, or gives `undefined` if Turbopack finds no such file in its root. The
+ * ledger can have a file from before `turbopack.root` changed.
+ *
+ * Turbopack starts to watch the file before it reads the text. With `addDependency`, it
+ * starts at the end of the loader, and would not see a change that comes before that.
+ */
+async function readWatched(loader: LedgerContext, file: string): Promise<string | undefined> {
+  if (readableFiles.has(file)) {
+    const text = await readThroughTurbopack(loader, file);
+
+    if (text !== undefined) {
+      return text;
+    }
+
+    // Only a search makes Turbopack run the loader again when a deleted file is back.
+    readableFiles.delete(file);
+  }
+
+  if (!(await canRead(loader, file))) {
+    return undefined;
+  }
+
+  readableFiles.add(file);
+
+  return readThroughTurbopack(loader, file);
 }
 
 /** Compiles a file, or gives `undefined` if it does not exist or has no StyleX. */

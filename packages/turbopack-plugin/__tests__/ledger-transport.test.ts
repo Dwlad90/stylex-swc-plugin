@@ -945,6 +945,37 @@ describe('a token file that no loader compiles', () => {
     expect(watched).toContain('gone.stylex.js');
   });
 
+  // Each style edit makes the stylesheet again, and a large application has hundreds of
+  // token files.
+  test('takes one message after the first stylesheet, and is seen when it is back', async () => {
+    const names = Array.from({ length: 20 }, (_, index) => `t${index}.stylex.js`);
+    const messagesOfSheet = async (): Promise<number> => {
+      messages = 0;
+      await makeSheet();
+
+      return messages;
+    };
+
+    for (const name of names) {
+      write(name, tokens('red'));
+    }
+
+    await load('a.js', styled(1, names.map(name => `import './${name}';`).join('\n')));
+    await messagesOfSheet();
+    // The change stamp is one more file.
+    expect(await messagesOfSheet()).toBe(names.length + 1);
+
+    rmSync(path.join(projectDir, 't3.stylex.js'));
+
+    const { css, watched } = await makeSheet();
+
+    expect(css.split(':red')).toHaveLength(names.length);
+    expect(watched).toContain('t3.stylex.js');
+
+    write('t3.stylex.js', tokens('blue'));
+    expect((await makeSheet()).css).toContain(':blue');
+  });
+
   test('is left out when it is deleted between the search and the read', async () => {
     const file = write('t.stylex.js', tokens('red'));
 

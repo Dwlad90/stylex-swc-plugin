@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { moduleImports, transform } from '../dist/index.js';
+import type { StyleXOptions } from '../dist/index.js';
 
 const importsOfTransform = (filename: string, source: string) =>
   transform(filename, source, { unstable_moduleResolution: { type: 'commonJS' } }).imports;
@@ -110,5 +111,23 @@ describe('moduleImports', () => {
 
     expect(message).toContain(`Failed to parse file \`${filename}\``);
     expect(message).toBe(errorOf(() => importsOfTransform(filename, source)));
+  });
+
+  test('gives the list of `transform` after the SWC plugins', () => {
+    const swcPlugins: StyleXOptions['swcPlugins'] = [
+      [require.resolve('@swc/plugin-remove-console'), {}],
+    ];
+    const source = "import { a } from './a'; import { b } from './b'; console.log(a); b();";
+
+    // The plugin removes the only use of `a`, so TypeScript removes the import.
+    expect(moduleImports('page.ts', source, { swcPlugins })).toStrictEqual(['./b']);
+    expect(transform('page.ts', source, { swcPlugins }).imports).toStrictEqual(['./b']);
+    expect(moduleImports('page.ts', source, { swcPlugins: [] })).toStrictEqual(['./a', './b']);
+  });
+
+  test('gives the error of a SWC plugin that is absent', () => {
+    expect(() =>
+      moduleImports('page.ts', "import './a';", { swcPlugins: [['no-such', {}]] })
+    ).toThrow(/no-such/);
   });
 });

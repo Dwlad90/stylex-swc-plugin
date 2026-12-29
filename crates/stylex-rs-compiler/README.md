@@ -150,8 +150,9 @@ const imports = moduleImports('app/page.tsx', sourceCode);
 
 It gives the same list as `transform`, and it throws the same error for a syntax
 error. It costs less, because it does not run the StyleX transform and does not
-print code. It has no options: it does not run `swcPlugins`, and it has no
-`include` or `exclude` filter.
+print code. It has no `include` or `exclude` filter. If you use `swcPlugins`, give
+them too, because a plugin can change the imports:
+`moduleImports(file, code, { swcPlugins })`.
 
 The `metadata.stylex` rules are what bundler plugins collect to build the final
 CSS file, through `processStylexRules`:

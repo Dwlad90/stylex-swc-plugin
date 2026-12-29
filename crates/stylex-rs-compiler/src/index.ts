@@ -327,7 +327,8 @@ function withAuthoredSource(output: Output, changed: string, code: string): Outp
 function runSwcPlugins(
   filename: string,
   code: string,
-  { swcPlugins = [], inputSourceMap, inlineSourcesContent = true }: StyleXOptions
+  { swcPlugins = [], inputSourceMap, inlineSourcesContent = true }: StyleXOptions,
+  sourceMaps = true
 ): Output {
   const swc = loadSwcCore();
   const parser = {
@@ -335,7 +336,7 @@ function runSwcPlugins(
     tsx: admitsJsx(filename),
   } as const;
   const run = (source: string, withDecorators: boolean): Output =>
-    // Always request an external map: it chains `inputSourceMap` and the
+    // `transform` always requests an external map: it chains `inputSourceMap` and the
     // plugins' own edits, so the positions handed to the native transform
     // keep describing the code it actually receives. The native transform
     // owns emission of the final map per `options.sourceMap` (incl. inline).
@@ -344,7 +345,7 @@ function runSwcPlugins(
     // to carry the authored text from here.
     swc.transformSync(source, {
       filename,
-      sourceMaps: true,
+      sourceMaps,
       inlineSourcesContent,
       inputSourceMap,
       jsc: {
@@ -438,8 +439,19 @@ export function transform(
  *
  * For a module that does not use StyleX, this is the `imports` field of `transform`, for less
  * work: there is no StyleX transform and no output code. A syntax error throws the same error
- * as `transform`. There is no file filter, and `swcPlugins` do not run.
+ * as `transform`. There is no file filter.
+ *
+ * With `swcPlugins`, the plugins run first, because they can add or remove an import.
  */
-export function moduleImports(filename: string, source: string): string[] {
-  return nativeBinding.moduleImports(filename, source);
+export function moduleImports(
+  filename: string,
+  source: string,
+  { swcPlugins }: Pick<StyleXOptions, 'swcPlugins'> = {}
+): string[] {
+  // No one uses the positions in the code here, and a source map takes much time.
+  const code = swcPlugins?.length
+    ? runSwcPlugins(filename, source, { swcPlugins }, false).code
+    : source;
+
+  return nativeBinding.moduleImports(filename, code);
 }

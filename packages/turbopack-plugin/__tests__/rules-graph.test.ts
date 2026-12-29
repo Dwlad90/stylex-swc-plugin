@@ -1,31 +1,20 @@
-import {
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { compileOtherFile } from '../src/compile-module';
 import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
 import type { CollectedGraph } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let directory: string;
 
 beforeEach(() => {
-  directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-graph-')));
-});
-
-afterEach(() => {
-  rmSync(directory, { recursive: true, force: true });
+  directory = makeTemporaryDirectory('graph');
 });
 
 /** A busy system needs more time for thousands of files. */

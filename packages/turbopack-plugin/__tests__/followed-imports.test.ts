@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
 import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 /** Has the application in `app` and other packages beside it. */
 let workspace: string;
@@ -21,14 +21,10 @@ const writePackage = (directory: string, name?: unknown, more: object = {}): voi
 beforeEach(() => {
   // The answers of `package-of.ts` stay for the life of the process, so each test
   // has a new directory.
-  workspace = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-followed-')));
+  workspace = makeTemporaryDirectory('followed');
   markedFiles = [];
   writePackage('.', 'workspace-root');
   writePackage('app', 'app');
-});
-
-afterEach(() => {
-  rmSync(workspace, { recursive: true, force: true });
 });
 
 interface Followed {

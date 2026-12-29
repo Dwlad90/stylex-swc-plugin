@@ -3,19 +3,16 @@
 import {
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readFile,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import type { LoaderContext } from 'webpack';
 
 import carrierLoader from '../src/carrier-loader';
@@ -23,6 +20,8 @@ import { rulesOfLedger } from '../src/ledger-rules';
 import { openLedger, readEntries, recordEntry } from '../src/rule-ledger';
 import stylexTurbopackLoader from '../src/turbopack-loader';
 import { loaderContext } from './loader-context';
+import { marksIn } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let projectDir: string;
 let stateDir: string;
@@ -44,16 +43,12 @@ beforeEach(() => {
   refusedFile = undefined;
   watchedByLoaders.clear();
   editTime = Date.now() + 10_000;
-  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-ledger-')));
+  projectDir = makeTemporaryDirectory('ledger');
   turbopackRoot = projectDir;
   stateDir = path.join(projectDir, '.next', 'dev');
   start();
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "app" }');
   writeFileSync(path.join(projectDir, 'carrier.css'), '.own {}');
-});
-
-afterEach(() => {
-  rmSync(projectDir, { recursive: true, force: true });
 });
 
 const compileOptions = (rsOptions: object = {}) => ({
@@ -107,16 +102,17 @@ const write = (name: string, source: string): string => {
 /** The files that the JavaScript loaders watch. */
 const watchedByLoaders = new Set<string>();
 
-/**
- * Writes a module, and runs the JavaScript loader on it.
- *
- * @param fileText - The text on the disk, if it is not `source`. With `null`, there is no file.
- */
+interface Load {
+  readonly rsOptions?: object;
+  /** The text on the disk, if it is not the source. With `null`, there is no file. */
+  readonly fileText?: string | null;
+}
+
+/** Writes a module, and runs the JavaScript loader on it. */
 function load(
   name: string,
   source: string,
-  rsOptions?: object,
-  fileText: string | null = source
+  { rsOptions, fileText = source }: Load = {}
 ): Promise<string> {
   const file = fileText === null ? path.join(projectDir, name) : write(name, fileText);
 
@@ -206,9 +202,6 @@ const tokens = (value: string, head = ''): string =>
 
 const readStamp = (): string => readFileSync(changeStamp, 'utf8');
 
-const marksIn = (css: string): number[] =>
-  Array.from(css.matchAll(/z-index:(\d+)/g), ([, mark]) => Number(mark)).sort((a, b) => a - b);
-
 const ledgerDirectory = (): string => path.join(stateDir, 'cache', 'stylexswc', 'ledger');
 
 /** The id that each JavaScript loader watches. A new text runs each loader again. */
@@ -241,7 +234,7 @@ describe('the change stamp', () => {
 
     const before = readStamp();
 
-    await load('a.js', styled(1), undefined, styled(1, '// newer'));
+    await load('a.js', styled(1), { fileText: styled(1, '// newer') });
     expect(readStamp()).toBe(before);
   });
 
@@ -671,7 +664,7 @@ describe('the stylesheet in dev', () => {
 
   // A rule of the user can make JavaScript with a new name from a different file.
   test('keeps the rules of a module that is not on the disk', async () => {
-    await load('icon.svg.js', styled(1), undefined, null);
+    await load('icon.svg.js', styled(1), { fileText: null });
 
     expect(marksIn((await makeSheet()).css)).toEqual([1]);
   });
@@ -680,7 +673,7 @@ describe('the stylesheet in dev', () => {
   test('has no rules of a deleted module whose loader ran later', async () => {
     await load('a.js', styled(1));
     rmSync(path.join(projectDir, 'a.js'));
-    await load('a.js', styled(2), undefined, null);
+    await load('a.js', styled(2), { fileText: null });
 
     expect(marksIn((await makeSheet()).css)).toEqual([]);
   });
@@ -724,7 +717,7 @@ describe('a ledger from different options', () => {
     await load('a.js', source);
     await load('z.js', source);
     start(flipped);
-    await load('m.js', source, flipped);
+    await load('m.js', source, { rsOptions: flipped });
 
     expect((await makeSheet(flipped)).css).toContain('-4px 0 red');
   });
@@ -850,11 +843,8 @@ describe('a ledger that came with a copy of the project', () => {
   test('is removed, and the ledger of the first project stays', async () => {
     await load('a.js', styled(1));
 
-    const copyDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-copy-')));
+    const copyDir = makeTemporaryDirectory('copy');
 
-    onTestFinished(() => {
-      rmSync(copyDir, { recursive: true, force: true });
-    });
     cpSync(projectDir, copyDir, { recursive: true });
 
     const firstProject = { projectDir, stateDir, changeStamp };
@@ -986,7 +976,7 @@ describe('a token file that no loader compiles', () => {
     const rsOptions = { exclude: [{ source: 't\\.stylex' }] };
 
     write('t.stylex.js', tokens('red'));
-    await load('a.js', styled(1, "import { t } from './t.stylex.js';"), rsOptions);
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"), { rsOptions });
 
     const { css } = await makeSheet(rsOptions);
 
@@ -1006,7 +996,7 @@ describe('a token file that no loader compiles', () => {
     const rsOptions = { propertyValidationMode: 'warn' };
 
     write('t.stylex.js', tokens('red'));
-    await load('a.js', styled(1, "import { t } from './t.stylex.js';"), rsOptions);
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"), { rsOptions });
 
     expect((await makeSheet(rsOptions)).css).toContain(':red');
   });

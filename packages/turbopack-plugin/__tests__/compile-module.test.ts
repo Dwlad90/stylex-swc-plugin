@@ -1,16 +1,13 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -18,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { compiledRulesWithout } from '../src/compile-memo';
 import { hashOf } from '../src/generated-files';
 import type { SourceMap, StyleXTurbopackLoaderOptions } from '../src/types';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 const SOURCE = [
   "import * as stylex from '@stylexjs/stylex';",
@@ -30,7 +28,7 @@ let compileModule: (typeof import('../src/compile-module.js'))['compileModule'];
 
 beforeEach(async () => {
   ({ compileModule } = await import('../src/compile-module.js'));
-  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-compile-')));
+  projectDir = makeTemporaryDirectory('compile');
   mkdirSync(path.join(projectDir, 'src'));
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "first" }');
   writeFileSync(path.join(projectDir, 'src', 'tokens.stylex.js'), '');
@@ -39,7 +37,6 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  rmSync(projectDir, { recursive: true, force: true });
 });
 
 interface Run {

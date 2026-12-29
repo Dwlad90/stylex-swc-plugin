@@ -1,25 +1,18 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { symlinkSync } from 'node:fs';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
 import { listGraphRoots } from '../src/carrier-setup';
 import type { GraphRootsOptions } from '../src/graph-roots';
 import { writeFiles } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let projectDir: string;
 
 beforeEach(() => {
   // The name has characters that a glob library reads as a pattern.
-  projectDir = path.join(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-roots-'))),
-    '(a) [b]'
-  );
-});
-
-afterEach(() => {
-  rmSync(path.dirname(projectDir), { recursive: true, force: true });
+  projectDir = path.join(makeTemporaryDirectory('roots'), '(a) [b]');
 });
 
 const write = (...files: string[]): void =>

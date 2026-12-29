@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -9,24 +8,20 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
-import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { clearCompileMemo, memoizeCompile } from '../src/compile-memo';
 import type { MemoRequest } from '../src/compile-memo';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let stateDir: string;
 
 beforeEach(() => {
-  stateDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-'));
-});
-
-afterEach(() => {
-  rmSync(stateDir, { recursive: true, force: true });
+  stateDir = makeTemporaryDirectory('memo');
 });
 
 const memoDirectory = (): string => path.join(stateDir, 'cache', 'stylexswc', 'compile');

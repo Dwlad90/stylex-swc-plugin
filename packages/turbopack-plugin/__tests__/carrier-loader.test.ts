@@ -1,12 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
 import carrierLoader from '../src/carrier-loader';
 import { loaderContext } from './loader-context';
 import { styled } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 const OWN_CONTENT = '.own { color: red; }';
 
@@ -14,15 +14,11 @@ let projectDir: string;
 let carrierPath: string;
 
 beforeEach(() => {
-  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-carrier-loader-')));
+  projectDir = makeTemporaryDirectory('carrier-loader');
   mkdirSync(path.join(projectDir, 'app'));
   mkdirSync(path.join(projectDir, '.next'));
   carrierPath = path.join(projectDir, 'app', 'carrier.css');
   writeFileSync(carrierPath, OWN_CONTENT);
-});
-
-afterEach(() => {
-  rmSync(projectDir, { recursive: true, force: true });
 });
 
 /** Runs the loader with a stand-in for the loader context of Turbopack. */

@@ -16,6 +16,10 @@ export const styled = (mark: number, imports: readonly string[] = []): string =>
     `export const s${mark} = stylex.create({ root: { zIndex: ${mark} } });`,
   ].join('\n');
 
+/** The mark of each rule in a text, sorted. A rule that occurs two times gives two marks. */
+export const marksIn = (text: string): number[] =>
+  Array.from(text.matchAll(/z-index:(\d+)/g), ([, mark]) => Number(mark)).sort((a, b) => a - b);
+
 /** Writes files below a directory. */
 export function writeFiles(directory: string, files: Record<string, string>): void {
   for (const [name, text] of Object.entries(files)) {
@@ -127,9 +131,7 @@ export async function runRulesGraph({
 
   return {
     rules,
-    marks: Array.from(JSON.stringify(rules).matchAll(/z-index:(\d+)/g), match =>
-      Number(match[1])
-    ).sort((a, b) => a - b),
+    marks: marksIn(JSON.stringify(rules)),
     modules: rules.length,
     warnings,
     dependencies,

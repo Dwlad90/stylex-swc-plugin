@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { hashOf, ignoreDiskError, writeFileAtomic } from '../src/generated-files';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 const locks = vi.hoisted(() => ({ code: '', left: 0 }));
 
@@ -28,13 +28,12 @@ vi.mock('node:fs', async importOriginal => {
 let directory: string;
 
 beforeEach(() => {
-  directory = mkdtempSync(path.join(tmpdir(), 'stylex-generated-'));
+  directory = makeTemporaryDirectory('generated');
 });
 
 afterEach(() => {
   locks.left = 0;
   vi.restoreAllMocks();
-  rmSync(directory, { recursive: true, force: true });
 });
 
 // JSON writes each regular expression as `{}`.

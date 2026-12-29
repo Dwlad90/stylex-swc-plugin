@@ -1,13 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs';
 import { SourceMap } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, onTestFinished, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import stylexTurbopackLoader from '../src/turbopack-loader';
 import type { CarrierSetupLoaderOptions, CompileOptions } from '../src/types';
 import { loaderContext } from './loader-context';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 type Context = ThisParameterType<typeof stylexTurbopackLoader>;
 type LoaderOptions = CompileOptions | CarrierSetupLoaderOptions;
@@ -149,11 +148,7 @@ describe('stylexTurbopackLoader', () => {
   });
 
   const ledgerOptions = (): LoaderOptions => {
-    const directory = mkdtempSync(path.join(tmpdir(), 'stylex-loader-'));
-
-    onTestFinished(() => {
-      rmSync(directory, { recursive: true, force: true });
-    });
+    const directory = makeTemporaryDirectory('loader');
 
     return {
       rsOptions,

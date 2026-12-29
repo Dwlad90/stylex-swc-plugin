@@ -2,7 +2,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 use std::collections::{VecDeque, hash_map::Entry};
 use std::{borrow::Cow, env, option::Option, path::Path, rc::Rc, sync::Arc};
-use stylex_macros::{stylex_panic, stylex_unimplemented};
+use stylex_macros::stylex_unimplemented;
 
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
@@ -2080,30 +2080,13 @@ impl StateManager {
     filepath: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> Option<(Option<String>, String)> {
-    let folder = Path::new(filepath).parent()?;
     // The search starts at the folder that holds the path, not at the path.
     // A directory, such as the working directory, is then read as an entry of
     // its parent, so its own package.json is not found.
-    let package_json_path = find_closest_package_json_folder(folder);
+    let folder = find_closest_package_json_folder(Path::new(filepath).parent()?)?;
+    let (package_json, _) = get_package_json(&folder, package_json_seen);
 
-    if let Some(package_json_path) = package_json_path {
-      let (package_json, _) = get_package_json(&package_json_path, package_json_seen);
-      // Try to read and parse package.json
-      Some((
-        package_json.name,
-        package_json_path.to_string_lossy().into_owned(),
-      ))
-    } else {
-      // Recursively check parent directory if not at root
-      if folder.parent().is_some() && !folder.as_os_str().is_empty() {
-        StateManager::get_package_name_and_path(
-          folder.to_string_lossy().as_ref(),
-          package_json_seen,
-        )
-      } else {
-        None
-      }
-    }
+    Some((package_json.name, folder.to_string_lossy().into_owned()))
   }
   pub(crate) fn get_canonical_file_path(
     &self,
@@ -2175,10 +2158,18 @@ impl StateManager {
 
     match &self.options.unstable_module_resolution {
       CheckModuleResolution::CommonJs { .. } => {
-        let filename = self.get_filename();
-
-        let (_, root_dir) = StateManager::get_package_name_and_path(filename, package_json_seen)
-          .unwrap_or_else(|| stylex_panic!("Cannot get package name and path for: {}", filename));
+        let root_dir = self.options.unstable_module_resolution.root_dir();
+        let package_dir =
+          StateManager::get_package_name_and_path(source_file_path, package_json_seen)
+            .map(|(_, package_dir)| package_dir);
+        // A file can be outside every package. The search then starts at the root directory of
+        // the options, or at the folder of the file.
+        let root_path = package_dir.as_deref().or(root_dir).unwrap_or_else(|| {
+          Path::new(source_file_path)
+            .parent()
+            .and_then(Path::to_str)
+            .unwrap_or_default()
+        });
 
         let no_aliases = Aliases::default();
         let aliases = self.options.aliases.as_ref().unwrap_or(&no_aliases);
@@ -2186,9 +2177,9 @@ impl StateManager {
         let resolved_file_path = match file_path_resolver(
           import_path,
           source_file_path,
-          &root_dir,
+          root_path,
           aliases,
-          self.options.unstable_module_resolution.root_dir(),
+          root_dir,
           package_json_seen,
         ) {
           Ok(resolved_file_path) => resolved_file_path,

@@ -265,6 +265,41 @@ describe('an alias key that is not usual', () => {
   });
 });
 
+describe('a project with no package.json', () => {
+  let bare: string;
+
+  beforeAll(() => {
+    bare = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'stylex-no-package-')));
+    fs.mkdirSync(path.join(bare, 'src'));
+    fs.writeFileSync(path.join(bare, 'src/t.stylex.js'), '');
+  });
+
+  afterAll(() => {
+    fs.rmSync(bare, { recursive: true, force: true });
+  });
+
+  test.each<{ name: string; importPath: string; withRoot: boolean; aliases?: () => Aliases }>([
+    { name: 'a root directory', importPath: './t.stylex', withRoot: true },
+    { name: 'no root directory', importPath: './t.stylex', withRoot: false },
+    { name: 'the extension in the import', importPath: './t.stylex.js', withRoot: true },
+    { name: 'a parent path', importPath: '../src/t.stylex', withRoot: true },
+    {
+      name: 'an alias',
+      importPath: '@/t.stylex',
+      withRoot: true,
+      aliases: () => ({ '@/*': [path.join(bare, 'src/*')] }),
+    },
+  ])('gives the names of Babel with $name', ({ importPath, withRoot, aliases }) => {
+    const { ours, babel: reference } = rulesOf(importPath, {
+      aliases: aliases?.(),
+      source: path.join(bare, 'src/page.js'),
+      resolution: { type: 'commonJS', ...(withRoot ? { rootDir: bare } : {}) },
+    });
+
+    expect(ours).toEqual(reference);
+  });
+});
+
 describe('a package with conditions in its exports', () => {
   const files = ['a.stylex.js', 'b.stylex.js'];
 

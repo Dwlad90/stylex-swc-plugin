@@ -671,15 +671,45 @@ fn a_path_with_no_folder_above_it_names_no_package() {
   );
 }
 
-/// Resolving an import needs the package the importing file belongs to. A file
-/// that belongs to none cannot be resolved against, and the compiler says which
-/// file it was.
+/// A file that belongs to no package can import a variable file. The name of that file then
+/// starts at the root directory, as in Babel. With no root directory, only the file name is
+/// known.
 #[test]
-#[should_panic(expected = "Cannot get package name and path for")]
-fn an_import_from_a_file_outside_every_package_is_refused() {
-  let state = state_for(real("/vars.stylex.js"), common_js(None, None));
+fn an_import_from_a_file_outside_every_package_is_resolved() {
+  let root = std::env::temp_dir().join(format!("stylex-no-package-{}", std::process::id()));
+  let folder = root.join("src");
+  std::fs::create_dir_all(&folder).unwrap();
+  // The compiler gives the real path of a file. The temporary folder of macOS is a link.
+  let root = if cfg!(target_os = "macos") {
+    root.canonicalize().unwrap()
+  } else {
+    root
+  };
+  std::fs::write(root.join("src/vars.stylex.js"), "").unwrap();
 
-  state.import_path_resolver("./other.stylex.js", &mut FxHashMap::default());
+  for (root_dir, expected) in [
+    (root.to_str(), "src/vars.stylex.js"),
+    (None, "_unknown_path_:vars.stylex.js"),
+  ] {
+    let state = state_for(
+      real(&root.join("src/app.js").to_string_lossy()),
+      common_js(root_dir, None),
+    );
+
+    for import in ["./vars.stylex", "./vars.stylex.js", "../src/vars.stylex"] {
+      match state.import_path_resolver(import, &mut FxHashMap::default()) {
+        ImportPathResolution::Resolved { path } => assert_eq!(path, expected),
+        ImportPathResolution::Unresolved => panic!("`{import}` was not resolved"),
+      }
+    }
+
+    assert!(matches!(
+      state.import_path_resolver("./other.stylex.js", &mut FxHashMap::default()),
+      ImportPathResolution::Unresolved
+    ));
+  }
+
+  std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// The directory the compilation runs in is the one the pass states.

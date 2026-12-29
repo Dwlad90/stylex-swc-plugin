@@ -696,23 +696,75 @@ describe('the messages of the rules graph', () => {
     );
   });
 
-  test('stop the visits of other modules after an error', async () => {
-    const chain = Object.fromEntries(
-      Array.from({ length: 100 }, (_value, index) => [`m${index}.js`, `import './m${index + 1}';`])
-    );
-    const resolve = vi.fn((from: string, specifier: string) =>
-      specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined
-    );
+  describe('in many modules', () => {
+    const broken =
+      "import * as stylex from '@stylexjs/stylex';\nstylex.create(globalThis.unknown);";
+    const collectBroken = (count: number): Promise<string> => {
+      const names = Array.from({ length: count }, (_value, index) => `m${index + 10}`);
 
-    await expect(
-      collect({ 'page.js': "import './deleted'; import './m0';", ...chain }, { resolve })
-    ).rejects.toThrow(/deleted\.js/);
+      return collect(
+        {
+          'page.js': [...names, 'good'].map(name => `import './${name}';`).join('\n'),
+          ...Object.fromEntries(names.map(name => [`${name}.js`, `${broken}\n${name};`])),
+          'good.js': styled(1, ['./last']),
+          'last.js': `${broken}\nlast;`,
+        },
+        {
+          resolve: async (from, specifier) => {
+            await wait(Math.random() * 4);
 
-    // Visits that continue would do many searches now.
-    await new Promise(resolvePause => {
-      setTimeout(resolvePause, 100);
+            return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+          },
+        }
+      ).then(
+        () => 'no error',
+        (error: unknown) => String(error)
+      );
+    };
+    const filesIn = (message: string): string[] =>
+      Array.from(message.matchAll(/could not compile .*?(\w+)\.js\./g), ([, name = '']) => name);
+
+    test('give one error that names each of them, in the order of the paths', async () => {
+      const message = await collectBroken(3);
+
+      expect(filesIn(message)).toEqual(['last', 'm10', 'm11', 'm12']);
+      expect(message).not.toContain('not shown');
     });
-    expect(resolve.mock.calls.length).toBeLessThan(20);
+
+    test('give an error with a limit for its length', async () => {
+      const message = await collectBroken(30);
+
+      expect(filesIn(message)).toEqual([
+        'last',
+        ...Array.from({ length: 9 }, (_value, index) => `m${index + 10}`),
+      ]);
+      expect(message).toMatch(/an error that are not shown: 21\.$/);
+    });
+  });
+
+  test('accept a module that is correct before the end of the run', async () => {
+    let hasChanged = false;
+    const { marks } = await collect(
+      {
+        'page.js': styled(1, ['./broken', './late']),
+        'broken.js': 'const = 1; stylexjs @stylexjs/stylex',
+        'late.js': styled(2, ['./last']),
+        'last.js': styled(3),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last' && !hasChanged) {
+            hasChanged = true;
+            await wait(100);
+            writeFiles(directory, { 'broken.js': styled(4) });
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(marks).toEqual([1, 2, 3, 4]);
   });
 
   test('give an error for a file that is deleted during the build', async () => {

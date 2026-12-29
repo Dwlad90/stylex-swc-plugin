@@ -284,6 +284,24 @@ interface VisitedGraph {
   readonly unstableFiles: readonly string[];
 }
 
+/** How many errors one message has. */
+const MAX_SHOWN_ERRORS = 10;
+
+/** Makes one error from the errors of the modules, in the order of the paths. */
+function allErrors(errors: ReadonlyMap<string, unknown>): Error {
+  const sorted = Array.from(errors.keys())
+    .sort()
+    .map(file => errors.get(file));
+  const texts = sorted.slice(0, MAX_SHOWN_ERRORS).map(errorMessage);
+  const hidden = sorted.length - texts.length;
+
+  if (hidden > 0) {
+    texts.push(`Modules with an error that are not shown: ${hidden}.`);
+  }
+
+  return new Error(texts.join('\n\n'), { cause: sorted[0] });
+}
+
 /**
  * Visits each module that the roots reach, one time each.
  *
@@ -294,23 +312,26 @@ interface VisitedGraph {
 async function visitAll(run: Run, roots: readonly string[]): Promise<VisitedGraph> {
   const replacedRules: StyleXRule[] = [];
   const modules = new Map<string, VisitedModule | undefined>();
-  let hasFailed = false;
+  const errors = new Map<string, unknown>();
 
   const visit = async (file: string): Promise<void> => {
-    // After an error, the loader has its result, and more work only takes time.
-    if (hasFailed || modules.has(file)) {
+    if (modules.has(file)) {
       return;
     }
 
     modules.set(file, undefined);
+    errors.delete(file);
 
-    const visited = await visitModule(run, file).catch((error: unknown) => {
-      hasFailed = true;
-      throw error;
-    });
+    try {
+      const visited = await visitModule(run, file);
 
-    modules.set(file, visited);
-    await Promise.all(visited.files.map(visit));
+      modules.set(file, visited);
+      await Promise.all(visited.files.map(visit));
+    } catch (error) {
+      // The other visits continue, so that one message has all errors. The imports of a module
+      // with an error are not known, so the graph does not follow them.
+      errors.set(file, error);
+    }
   };
 
   await Promise.all(roots.map(visit));
@@ -336,6 +357,10 @@ async function visitAll(run: Run, roots: readonly string[]): Promise<VisitedGrap
 
     await Promise.all(present.map(visit));
     changed = changedFilesOf(run.versions);
+  }
+
+  if (errors.size > 0) {
+    throw allErrors(errors);
   }
 
   return { modules, replacedRules, unstableFiles: changed };

@@ -103,7 +103,9 @@ How they stack (each package's `dependencies` is the authority):
   entry points of `plugin-shared`: `module-selection` for the files to compile,
   and `transformed-options` and `stylesheet` for the text of the sheet.
   `unplugin` and `postcss-plugin` also use `constants` for the transformable
-  extension list. `rollup-plugin` and `unplugin` also use `source-map-options`
+  extension list. `rollup-plugin` and `unplugin` also use `source-map-options`.
+  `unplugin` also uses `rules-json`, and `postcss-plugin` also uses
+  `cjs-interop`
 
 A config file may read these entry points of `plugin-shared`, because none of
 them loads the compiler: `constants` (the extension list and the path matcher),

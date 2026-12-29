@@ -10,7 +10,9 @@ Follow these steps in order when testing code for a task:
 - Provide feedback on any gaps or improvements that can be made to the testing
   approach.
 - Use descriptive test names that clearly state the expected behavior (e.g.,
-  "should return user data when given a valid ID").
+  "should return user data when given a valid ID"). A name must be clear when a
+  person reads it alone, without the name of its group.
+- Follow each setup text of a README in an empty project before you publish it.
 - Aim for high test coverage, especially for critical business logic and edge
   cases.
 - Use test doubles (mocks, stubs, spies) to isolate the unit under test and

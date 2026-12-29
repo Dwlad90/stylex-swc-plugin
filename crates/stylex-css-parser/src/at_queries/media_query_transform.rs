@@ -43,6 +43,30 @@ pub fn last_media_query_wins_transform(styles: &[KeyValueProp]) -> Vec<KeyValueP
   dfs_process_queries(styles, 0)
 }
 
+/// Whether [`last_media_query_wins_transform`] can change `styles`: a key of a nested object
+/// is a media query. The transform does not read the keys of the first level.
+pub fn has_media_query(styles: &[KeyValueProp]) -> bool {
+  styles.iter().any(|style| {
+    let Expr::Object(object) = &*style.value else {
+      return false;
+    };
+
+    object.props.iter().any(|prop| {
+      prop
+        .as_prop()
+        .and_then(|prop| prop.as_key_value())
+        .is_some_and(|nested| {
+          key_value_str(nested).is_some_and(is_media_key)
+            || has_media_query(std::slice::from_ref(nested))
+        })
+    })
+  })
+}
+
+fn is_media_key(key: &str) -> bool {
+  key.starts_with("@media ")
+}
+
 /// Helper function to create ObjectLit from key-value pairs
 fn create_object_from_key_values(key_values: Vec<KeyValueProp>) -> ObjectLit {
   let props = key_values
@@ -271,8 +295,6 @@ fn rewrite_media_keys(media_keys: &[String]) -> Vec<String> {
 // rather than an `FxHashMap` -- it stands in for the plain JavaScript object
 // `dfsProcessQueries` builds in `@stylexjs/babel-plugin` 0.19.0.
 fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueProp> {
-  let is_media_key = |key: &str| key.starts_with("@media ");
-
   // Bail out before building the map so that a level with no media key is
   // handed back exactly as it arrived.
   if !result

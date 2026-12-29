@@ -1785,10 +1785,9 @@ impl StateManager {
 
   /// The directory the compilation runs in, where there is one.
   ///
-  /// The compiler states it on the pass, so a reader takes it from here rather
-  /// than from the process: one source of truth for what a path is relative to,
-  /// and no system call for each file named. A pass that states none is
-  /// answered by the process, which is where the compiler itself reads it.
+  /// The addon states none, because only the debug data needs it. The process then
+  /// answers, one time for each file that the module names. A reader takes the directory
+  /// from here, so there is one source of truth for what a path is relative to.
   ///
   /// Nothing stands in for a directory that cannot be read. An empty path is
   /// not a directory every path lies outside -- it is one the naming below

@@ -533,3 +533,67 @@ mod rewritten_media_keys_test {
     assert_eq!(kept_lists(), 0);
   }
 }
+
+// ---------------------------------------------------------------------------
+// has_media_query — the styles that the transform can change
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod has_media_query_test {
+  use super::*;
+
+  fn object(key: &str, props: Vec<PropOrSpread>) -> KeyValueProp {
+    KeyValueProp {
+      key: PropName::Ident(key.into()),
+      value: Box::new(Expr::Object(ObjectLit {
+        span: DUMMY_SP,
+        props,
+      })),
+    }
+  }
+
+  fn nested(prop: KeyValueProp) -> PropOrSpread {
+    PropOrSpread::Prop(Box::new(Prop::KeyValue(prop)))
+  }
+
+  #[test]
+  fn finds_a_media_key_at_each_depth_below_the_first() {
+    let mut style = object(
+      "color",
+      vec![
+        nested(num_kv(1.0, "red")),
+        nested(str_kv("@media print", "red")),
+      ],
+    );
+
+    for _ in 0..3 {
+      assert!(has_media_query(&[ident_kv("width", "1px"), style.clone()]));
+      style = object(":hover", vec![nested(style)]);
+    }
+  }
+
+  /// The transform gives these styles back as they are.
+  #[test]
+  fn finds_none_in_a_style_that_does_not_change() {
+    let shorthand = PropOrSpread::Prop(Box::new(Prop::Shorthand(Ident::from("print"))));
+
+    for style in [
+      ident_kv("color", "red"),
+      str_kv("@media print", "red"),
+      object("color", vec![]),
+      object(
+        "color",
+        vec![
+          shorthand,
+          nested(str_kv("@media", "red")),
+          nested(str_kv("@supports (color: red)", "red")),
+        ],
+      ),
+    ] {
+      let styles = [style];
+
+      assert!(!has_media_query(&styles));
+      assert_eq!(last_media_query_wins_transform(&styles), styles);
+    }
+  }
+}

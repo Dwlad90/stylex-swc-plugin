@@ -3,7 +3,9 @@ use std::borrow::Cow;
 use indexmap::IndexMap;
 use log::warn;
 use rustc_hash::FxHashSet;
-use stylex_css_parser::at_queries::media_query_transform::last_media_query_wins_transform;
+use stylex_css_parser::at_queries::media_query_transform::{
+  has_media_query, last_media_query_wins_transform,
+};
 use stylex_macros::stylex_panic;
 use stylex_structures::pre_rule_value::PreRuleValue;
 use swc_core::ecma::{
@@ -66,16 +68,17 @@ pub(crate) fn flatten_raw_style_object(
   traversal_state: &mut StateManager,
   fns: &FunctionMap,
 ) -> IndexMap<String, PreRules> {
-  let mut processed_style = style.to_vec();
+  let mut processed_style = Cow::Borrowed(style);
 
-  if traversal_state.options.enable_media_query_order {
+  // The transform gives a copy, so a style with no media query does not go through it.
+  if traversal_state.options.enable_media_query_order && has_media_query(style) {
     let transform_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       last_media_query_wins_transform(style)
     }));
 
     match transform_result {
       Ok(transformed) => {
-        processed_style = transformed;
+        processed_style = Cow::Owned(transformed);
       },
       Err(_) => {
         stylex_panic!("{}", INVALID_MEDIA_QUERY_SYNTAX);
@@ -176,9 +179,12 @@ pub(crate) fn flatten_raw_style_object_logic(
     //
     // Borrowed rather than copied. The conditions of one property are each
     // named after it, and every name was a string of its own.
-    let css_property_key: Cow<'_, str> = if CSS_VAR_REFERENCE
-      .is_match(&key)
-      .unwrap_or_else(report_unmatched_key)
+    //
+    // The plain search goes first, because it is fast and most keys have no reference.
+    let css_property_key: Cow<'_, str> = if key.contains("var(--")
+      && CSS_VAR_REFERENCE
+        .is_match(&key)
+        .unwrap_or_else(report_unmatched_key)
     {
       Cow::Owned(var_reference_name(&key))
     } else {

@@ -53,7 +53,7 @@ mod utils;
 use log::{info, warn};
 use napi::{Env, Result};
 use std::{
-  env, panic,
+  panic,
   path::{Component, Path, PathBuf},
   sync::Arc,
 };
@@ -319,10 +319,10 @@ pub fn transform(
 
     let fm = cm.new_source_file(filename.clone().into(), code);
 
-    let cwd = env::current_dir()?;
-
     let plugin_pass = PluginPass {
-      cwd: Some(cwd),
+      // The state asks the process for the directory, and only if it must name a file in the
+      // debug data.
+      cwd: None,
       filename,
     };
 

@@ -238,7 +238,13 @@ fn get_pseudo_element_priority(key: &str) -> Option<f64> {
   None
 }
 
-fn get_pseudo_class_priority(key: &str) -> Option<f64> {
+/// The priority of a selector that a `stylex.when` function made. Each one starts with
+/// `:where(`, and most keys do not, so only such a key is tested with the expressions.
+fn get_relational_selector_priority(key: &str) -> Option<f64> {
+  if !key.starts_with(":where(") {
+    return None;
+  }
+
   let pseudo_base = |p: &str| -> f64 {
     **PSEUDO_CLASS_PRIORITIES
       .get(p)
@@ -279,6 +285,14 @@ fn get_pseudo_class_priority(key: &str) -> Option<f64> {
     && let Some(pseudo) = captures.get(1)
   {
     return Some(40.0 + pseudo_base(pseudo.as_str()));
+  }
+
+  None
+}
+
+fn get_pseudo_class_priority(key: &str) -> Option<f64> {
+  if let Some(priority) = get_relational_selector_priority(key) {
+    return Some(priority);
   }
 
   // This function prices pseudo classes only; pseudo elements are priced by

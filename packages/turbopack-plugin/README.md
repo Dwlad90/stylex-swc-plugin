@@ -39,7 +39,8 @@ npm install @stylexjs/stylex
 There are two ways to make the stylesheet:
 
 - **The carrier setup.** The loaders of this package write the CSS into a
-  carrier stylesheet, and compile each module one time. Only
+  carrier stylesheet, `@stylexswc/nextjs-plugin/stylex.css`, and compile each
+  module one time. Only
   [`@stylexswc/nextjs-plugin`](https://www.npmjs.com/package/@stylexswc/nextjs-plugin)
   can configure it, with `cssExtraction: 'carrier'`. Its options are
   `carrierCss`, `extractionPackages`, `extractionRoots`, `missingStyles`,

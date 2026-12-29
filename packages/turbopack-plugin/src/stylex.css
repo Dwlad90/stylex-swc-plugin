@@ -3,7 +3,9 @@
  *
  * Import this file once at your application entrypoint:
  *
- *   import '@stylexswc/turbopack-plugin/stylex.css';
+ *   import '@stylexswc/nextjs-plugin/stylex.css';
+ *
+ * The older import '@stylexswc/turbopack-plugin/stylex.css' also works.
  *
  * With `cssExtraction: 'carrier'` in @stylexswc/nextjs-plugin/turbopack, the
  * extracted StyleX CSS comes after the content of this file.

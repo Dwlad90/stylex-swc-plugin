@@ -101,7 +101,10 @@ regex = "1.12.3"
 icu_collator = { version = "2.3.1", features = ["unstable"] }
 indexmap = { version = "2.14.0", features = ["serde"] }
 insta = { version = "1.47.2" }
-log = "0.4.32"
+# The tests of four crates install a logger of their own with `set_boxed_logger`,
+# which needs `std`. Without the feature here, they compile only in a build of the
+# full workspace, where a different dependency turns it on.
+log = { version = "0.4.32", features = ["std"] }
 # The allocator for the two published targets `swc_malloc` leaves on the system
 # one: `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`. This entry
 # is where the reason is written down; `crates/stylex-rs-compiler/src/lib.rs`

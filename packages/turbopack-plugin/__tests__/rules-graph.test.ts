@@ -554,6 +554,37 @@ describe('a file that include or exclude skips', () => {
 });
 
 describe('the compile memo of the rules graph', () => {
+  // The compiler reads the name of the package from the disk, and it is in the names of variables.
+  test('does not keep a result under an old name of the package', async () => {
+    const options = { rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } } };
+    const source =
+      "import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: 'red' });";
+    const build = (stateDir: string, onSearch?: () => void): Promise<CollectedGraph> =>
+      collect(
+        {
+          'package.json': '{ "name": "a" }',
+          'page.js': "import './t.stylex';",
+          't.stylex.js': source,
+        },
+        {
+          options: { ...options, stateDir: path.join(directory, stateDir) },
+          isInRoot: file => {
+            if (file.endsWith('package.json')) {
+              onSearch?.();
+            }
+
+            return true;
+          },
+        }
+      );
+
+    await build('first', () => {
+      writeFiles(directory, { 'package.json': '{ "name": "bbb" }' });
+    });
+
+    expect((await build('first')).rules).toEqual((await build('second')).rules);
+  });
+
   const files = {
     'page.js': "import './a';",
     'a.js': styled(1, ['./b']),

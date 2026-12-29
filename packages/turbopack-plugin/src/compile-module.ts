@@ -206,8 +206,10 @@ async function compileWithMemo({
     // the default of a source map option from NODE_ENV.
     inputs: [source, inputSourceMap, loaderOptions, process.cwd(), process.env.NODE_ENV],
     dependenciesOf: async ({ imports }) => {
-      const tokenImports = await resolveTokenFiles(loader, options, imports, shared?.lookups);
-      const packages = shared?.lookups.packages;
+      // The compiler reads the disk, so the key of a new entry must not be from an older answer.
+      const lookups = outcome === 'compiles' ? undefined : shared?.lookups;
+      const tokenImports = await resolveTokenFiles(loader, options, imports, lookups);
+      const packages = lookups?.packages;
 
       return {
         key: JSON.stringify([

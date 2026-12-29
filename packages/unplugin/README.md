@@ -547,9 +547,40 @@ CSS pipeline.
 
 ### Can I use the disk cache of webpack or Rspack?
 
-Yes. The plugin keeps the rules of each module in the cache of the bundler. Rspack
-must be version 1.4.0 or later. Delete the cache one time if a version of this
-plugin before 0.20.4 made it, because it has no rules.
+Yes, but tell the bundler which file has the options of this plugin. The bundler
+does not know them, so without this setting a build after a change of an option
+keeps the old code and the old rules.
+
+With webpack:
+
+```js
+module.exports = {
+  cache: {
+    type: 'filesystem',
+    buildDependencies: { config: [__filename] },
+  },
+};
+```
+
+With Rspack:
+
+```js
+module.exports = {
+  cache: {
+    type: 'persistent',
+    buildDependencies: [__filename],
+  },
+};
+```
+
+If an option comes from a different place, for example an environment variable,
+put its value in `cache.version`.
+
+Delete the cache one time after an update of this plugin with Rspack, and also if
+a version of this plugin before 0.20.4 made the cache.
+
+Rspack must be version 1.4.0 or later. An older version does not keep the rules,
+so a build from its cache has no styles.
 
 ### Does hot module replacement work?
 

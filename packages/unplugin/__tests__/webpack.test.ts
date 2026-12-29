@@ -83,11 +83,17 @@ const buildInChild = (entry: string): WebpackPluginInstance => ({
 
 function createCompiler(
   root: string,
-  { childEntry, keepsCache = false, options }: BuildSettings = {}
+  { childEntry, configFile, keepsCache = false, options }: BuildSettings = {}
 ) {
   const config: Configuration = {
     context: root,
-    cache: keepsCache ? { type: 'filesystem', cacheDirectory: path.join(root, 'cache') } : false,
+    cache: keepsCache
+      ? {
+          type: 'filesystem',
+          cacheDirectory: path.join(root, 'cache'),
+          buildDependencies: configFile ? { config: [configFile] } : {},
+        }
+      : false,
     entry: { main: path.join(root, 'main.js') },
     // Native CSS output, which is what emits a stylesheet asset for the
     // injection to find without a separate extraction plugin.

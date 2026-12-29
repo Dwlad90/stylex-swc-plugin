@@ -81,13 +81,14 @@ const buildInChild = (entry: string): RspackPluginInstance => ({
 
 function createCompiler(
   root: string,
-  { childEntry, keepsCache = false, options }: BuildSettings = {}
+  { childEntry, configFile, keepsCache = false, options }: BuildSettings = {}
 ) {
   const config: Configuration = {
     context: root,
     cache: keepsCache
       ? {
           type: 'persistent',
+          buildDependencies: configFile ? [configFile] : [],
           storage: { type: 'filesystem', directory: path.join(root, 'cache') },
         }
       : false,

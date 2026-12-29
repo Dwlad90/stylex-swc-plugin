@@ -13,6 +13,8 @@ export interface BuildSettings {
   /** A second build of the same fixture then starts from the disk cache. */
   keepsCache?: boolean;
   options?: UnpluginStylexRSOptions;
+  /** The file of the bundler config, for `cache.buildDependencies`. */
+  configFile?: string;
   /** A file that only a child compiler builds. */
   childEntry?: string;
 }
@@ -165,6 +167,35 @@ export function testWarmDiskCache({ build, createCompiler, writeFixture }: Bundl
       expect(await cssWith(noCss)).not.toMatch(/color:\s*red/);
       expect(await cssWith(options)).toMatch(/color:\s*red/);
       expect(await cssWith(noCss)).not.toMatch(/color:\s*red/);
+    });
+
+    // The README tells users to set `cache.buildDependencies` for this.
+    test('has no old class names after a change of an option', async () => {
+      const root = await writeFixture('red');
+      const configFile = path.join(root, 'bundler.config.cjs');
+      const cssWithPrefix = async (classNamePrefix: string) => {
+        await writeFile(configFile, `module.exports = '${classNamePrefix}';\n`);
+
+        return cssOf(root, {
+          configFile,
+          options: {
+            ...options,
+            rsOptions: {
+              classNamePrefix,
+              dev: false,
+              unstable_moduleResolution: { type: 'commonJS' },
+            },
+          },
+        });
+      };
+
+      expect(await cssWithPrefix('old')).toMatch(/\.old\w+/);
+
+      const css = await cssWithPrefix('new');
+
+      expect(css).toMatch(/\.new\w+/);
+      expect(css).not.toContain('.old');
+      expect(await cssWithPrefix('new')).toBe(css);
     });
 
     test('has no rules of a module that the build does not use now', async () => {

@@ -89,15 +89,25 @@ interface Run extends FollowScope, PackageCheck {
   readonly versions: Map<string, string | undefined>;
 }
 
-/** Each import and each export of a different module has one of these words. */
-const IMPORT_WORD = /\b(?:import|from)\b/;
+/** Each way to load a different module has one of these words. */
+const IMPORT_WORD = /\b(?:import|from|require)\b/;
+
+/** The word of an `import` or of an `export`, and the comments after it. */
+const WORD_BEFORE_SPECIFIER =
+  /\b(?:import|from)\s*(?:\(\s*)?(?:(?:\/\*(?:(?!\*\/).)*\*\/|\/\/[^\n]*\n)\s*)*$/s;
 
 /**
  * Tells whether a module has an `import` or `export` with this specifier. A `require` can be of
  * an optional module, and Turbopack gives an error if a different one is absent.
  */
-const hasImportOf = (source: string, specifier: string): boolean =>
-  new RegExp(`\\b(?:import|from)\\s*\\(?\\s*['"\`]${escapeRegExp(specifier)}['"\`]`).test(source);
+function hasImportOf(source: string, specifier: string): boolean {
+  const places = source.matchAll(new RegExp(`['"\`]${escapeRegExp(specifier)}['"\`]`, 'g'));
+
+  // Only a short text before each place, because a module can be very large.
+  return Array.from(places).some(({ index }) =>
+    WORD_BEFORE_SPECIFIER.test(source.slice(Math.max(0, index - 200), index))
+  );
+}
 
 /** Compiles a module for its rules and its imports. */
 async function compile(
@@ -142,7 +152,7 @@ async function findImportedFiles(
   loader: Context,
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
-  const { browser, servers } = run.resolveOptions;
+  const { browser, servers, required } = run.resolveOptions;
   const forBrowser = await resolveImports(loader, specifiers, browser);
   const serverSpecifiers = forBrowser
     .filter(found => canHaveServerFile(loader.resourcePath, found, run))
@@ -156,7 +166,15 @@ async function findImportedFiles(
     servers.map(options => resolveImports(loader, serverSpecifiers, options))
   );
 
-  return [...forBrowser, ...forServer.flat()];
+  const found = [...forBrowser, ...forServer.flat()];
+  const known = new Set(
+    found.flatMap(({ specifier, file }) => (file === undefined ? [] : specifier))
+  );
+  const missing = serverSpecifiers.filter(
+    specifier => !known.has(specifier) && isFollowedByName(specifier, run)
+  );
+
+  return [...found, ...(await resolveImports(loader, missing, required))];
 }
 
 /**

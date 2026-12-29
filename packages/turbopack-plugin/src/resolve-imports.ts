@@ -24,6 +24,8 @@ export interface ImportResolveOptions {
    * components. A package can have a different file for each of the four.
    */
   readonly servers: readonly ResolveOptions[];
+  /** For a `require` of a package that has no file for an `import`. */
+  readonly required: ResolveOptions;
 }
 
 /**
@@ -58,6 +60,9 @@ export function importResolveOptions(
       options,
       { ...options, conditionNames: ['react-server', ...options.conditionNames] },
     ]),
+    required: {
+      conditionNames: ['require', 'browser', 'node', 'module', mode, ...extraConditions],
+    },
   };
 }
 

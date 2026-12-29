@@ -68,6 +68,37 @@ describe('the rules graph', () => {
     expect(warnings).toEqual([]);
   });
 
+  test('goes through a module that only has a `require`', async () => {
+    const { marks } = await collect({
+      'page.js': "require('./middle');",
+      'middle.js': "module.exports = require('./a');",
+      'a.js': styled(1),
+    });
+
+    expect(marks).toEqual([1]);
+  });
+
+  test('has the rules of a package that only a `require` can load', async () => {
+    const { marks, warnings } = await collect(
+      {
+        'package.json': '{ "name": "app" }',
+        'page.js': "require('ui'); require('ui/optional'); require('./absent');",
+        'node_modules/ui/package.json': '{ "name": "ui", "exports": { "require": "./i.js" } }',
+        'node_modules/ui/i.js': styled(1),
+      },
+      {
+        followedPackages: ['ui'],
+        resolve: (_from, specifier, conditions = []) =>
+          specifier === 'ui' && conditions.includes('require')
+            ? path.join(directory, 'node_modules/ui/i.js')
+            : undefined,
+      }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([]);
+  });
+
   // Turbopack gives an error for each absent module that is not optional.
   test('gives no warning for an optional module that is absent', async () => {
     const { marks, warnings } = await collect(
@@ -91,14 +122,34 @@ describe('the rules graph', () => {
     expect(warnings).toEqual([]);
   });
 
-  test.each(["import './absent';", "export * from\n './absent';", 'import(`./absent`);'])(
-    'gives a warning for a module that is absent: %s',
-    async source => {
-      const { warnings } = await collect({ 'page.js': source }, { resolve: () => undefined });
+  test.each([
+    "import './absent';",
+    "export * from\n './absent';",
+    'import(`./absent`);',
+    "import(/* webpackPrefetch: true */ './absent');",
+    "import a from // why\n './absent';",
+  ])('gives a warning for a module that is absent: %s', async source => {
+    const { warnings } = await collect({ 'page.js': source }, { resolve: () => undefined });
 
-      expect(warnings).toEqual([expect.stringContaining('could not find ./absent')]);
-    }
-  );
+    expect(warnings).toEqual([expect.stringContaining('could not find ./absent')]);
+  });
+
+  test('reads a long text around an absent import in a short time', async () => {
+    const { warnings } = await collect(
+      {
+        'page.js': [
+          `/* import${' '.repeat(200_000)}x */`,
+          `/* ${"'./absent'".repeat(20_000)} */`,
+          `/* ${'import /* '.repeat(20_000)} */`,
+          `// import ${'/**/'.repeat(45)}x './absent'`,
+          "import './absent';",
+        ].join('\n'),
+      },
+      { resolve: () => undefined }
+    );
+
+    expect(warnings).toHaveLength(1);
+  });
 
   test('visits a module one time when many modules or a cycle reach it', async () => {
     const { marks, modules } = await collect(

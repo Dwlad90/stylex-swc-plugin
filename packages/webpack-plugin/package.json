@@ -52,6 +52,9 @@
     "vitest": "catalog:testing",
     "webpack": "catalog:bundlers"
   },
+  "peerDependencies": {
+    "webpack": "catalog:peers"
+  },
   "bugs": "https://github.com/Dwlad90/stylex-swc-plugin/issues",
   "homepage": "https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/webpack-plugin#readme",
   "keywords": [
@@ -67,6 +70,11 @@
     "webpack-plugin"
   ],
   "main": "dist/index.js",
+  "peerDependenciesMeta": {
+    "webpack": {
+      "optional": true
+    }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Dwlad90/stylex-swc-plugin.git",

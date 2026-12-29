@@ -236,6 +236,10 @@ catalogs:
   # that option loads the package, and the compiler then tests the version. A
   # higher range would give a peer error to a project that has an older release
   # and does not use the option.
+  #
+  # `webpack` starts at 5.27, the first release that has a loader function which
+  # `webpack-plugin` needs. `unplugin` also works with an older one, but on the
+  # Node.js versions that we support, such a webpack stops with an error itself.
   peers:
     '@farmfe/core': '>=1.7.11 <2.0.0'
     '@nuxt/kit': '>=3.0.0'
@@ -246,7 +250,7 @@ catalogs:
     'next-rspack': '>=15.3.0'
     'rollup': '>=3.0.0'
     'vite': '>=4.0.0'
-    'webpack': '>=5.0.0'
+    'webpack': '>=5.27.0'
 
   runtime:
     '@stylexjs/babel-plugin': '0.19.2'

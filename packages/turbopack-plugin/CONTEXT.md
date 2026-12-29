@@ -9,12 +9,13 @@ this package.
 ## Language
 
 **Loader**, **JavaScript loader**:
-The function Turbopack calls per module, exported from its own entry point. The
-second name is for a text that also speaks of the **carrier loader**. It
-has nowhere to emit a stylesheet from. In the PostCSS setup, extracted metadata
-is dropped. With the **ledger transport**, it goes into the **rule ledger**. The
-package's main export is a plugin that throws, since Turbopack runs no webpack
-plugin.
+The function that Turbopack calls for each module. It compiles the module and
+gives back the code, but it cannot make a stylesheet. In the PostCSS setup, it
+drops the rules. In a build with the carrier setup, the rules stay in the
+**compile memo**, and in dev they go into the **rule ledger**. Use the name
+"JavaScript loader" in a text that also speaks of the **carrier loader**. The
+main export of the package is not this loader. It is a plugin that only throws
+an error, because Turbopack runs no webpack plugin.
 _Avoid_: plugin, transformer, hook
 
 **Import bail-out**:
@@ -30,11 +31,12 @@ sources. It runs after the empty-input check, tests both fields of a
 is paid on every file.
 _Avoid_: filter, include check, guard
 
-**Skip-warn resource**:
-A resource whose empty input is expected rather than suspicious: a path that
-ends in `empty`, `client-only` or `server-only`, with or without a JavaScript
-extension. Everything else empty gets a warning in the carrier setup. The
-PostCSS setup has no logger.
+**Module that is empty on purpose**:
+A module with no source text that is correct: its path ends in `empty`,
+`client-only` or `server-only`, with or without a JavaScript extension. In the
+carrier setup, the loader gives a warning for each other module with no source
+text. In the PostCSS setup, it gives none, so that the output of a build stays
+the same.
 _Avoid_: ignored file, excluded module
 
 **Graph transport**, **ledger transport**:

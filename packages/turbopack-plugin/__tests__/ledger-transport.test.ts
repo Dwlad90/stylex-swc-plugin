@@ -955,6 +955,19 @@ describe('a token file that no loader compiles', () => {
     expect(watched).toContain('gone.stylex.js');
   });
 
+  test('is left out when it is deleted between the search and the read', async () => {
+    const file = write('t.stylex.js', tokens('red'));
+
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    onRead = read => {
+      if (read === file) {
+        rmSync(file);
+      }
+    };
+
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+
   // The user can set `turbopack.root` to a smaller directory and start again. The ledger
   // still has the modules from before.
   test('is left out when it is outside the root of Turbopack', async () => {

@@ -43,6 +43,7 @@ afterEach(() => {
 });
 
 interface Run {
+  source?: string;
   sourceMap?: boolean;
   rsOptions?: StyleXTurbopackLoaderOptions['rsOptions'];
   /** The file that the resolver gives for each specifier. */
@@ -55,6 +56,7 @@ interface Run {
 
 /** Starts a compile of the source with a stand-in for the loader context of Turbopack. */
 const start = ({
+  source = SOURCE,
   sourceMap = false,
   rsOptions = {},
   tokens = 'tokens.stylex.js',
@@ -92,7 +94,7 @@ const start = ({
   };
 
   return {
-    compiled: compileModule(context, options, SOURCE, inputSourceMap),
+    compiled: compileModule(context, options, source, inputSourceMap),
     getResolve,
     addDependency,
     addMissingDependency,
@@ -211,6 +213,31 @@ describe('a module that is compiled for a build', () => {
       answer();
     });
     await expect(compiled).resolves.toHaveProperty('tokenFiles.length', packages.length);
+  });
+
+  // The compiler knows a token file only by the end of the specifier.
+  test.each<[string, string, Run['rsOptions'], boolean]>([
+    ['the usual extension', './t.stylex', {}, true],
+    ['the extension of a file that is compiled', './t.transformed', {}, true],
+    ['an extension that the config does not name', './t.theme', {}, false],
+    [
+      'the extension of the config',
+      './t.theme',
+      { unstable_moduleResolution: { type: 'commonJS', themeFileExtension: '.theme' } },
+      true,
+    ],
+  ])('gives the token file of an import with %s', async (_name, specifier, rsOptions, isToken) => {
+    const tokens = `${path.basename(specifier)}.js`;
+
+    writeFileSync(path.join(projectDir, 'src', tokens), '');
+
+    const { tokenFiles } = await run({
+      source: SOURCE.replace('./tokens.stylex', specifier).replace('tokens.ink', "'red'"),
+      rsOptions,
+      tokens,
+    });
+
+    expect(tokenFiles).toEqual(isToken ? [path.join(projectDir, 'src', tokens)] : []);
   });
 
   test('gives the source map only to a context that asks for it', async () => {

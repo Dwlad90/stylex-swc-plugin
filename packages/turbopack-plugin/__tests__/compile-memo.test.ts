@@ -14,7 +14,7 @@ import path from 'node:path';
 
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { clearCompileMemo, memoizeCompile } from '../src/compile-memo';
 import type { MemoRequest } from '../src/compile-memo';
@@ -349,6 +349,25 @@ describe('the lock of the compile memo', () => {
     await memoizeCompile(request({ compile }));
 
     expect(compile).toHaveBeenCalledOnce();
+  });
+
+  // The system refuses a signal to the process of a different user, which can still run.
+  test('stays in place when its process belongs to a different user', async () => {
+    const otherProcess = await lockEntry(0, '1');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    });
+
+    onTestFinished(() => {
+      kill.mockRestore();
+    });
+
+    // This request throws if it compiles.
+    const waiting = memoizeCompile(request());
+
+    setTimeout(otherProcess.finish, 50);
+    await expect(waiting).resolves.toHaveProperty('result.code', 'compiled');
+    expect(kill).toHaveBeenCalledWith(1, 0);
   });
 
   // The second age is the lock of a clock that was wrong.

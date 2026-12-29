@@ -39,7 +39,10 @@ export interface BundledDevCss {
   /** Whether the current Vite config is a bundled dev server with a marker. */
   readonly enabled: boolean;
   configure: (config: ResolvedConfig) => void;
+  /** Adds the hooks to a server. It can still fail to start. */
   configureServer: (server: ViteDevServer) => void;
+  /** Sends the messages to this server, and watches files with it. */
+  useServer: (server: ViteDevServer) => void;
   resolveId: (
     this: ResolveContext,
     id: string,
@@ -269,12 +272,6 @@ export default function createBundledDevCss(
 
     configureServer(devServer) {
       if (!enabled) return;
-      server = devServer;
-
-      // A restarted server brings a fresh watcher, so everything learned on
-      // the previous one is registered again.
-      const known = watchedFiles();
-      if (known.length > 0) devServer.watcher.add(known);
 
       devServer.watcher.on('change', changed => {
         const file = normalizePath(changed);
@@ -294,6 +291,15 @@ export default function createBundledDevCss(
         if (hrefByFile.has(file) || isImported(file)) refresh();
       });
       devServer.middlewares.use(serveStylesheet);
+    },
+
+    useServer(devServer) {
+      server = devServer;
+
+      // A restarted server brings a fresh watcher, so everything learned on
+      // the previous one is registered again.
+      const known = watchedFiles();
+      if (enabled && known.length > 0) devServer.watcher.add(known);
     },
 
     // Redirects the import of a stylesheet that carries the marker to the

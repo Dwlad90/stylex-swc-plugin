@@ -1016,16 +1016,19 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
           }
         );
 
-        if (!devSheet.server) {
+        const useServer = () => {
+          bundledDevCss.useServer(server);
           devSheet.configureServer(server);
+        };
+
+        if (!devSheet.server) {
+          useServer();
           return undefined;
         }
 
         // A restart. Vite calls this function when all plugins know the new server. If one of
-        // them fails, Vite keeps the old server, so the dev sheet must keep it too.
-        return () => {
-          devSheet.configureServer(server);
-        };
+        // them fails, Vite keeps the old server, so the two stylesheets must keep it too.
+        return useServer;
       },
       handleHotUpdate: devSheet.handleHotUpdate,
       transformIndexHtml: async (_html, ctx) => {

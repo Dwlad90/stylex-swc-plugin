@@ -9,11 +9,18 @@ import type { StyleXRule } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { compileOtherFile } from './compile-module';
-import { fileStateOf, readIfPresent } from './file-state';
+import {
+  MAX_REPEATS,
+  changedFilesOf,
+  fileStateOf,
+  readIfPresent,
+  unstableFileWarning,
+} from './file-state';
+import type { FileVersions } from './file-state';
 import { hashOf } from './generated-files';
 import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
 import type { WhenFree } from './limit-concurrency';
-import { canRead } from './resolve-imports';
+import { cacheResolves, canRead } from './resolve-imports';
 import { projectDirOf, readEntries, recoverLostLedger } from './rule-ledger';
 import type { LedgerEntry, SavedEntry } from './rule-ledger';
 import type { LedgerLoaderOptions } from './types';
@@ -22,7 +29,7 @@ import { compilerOptionsOf } from './utils';
 /** What this file needs from the loader context of Turbopack. */
 export type LedgerContext = Pick<
   LoaderContext<unknown>,
-  'addDependency' | 'addMissingDependency' | 'getResolve' | 'sourceMap'
+  'addDependency' | 'addMissingDependency' | 'emitWarning' | 'getResolve' | 'sourceMap'
 > & {
   readonly fs: {
     readFile(file: string, done: (error: Error | null, text?: Uint8Array) => void): void;
@@ -89,6 +96,23 @@ async function readWatched(loader: LedgerContext, file: string): Promise<string 
 
   return readThroughTurbopack(loader, file);
 }
+
+/** Makes a loader context that keeps the answer of each search, for one read of the ledger. */
+const withSharedSearches = (loader: LedgerContext): LedgerContext => ({
+  // The methods of the context of Turbopack need their `this`, so a spread cannot copy them.
+  addDependency: file => {
+    loader.addDependency(file);
+  },
+  addMissingDependency: file => {
+    loader.addMissingDependency(file);
+  },
+  emitWarning: warning => {
+    loader.emitWarning(warning);
+  },
+  fs: loader.fs,
+  getResolve: cacheResolves(loader),
+  sourceMap: loader.sourceMap,
+});
 
 /** Compiles a file, or gives `undefined` if it does not exist or has no StyleX. */
 async function compileStyles(
@@ -177,7 +201,10 @@ interface CheckedModule {
   readonly styles: Promise<ModuleStyles | undefined>;
 }
 
-/** The last check of each module, by its path. Most runs find the same files and entries. */
+/**
+ * The last check of each module whose file is newer than its entry, by its path. Most runs find
+ * the same files and entries.
+ */
 const checkedModules = new Map<string, CheckedModule>();
 
 /**
@@ -218,7 +245,7 @@ function checkModule(
 interface LedgerStyles {
   readonly styles: ReadonlyMap<string, ModuleStyles>;
   /** The version of each file that this run watches. A deleted file has none. */
-  readonly watched: ReadonlyMap<string, string | undefined>;
+  readonly watched: FileVersions;
 }
 
 /**
@@ -244,13 +271,16 @@ async function readLedgerStyles(run: Run): Promise<LedgerStyles> {
     const state = wasOnDisk ? fileStateOf(file) : undefined;
 
     // A module with no file has nothing to compare with.
-    if (!wasOnDisk || (state !== undefined && state.changeTime <= savedAt)) {
+    if (!wasOnDisk || (state !== undefined && state.arrivalTime <= savedAt)) {
+      checkedModules.delete(file);
       styles.set(file, entry);
 
       return;
     }
 
     if (state === undefined) {
+      checkedModules.delete(file);
+
       if (await isInRoot(file)) {
         watched.set(file, undefined);
         loader.addMissingDependency(file);
@@ -280,6 +310,11 @@ async function readLedgerStyles(run: Run): Promise<LedgerStyles> {
   return { styles, watched };
 }
 
+/** The rules of one read of the ledger, and the files that no loader watches. */
+interface LedgerRules extends Pick<LedgerStyles, 'watched'> {
+  readonly rulesByFile: ReadonlyMap<string, readonly StyleXRule[]>;
+}
+
 /**
  * Gets the rules of each module in the ledger, and of each token file that one of them
  * imports.
@@ -290,11 +325,8 @@ async function readLedgerStyles(run: Run): Promise<LedgerStyles> {
  * here and not in the loader of each module that imports one, because an edit of a token
  * file would then run all these loaders again.
  */
-export async function rulesOfLedger(
-  loader: LedgerContext,
-  loaderOptions: LedgerLoaderOptions
-): Promise<Array<readonly StyleXRule[]>> {
-  const run: Run = { loader, loaderOptions };
+async function readRules(run: Run): Promise<LedgerRules> {
+  const { loader, loaderOptions } = run;
 
   // This read must be first. A module that writes its entry later then starts the loader
   // of the stylesheet again.
@@ -332,10 +364,28 @@ export async function rulesOfLedger(
     wave = new Set(imported.filter(file => !visited.has(file)));
   }
 
-  // Turbopack starts to watch these files at the end of the loader, so it does not see a change
+  return { rulesByFile, watched };
+}
+
+/** Gets the rules of each module in the ledger, and of the token files that they need. */
+export async function rulesOfLedger(
+  loader: LedgerContext,
+  loaderOptions: LedgerLoaderOptions
+): Promise<Array<readonly StyleXRule[]>> {
+  let changed: string[] = [];
+  let rulesByFile: LedgerRules['rulesByFile'] = new Map();
+
+  // Turbopack starts to watch the files at the end of the loader, so it does not see a change
   // that comes before that.
-  if (Array.from(watched).some(([file, version]) => fileStateOf(file)?.version !== version)) {
-    return rulesOfLedger(loader, loaderOptions);
+  for (let repeat = 0; repeat === 0 || (repeat <= MAX_REPEATS && changed.length > 0); repeat += 1) {
+    const read = await readRules({ loader: withSharedSearches(loader), loaderOptions });
+
+    ({ rulesByFile } = read);
+    changed = changedFilesOf(read.watched);
+  }
+
+  for (const file of changed) {
+    loader.emitWarning(new Error(unstableFileWarning(file)));
   }
 
   // In the order of the paths, as in a build. See `rulesOfGraph`.

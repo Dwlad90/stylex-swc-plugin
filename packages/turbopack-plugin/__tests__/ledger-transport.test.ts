@@ -6,11 +6,13 @@ import {
   readFile,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 
 import { beforeEach, describe, expect, test } from 'vitest';
 import type { LoaderContext } from 'webpack';
@@ -34,12 +36,15 @@ let turbopackRoot: string;
 let editTime: number;
 /** How many messages the loader of the carrier sent to Turbopack to read or find a file. */
 let messages = 0;
+/** The warnings of the loader of the carrier. */
+let warnings: string[] = [];
 
 /** Runs when the loader of the carrier reads a file. */
 let onRead: ((file: string) => void) | undefined;
 
 beforeEach(() => {
   onRead = undefined;
+  warnings = [];
   refusedFile = undefined;
   watchedByLoaders.clear();
   editTime = Date.now() + 10_000;
@@ -156,6 +161,9 @@ async function makeSheet(rsOptions?: object): Promise<{ css: string; watched: st
     resourcePath: carrierPath,
     addDependency: watch,
     addMissingDependency: watch,
+    emitWarning: warning => {
+      warnings.push(String(warning));
+    },
     sourceMap: false,
     fs: {
       readFile: (file: string, done: Parameters<typeof readFile>[1]) => {
@@ -273,6 +281,19 @@ describe('the change stamp', () => {
     // The next start has nothing to correct.
     start();
     expect(readStamp()).toBe(atStart);
+  });
+
+  test('is the same at the start of the server after an edit that changes no rule', async () => {
+    await load('a.js', styled(1));
+
+    const before = readStamp();
+
+    // The disk can give one time to two writes that are near.
+    await wait(20);
+    await load('a.js', styled(1, 'export const other = 1;'));
+    start();
+
+    expect(readStamp()).toBe(before);
   });
 
   test('comes back when its directory is deleted while the server runs', async () => {
@@ -590,6 +611,20 @@ describe('the stylesheet in dev', () => {
     expect(marksIn((await makeSheet()).css)).toEqual([2]);
   });
 
+  test('has the rules of an old text that comes back with its old time', async () => {
+    await load('a.js', styled(1));
+
+    const file = path.join(projectDir, 'a.js');
+    const copy = write('copy.js', styled(1));
+
+    utimesSync(copy, new Date(0), new Date(0));
+    await load('a.js', styled(2));
+    await wait(20);
+    renameSync(copy, file);
+
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  });
+
   test('has the token file that only the restored text imports', async () => {
     const withTokens = styled(1, "import { t } from './t.stylex.js';");
 
@@ -616,11 +651,13 @@ describe('the stylesheet in dev', () => {
   // After a change of the branch, many modules can have a new text before a page opens them.
   test('sends few messages for many changed modules', async () => {
     const marks = Array.from({ length: 50 }, (_, index) => index + 1);
+    const withTokens = (mark: number): string => styled(mark, "import { t } from './t.stylex.js';");
 
-    await Promise.all(marks.map(mark => load(`m/${mark}.js`, styled(mark))));
+    write('m/t.stylex.js', tokens('red'));
+    await Promise.all(marks.map(mark => load(`m/${mark}.js`, withTokens(mark))));
 
     for (const mark of marks) {
-      editLater(`m/${mark}.js`, styled(mark + 100));
+      editLater(`m/${mark}.js`, withTokens(mark + 100));
     }
 
     messages = 0;
@@ -629,7 +666,7 @@ describe('the stylesheet in dev', () => {
 
     expect(marksIn(css)).toEqual(marks.map(mark => mark + 100));
     expect(watched).toEqual(expect.arrayContaining(marks.map(mark => `m/${mark}.js`)));
-    // The change stamp, and the check of the `package.json` that each compile can start.
+    // The change stamp, the token file, and the checks of the `package.json`.
     expect(messages).toBeLessThan(marks.length);
   });
 
@@ -650,6 +687,26 @@ describe('the stylesheet in dev', () => {
     };
 
     expect(marksIn((await sheet).css)).toEqual([1, 4]);
+  });
+
+  test('gives a warning for a module that changes again and again', async () => {
+    let edits = 0;
+
+    write('t.stylex.js', tokens('red'));
+    await load('a.js', styled(1, "import { t } from './t.stylex.js';"));
+    await load('b.js', styled(2));
+    editLater('b.js', styled(3));
+
+    onRead = file => {
+      if (file.endsWith('t.stylex.js') && edits < 100) {
+        edits += 1;
+        editLater('b.js', styled(3 + edits));
+      }
+    };
+
+    expect(marksIn((await makeSheet()).css)).toContain(1);
+    expect(edits).toBeLessThan(20);
+    expect(warnings).toEqual([expect.stringContaining(path.join(projectDir, 'b.js'))]);
   });
 
   test('has the rules of a module whose damaged entry its loader replaces', async () => {

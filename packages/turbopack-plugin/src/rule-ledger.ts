@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 
 import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
@@ -19,7 +19,9 @@ import {
   createGeneratedDirectory,
   entryNameOf,
   hashOf,
+  ignoreDiskError,
   isEntryName,
+  removeState,
   savedIdIn,
   stateDirectory,
   writeFileAtomic,
@@ -160,7 +162,7 @@ function removeForeignLedger(ledger: RuleLedger): void {
   const id = savedIdIn(ledgerIdFileOf(ledger.stateDir));
 
   if (id !== undefined && !id.endsWith(idEndOf(ledger))) {
-    rmSync(ledgerDirectory(ledger.stateDir), { recursive: true, force: true, maxRetries: 5 });
+    removeState(ledgerDirectory(ledger.stateDir));
   }
 }
 
@@ -237,11 +239,20 @@ export function recordEntry(ledger: RuleLedger, entry: LedgerEntry): void {
   }
 
   mkdirSync(directory, { recursive: true });
+
+  const timeBefore = fileStateOf(directory)?.changeTime;
+
   writeFileAtomic(file, text);
 
   if (saved === undefined || savedText !== textWith(saved.source)) {
     // The stamp is last, so the loader that it starts can read the new entry.
     renewStamp(ledger);
+  } else if (timeBefore !== undefined) {
+    // Only the hash of the source is new. The next start must not find a ledger that is newer
+    // than the stamp, because it would then make the stylesheet again.
+    ignoreDiskError(() => {
+      utimesSync(directory, new Date(), timeBefore / 1000);
+    });
   }
 }
 

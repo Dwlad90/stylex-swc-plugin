@@ -26,8 +26,12 @@ import {
   assertOneOf,
   warnAboutLostValues,
   warnAboutUnusedOptions,
-  warnAboutWebpackFunction,
 } from './option-checks';
+import {
+  warnAboutOtherBundlers,
+  warnAboutPostcssPlugin,
+  warnAboutWebpackFunction,
+} from './project-checks';
 import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
 import type { StyleXPostcssSetupOptions, StyleXTurbopackOptions } from './turbopack-options';
 import {
@@ -133,6 +137,7 @@ const withPostcssSetup =
 
     return {
       ...nextConfig,
+      webpack: warnAboutOtherBundlers(nextConfig.webpack),
       turbopack: {
         ...nextConfig?.turbopack,
         // Reading the text again gives each rule its own deep copy, so a change
@@ -154,6 +159,7 @@ function withCarrierSetup(
 ): NextConfig {
   assertCarrierSetup(pluginOptions);
   warnAboutWebpackFunction(nextConfig);
+  warnAboutPostcssPlugin(process.cwd());
 
   const { moduleLoader, carrierFileName, carrierLoaders } = resolveCarrierSetup(
     pluginOptions,
@@ -210,6 +216,7 @@ function withCarrierSetup(
 
   return {
     ...nextConfig,
+    webpack: warnAboutOtherBundlers(nextConfig.webpack),
     // In dev, the stylesheet has only the modules that are compiled so far.
     ...(moduleLoader.transport === 'graph' && {
       compiler: checkStylesAfterCompile(nextConfig.compiler, pluginOptions, moduleLoader.stateDir),

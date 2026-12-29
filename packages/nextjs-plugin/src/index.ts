@@ -15,6 +15,8 @@ import type { NextConfig, WebpackConfigContext } from 'next/dist/server/config-s
 import type { Processor as PostCSSProcessor } from 'postcss';
 import type webpack from 'webpack';
 
+import { markOwnWebpackFunction } from './own-webpack-function';
+
 /** Next.js' precompilation add "__esModule: true", but doesn't add an actual default exports */
 const NextMiniCssExtractPlugin: (typeof import('next/dist/build/webpack/plugins/mini-css-extract-plugin'))['default'] =
   nextMiniCssExtractPluginExports;
@@ -116,7 +118,7 @@ const withStyleX =
       );
     }
 
-    return {
+    return markOwnWebpackFunction(nextConfig, {
       ...nextConfig,
       ...(useAppRouterRegistry
         ? {
@@ -304,7 +306,7 @@ const withStyleX =
 
         return config;
       },
-    };
+    });
   };
 
 export default withStyleX;

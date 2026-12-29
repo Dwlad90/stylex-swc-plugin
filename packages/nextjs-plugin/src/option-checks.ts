@@ -3,7 +3,6 @@
 import { inspect } from 'node:util';
 
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
-import type { NextConfig } from 'next/dist/server/config-shared';
 import nextPackage from 'next/package.json';
 
 import { PLUGIN_NAME, WEBPACK_ONLY_OPTIONS } from './turbopack-options';
@@ -143,20 +142,6 @@ export function warnAboutUnusedOptions(options: StyleXTurbopackOptions): void {
   if (names.length > 0) {
     console.warn(
       `${PLUGIN_NAME}: cssExtraction: 'postcss', the default, does not use these options: ${names.join(', ')}. In this setup, only @stylexswc/postcss-plugin in your PostCSS config makes the CSS. If you do not have it there, set cssExtraction: 'carrier'.`
-    );
-  }
-}
-
-/**
- * Writes a warning if Next.js selected Turbopack itself and the config has a `webpack` function.
- * Next.js stops for such a config, but not if the config also has the `turbopack` field, which
- * this plugin adds.
- */
-export function warnAboutWebpackFunction({ webpack, turbopack }: NextConfig): void {
-  // oxlint-disable-next-line turbo/no-undeclared-env-vars -- Next.js sets it in its own process.
-  if (process.env.TURBOPACK === 'auto' && webpack && !turbopack) {
-    console.warn(
-      `${PLUGIN_NAME}: Next.js uses Turbopack, which ignores the webpack function of your config. Move its work to turbopack.rules, or use webpack: run Next.js with --webpack and import @stylexswc/nextjs-plugin. If you do not need the function, run Next.js with --turbopack to hide this warning.`
     );
   }
 }

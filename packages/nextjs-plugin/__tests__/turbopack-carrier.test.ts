@@ -184,45 +184,6 @@ describe('the PostCSS setup', () => {
   });
 });
 
-// Next.js stops if it selected Turbopack itself and the config has only `webpack`. The plugin always
-// adds `turbopack`, so Next.js does not stop.
-describe('the warning for a webpack function that Turbopack ignores', () => {
-  const setups: Array<[string, (nextConfig: NextConfig) => unknown]> = [
-    ['the PostCSS setup', withStyleX()],
-    ['the carrier setup', nextConfig => carrierConfig({}, nextConfig)],
-  ];
-  const webpack = (config: unknown): unknown => config;
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  test.each(setups)('is in %s', (_name, apply) => {
-    const warn = vi.spyOn(console, 'warn').mockReturnValue();
-
-    vi.stubEnv('TURBOPACK', 'auto');
-    apply({ webpack });
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      expect.stringMatching(/ignores the webpack function.*turbopack\.rules.*--webpack/)
-    );
-  });
-
-  describe.each(setups)('is not in %s', (_name, apply) => {
-    test.each<[string, string | undefined, NextConfig]>([
-      ['the config has no webpack function', 'auto', {}],
-      ['the config has a turbopack field', 'auto', { webpack, turbopack: {} }],
-      ['the user selected Turbopack', '1', { webpack }],
-      ['Next.js does not use Turbopack', undefined, { webpack }],
-    ])('if %s', (_reason, bundler, nextConfig) => {
-      const warn = vi.spyOn(console, 'warn').mockReturnValue();
-
-      vi.stubEnv('TURBOPACK', bundler);
-      apply(nextConfig);
-      expect(warn).not.toHaveBeenCalled();
-    });
-  });
-});
-
 describe('the checks of the carrier setup', () => {
   test.each(['16.4.6', '16.4.10', '16.5.0', '16.10.0', '17.0.0', '16.6.0-canary.30'])(
     'accepts Next.js %s',

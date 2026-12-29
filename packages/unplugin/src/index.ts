@@ -561,8 +561,8 @@ async function injectPlaceholderIntoBundle(
     return;
   }
 
-  // Emitting a standalone stylesheet here used to look like a safety net, but
-  // placeholder mode never links it, so it only ever hid missing styles.
+  // A standalone stylesheet is no solution here. Placeholder mode never links
+  // it, so it would only hide the missing styles.
   //
   // Failing is only fair where the marker is known to have been in the build:
   // elsewhere a missing stylesheet looks the same as a build with no CSS.
@@ -853,9 +853,8 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       }
     },
 
-    // Rollup needs its own registration: the hook used to live under `vite`
-    // only, which left plain Rollup builds with no StyleX CSS at all. Webpack
-    // and Rspack map a fixed hook list and ignore this one, so their own
+    // Rollup needs its own registration, because it does not call the hooks
+    // under `vite`. Webpack and Rspack map a fixed hook list and ignore this one, so their own
     // `processAssets` injection cannot run twice.
     rollup: {
       generateBundle: placeholderGenerateBundle,
@@ -1130,8 +1129,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
             let cssFiles = [...metafileKeyByPath.keys()];
 
             // Fallback: scan outDir for CSS files. Recursive, because a name
-            // template can put the stylesheet in a sub-directory, where a flat
-            // scan used to find nothing and leave the marker in the output.
+            // template can put the stylesheet in a sub-directory.
             if (cssFiles.length === 0) {
               try {
                 const entries = await readdir(outDir, { recursive: true, withFileTypes: true });

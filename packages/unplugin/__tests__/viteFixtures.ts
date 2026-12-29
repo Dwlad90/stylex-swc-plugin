@@ -78,7 +78,7 @@ export async function settle(): Promise<void> {
  * Two quiet windows in a row say the chain has ended.
  *
  * Two is enough only because a window is longer than a step of the chain:
- * `settle` waits 200 ms and the re-arm in `src/index.ts` fires at 50 ms, so a
+ * `settle` waits 200 ms and the re-arm in `viteDevSheet.ts` fires at 50 ms, so a
  * chain still running cannot stay quiet across one window, let alone two. Move
  * either number towards the other and this needs more windows, or a longer one.
  *

@@ -472,7 +472,7 @@ Include only specific directories:
 ```ts
 StylexRsPlugin({
   rsOptions: {
-    include: ['src/**/*.tsx', 'app/**/*.tsx'],
+    include: ['src/**/*.{ts,tsx}', 'app/**/*.{ts,tsx}'],
   },
 });
 ```
@@ -590,8 +590,10 @@ style changes update through the dev server like any other module.
 With Vite, a hot update also uses the output of the plugins that run before this
 one. Thus you can edit a file that has compile-time macros.
 
-The stylesheet usually has the new rules before the browser hears of the edit. In
-these cases, the rules come when the browser asks for the module:
+After an edit, the dev server first compiles the new rules, and then it tells the
+browser about the edit. Thus the page does not show an element without its style.
+In these cases, the server gets the new rules only when the browser asks for the
+edited module, so the new style can come a moment later:
 
 - The edited file is a Vue, Svelte or Astro file.
 - A macro adds the first StyleX code of a file.

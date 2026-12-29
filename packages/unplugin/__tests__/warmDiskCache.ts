@@ -7,7 +7,10 @@ import { describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
 
-export type BuiltCssFile = { name: string; source: string };
+export interface BuiltCssFile {
+  name: string;
+  source: string;
+}
 
 export interface BuildSettings {
   /** A second build of the same fixture then starts from the disk cache. */

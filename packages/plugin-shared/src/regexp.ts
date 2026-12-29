@@ -9,8 +9,8 @@ import { types } from 'node:util';
 
 /** A regular expression as JSON. A RegExp itself becomes `{}` there, with no error. */
 export interface RegExpJson {
-  source: string;
-  flags?: string;
+  readonly source: string;
+  readonly flags?: string;
 }
 
 /** Escapes `value` so that it matches itself inside a pattern. */

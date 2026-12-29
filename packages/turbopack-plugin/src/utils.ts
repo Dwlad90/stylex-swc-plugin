@@ -9,7 +9,7 @@ import type { CompileOptions, PathPattern } from './types';
 /** Reads `include` or `exclude`, whose regular expressions can be in the JSON form. */
 function pathPatternsOf(
   name: 'include' | 'exclude',
-  patterns?: PathPattern[] | null
+  patterns?: readonly PathPattern[] | null
 ): Array<string | RegExp> | undefined {
   if (patterns == null) {
     return undefined;

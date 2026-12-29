@@ -4,16 +4,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { GENERATED_DIRECTORY } from '@stylexswc/plugin-shared/constants';
 import { writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
 
 import { hasErrorCode, readIfPresent } from './file-state';
-
-/**
- * The directory of the generated files, in the root of the project.
- *
- * It cannot be in `.next`, because Turbopack does not watch the files there.
- */
-const GENERATED_DIRECTORY = '.stylexswc';
 
 /**
  * The directory of one kind of saved state. It is in the `cache` directory, which Next.js

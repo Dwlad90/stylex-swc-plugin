@@ -21,8 +21,8 @@ export type PathPattern = string | RegExp | RegExpJson;
 
 /** The compiler options in the form that a loader gets. */
 export type LoaderCompilerOptions = Omit<Partial<StyleXOptions>, 'include' | 'exclude'> & {
-  include?: PathPattern[];
-  exclude?: PathPattern[];
+  readonly include?: readonly PathPattern[];
+  readonly exclude?: readonly PathPattern[];
 };
 
 /** What each setup gives to the loader that compiles a module. */

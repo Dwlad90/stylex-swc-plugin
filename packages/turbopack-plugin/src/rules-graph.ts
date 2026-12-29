@@ -85,11 +85,11 @@ const IMPORT_WORD = /\b(?:import|from)\b/;
 /** Compiles a module for its rules and its imports. */
 async function compile(
   { loaderOptions, importLists, whenFree }: Run,
-  context: Context,
+  loader: Context,
   source: string
 ): Promise<Compiled> {
   if (shouldProcessSource(source, compilerOptionsOf(loaderOptions))) {
-    const result = await whenFree(() => compileModule(context, loaderOptions, source));
+    const result = await whenFree(() => compileModule(loader, loaderOptions, source));
 
     // The list is absent if `include` or `exclude` skips the file.
     if (result.imports !== undefined) {
@@ -104,12 +104,12 @@ async function compile(
 
   try {
     // The module has no rules, but it can import a module that has some.
-    return { imports: importLists.importsOf(context.resourcePath, source) };
+    return { imports: importLists.importsOf(loader.resourcePath, source) };
   } catch (error) {
     // The user can skip a file because the compiler cannot read it.
-    context.emitWarning(
+    loader.emitWarning(
       new Error(
-        `StyleX could not read the imports of ${context.resourcePath}. If this file imports a module with styles, those styles can be absent from the stylesheet.\n${errorMessage(error)}`
+        `StyleX could not read the imports of ${loader.resourcePath}. If this file imports a module with styles, those styles can be absent from the stylesheet.\n${errorMessage(error)}`
       )
     );
 
@@ -120,13 +120,13 @@ async function compile(
 /** Finds the files of the imports, for the browser and for the server. */
 async function findImportedFiles(
   run: Run,
-  context: Context,
+  loader: Context,
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
   const { browser, servers } = run.resolveOptions;
-  const forBrowser = await resolveImports(context, specifiers, browser);
+  const forBrowser = await resolveImports(loader, specifiers, browser);
   const serverSpecifiers = forBrowser
-    .filter(found => canHaveServerFile(context.resourcePath, found, run))
+    .filter(found => canHaveServerFile(loader.resourcePath, found, run))
     .map(({ specifier }) => specifier);
 
   if (serverSpecifiers.length === 0) {
@@ -134,7 +134,7 @@ async function findImportedFiles(
   }
 
   const forServer = await Promise.all(
-    servers.map(options => resolveImports(context, serverSpecifiers, options))
+    servers.map(options => resolveImports(loader, serverSpecifiers, options))
   );
 
   return [...forBrowser, ...forServer.flat()];
@@ -146,7 +146,7 @@ async function findImportedFiles(
  */
 async function followImports(
   run: Run,
-  context: Context,
+  loader: Context,
   specifiers: readonly string[]
 ): Promise<Omit<VisitedModule, 'rules'>> {
   const files: string[] = [];
@@ -157,7 +157,7 @@ async function followImports(
     specifiers.filter(specifier => isFollowedByName(specifier, run))
   );
 
-  for (const { specifier, file } of await findImportedFiles(run, context, specifiers)) {
+  for (const { specifier, file } of await findImportedFiles(run, loader, specifiers)) {
     if (file !== undefined) {
       missing.delete(specifier);
     }
@@ -166,7 +166,7 @@ async function followImports(
       continue;
     }
 
-    if (isFollowed(context.resourcePath, { specifier, file }, run)) {
+    if (isFollowed(loader.resourcePath, { specifier, file }, run)) {
       files.push(
         ...(isTokenImport(specifier, compilerOptions) ? tokenFilesOf(specifier, file) : [file])
       );
@@ -183,7 +183,7 @@ async function followImports(
 
   for (const specifier of missing) {
     warnings.push(
-      `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet. Correct the import, or add the file of the module to extractionRoots.`
+      `StyleX could not find ${specifier}, which ${loader.resourcePath} imports. The styles of that module are not in the stylesheet. Correct the import, or add the file of the module to extractionRoots.`
     );
   }
 
@@ -192,8 +192,6 @@ async function followImports(
 
 /** Gets the rules of a module and the files that it imports. */
 async function visitModule(run: Run, file: string): Promise<VisitedModule> {
-  const { loader } = run;
-
   if (!INCLUDE_REGEXP.test(file)) {
     // Only a root gets here, for example `page.mdx`. The graph follows no other file.
     return {
@@ -206,17 +204,17 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
   }
 
   // Turbopack does not see the read, and must run the loader again after an edit.
-  loader.addDependency(file);
+  run.loader.addDependency(file);
   run.versions.set(file, fileStateOf(file)?.version);
 
-  const context: Context = { ...loader, context: path.dirname(file), resourcePath: file };
+  const loader: Context = { ...run.loader, context: path.dirname(file), resourcePath: file };
 
   try {
-    const { imports = [], metadata } = await compile(run, context, readFileSync(file, 'utf8'));
+    const { imports = [], metadata } = await compile(run, loader, readFileSync(file, 'utf8'));
 
     return {
       rules: metadata?.stylex ?? [],
-      ...(await followImports(run, context, imports)),
+      ...(await followImports(run, loader, imports)),
     };
   } catch (error) {
     // Turbopack names only the carrier stylesheet, whose loader stops here.

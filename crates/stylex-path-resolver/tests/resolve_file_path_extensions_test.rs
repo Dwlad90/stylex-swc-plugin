@@ -397,6 +397,23 @@ fn tries_all_aliases_before_a_markdown_file() {
   }
 }
 
+/// An import can start at the root of the project. An alias goes before it, also an alias to a
+/// Markdown file.
+#[test]
+fn tries_an_alias_before_a_path_from_the_root() {
+  let aliases: [(&str, &[&str]); 1] = [("/*", &["a/*"])];
+
+  for (files, expected) in [
+    (&["a/t.stylex.md", "t.stylex.js"][..], Some("a/t.stylex.md")),
+    (&["b/t.stylex.md", "t.stylex.js"], Some("t.stylex.js")),
+    (&["b/t.stylex.js"], None),
+  ] {
+    let resolved = resolve_in_project(files, "/t.stylex", &aliases);
+
+    assert_eq!(resolved.ok().as_deref(), expected, "{files:?}");
+  }
+}
+
 /// Babel looks for the package first. Here the alias of the user wins, as in a bundler.
 #[test]
 fn tries_an_alias_before_a_package() {

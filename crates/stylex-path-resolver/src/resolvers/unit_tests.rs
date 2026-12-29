@@ -331,6 +331,30 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
   log::set_max_level(previous_level);
 }
 
+/// With debug logging, the answer of the module resolver is written with the folder where the
+/// search started.
+#[test]
+#[serial_test::serial]
+fn resolve_file_path_of_a_package_logs_at_debug() {
+  let previous_level = enable_debug_logging();
+  let root = fixture_root("application-pnpm");
+
+  let resolved = resolve_file_path(
+    "stylex-lib-dist-main",
+    root.join("src/pages/home.js").to_str().unwrap(),
+    root.to_str().unwrap(),
+    &Aliases::default(),
+    None,
+  );
+
+  log::set_max_level(previous_level);
+
+  assert_eq!(
+    resolved.unwrap(),
+    root.join("node_modules/stylex-lib-dist-main/dist/index.jsx")
+  );
+}
+
 /// When an alias expands to a `/ROOT/` placeholder but no `root_dir` is
 /// configured, the placeholder cannot be rewritten. The literal `/ROOT/...`
 /// path does not exist on disk, so resolution falls through and ultimately

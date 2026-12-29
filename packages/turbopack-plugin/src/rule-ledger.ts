@@ -7,13 +7,13 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 
-import { fileStateOf, readIfPresent } from './file-state';
+import { fileStateOf, hasErrorCode, readIfPresent } from './file-state';
 import {
   ID_NAME,
   createGeneratedDirectory,
@@ -251,6 +251,13 @@ export function recordEntry(ledger: RuleLedger, entry: LedgerEntry): void {
   }
 }
 
+/** Without the entry, some styles would be absent with no message. */
+const unreadableEntryError = (file: string, cause?: unknown): Error =>
+  new Error(
+    `StyleX cannot read its saved file ${file}. Stop the dev server, delete the output directory of Next.js, and start again.`,
+    { cause }
+  );
+
 interface CachedEntry {
   readonly version: string;
   readonly entry: SavedEntry;
@@ -275,19 +282,21 @@ function readEntry(file: string): SavedEntry | undefined {
     return cached.entry;
   }
 
-  const text = readIfPresent(file);
+  let stored: StoredEntry | undefined;
 
-  if (text === undefined) {
-    return undefined;
+  try {
+    stored = storedEntryIn(readFileSync(file, 'utf8'));
+  } catch (error) {
+    // A different loader can remove the ledger at the same time.
+    if (hasErrorCode(error, 'ENOENT')) {
+      return undefined;
+    }
+
+    throw unreadableEntryError(file, error);
   }
 
-  const stored = storedEntryIn(text);
-
   if (stored === undefined) {
-    // Without this entry, some styles would be absent with no message.
-    throw new Error(
-      `StyleX cannot read its saved file ${file}. Stop the dev server, delete the output directory of Next.js, and start again.`
-    );
+    throw unreadableEntryError(file);
   }
 
   const entry = { ...stored, savedAt: state.changeTime };
@@ -306,7 +315,7 @@ export function readEntries(stateDir: string): SavedEntry[] {
   try {
     names = readdirSync(directory);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (hasErrorCode(error, 'ENOENT')) {
       // No module with styles is compiled yet.
       return [];
     }

@@ -26,7 +26,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 
-import { UnreadableFileError, fileStateOf, readIfPresent } from './file-state';
+import { UnreadableFileError, fileStateOf, hasErrorCode, readIfPresent } from './file-state';
 import {
   ID_NAME,
   entryNameOf,
@@ -134,7 +134,7 @@ function takeLock(lock: string): boolean {
   try {
     descriptor = openSync(lock, 'wx');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+    if (hasErrorCode(error, 'EEXIST')) {
       return false;
     }
 
@@ -167,7 +167,7 @@ function hasRunningOwner(lock: string): boolean {
     return true;
   } catch (error) {
     // A different error, such as EPERM, is for a process that exists.
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    return !hasErrorCode(error, 'ESRCH');
   }
 }
 

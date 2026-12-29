@@ -750,6 +750,18 @@ describe('a ledger from different options', () => {
   });
 });
 
+// A directory has the name of the entry, so the read fails on each system and for each user.
+test('an entry that the disk refuses to read gives an error that names it', async () => {
+  await load('a.js', styled(1));
+
+  const [name = ''] = savedEntries();
+  const entry = path.join(ledgerDirectory(), name);
+
+  rmSync(entry);
+  mkdirSync(entry);
+  await expect(makeSheet()).rejects.toThrow(new RegExp(`cannot read its saved file .*${name}`));
+});
+
 describe('the rules of the ledger', () => {
   /** Reads the rules as the loader of the carrier does, with the bytes that `bytesOf` gives. */
   const readRules = (bytesOf: (text: Buffer) => Uint8Array = text => text) =>

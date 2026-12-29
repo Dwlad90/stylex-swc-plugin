@@ -2,6 +2,13 @@
 
 import { readFileSync, statSync } from 'node:fs';
 
+/** Tells whether the system gave an error with one of these codes, such as `ENOENT`. */
+export const hasErrorCode = (error: unknown, ...codes: string[]): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  codes.some(code => code === error.code);
+
 /** The text of a file, or `undefined` if it cannot be read. */
 export function readIfPresent(file: string): string | undefined {
   try {

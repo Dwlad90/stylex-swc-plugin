@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 
 import { test as base, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import stylex from '@stylexswc/unplugin/vite';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
@@ -189,6 +190,39 @@ const test = base.extend<{
   },
 });
 
+/** Edits a color while one kind of request is slow, and records each color that the page shows. */
+async function expectNoLostColor(
+  page: Page,
+  project: DevProject,
+  { delay, html = '', slow }: { delay: number; html?: string; slow: RegExp }
+): Promise<void> {
+  // The label is red too, so only a different color loses its rule.
+  await project.edit('counter.tsx', counter(BLUE));
+  await page.goto(new URL(html, project.url).href);
+
+  const button = page.getByRole('button');
+
+  await expect(button).toHaveCSS('color', BLUE);
+  await page.route(slow, async route => {
+    await setTimeout(delay);
+    await route.continue();
+  });
+  await button.evaluate(element => {
+    const colors = new Set<string>();
+    const record = () => {
+      colors.add(getComputedStyle(element).color);
+      element.dataset.colors = Array.from(colors).join(' ');
+      requestAnimationFrame(record);
+    };
+
+    record();
+  });
+  await project.edit('counter.tsx', counter(GREEN));
+
+  await expect(button).toHaveCSS('color', GREEN);
+  await expect(button).toHaveAttribute('data-colors', `${BLUE} ${GREEN}`);
+}
+
 for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the marker'] as const) {
   test.describe(`with ${stylesheet}`, () => {
     test.use({ stylesheet });
@@ -214,33 +248,16 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
         page,
         project,
       }) => {
-        // The label is red too, so only a different color loses its rule.
-        await project.edit('counter.tsx', counter(BLUE));
-        await page.goto(project.url);
-
-        const button = page.getByRole('button');
-
-        await expect(button).toHaveCSS('color', BLUE);
-        await page.route(/\/counter\.tsx/, async route => {
-          await setTimeout(delay);
-          await route.continue();
-        });
-        await button.evaluate(element => {
-          const colors = new Set<string>();
-          const record = () => {
-            colors.add(getComputedStyle(element).color);
-            element.dataset.colors = Array.from(colors).join(' ');
-            requestAnimationFrame(record);
-          };
-
-          record();
-        });
-        await project.edit('counter.tsx', counter(GREEN));
-
-        await expect(button).toHaveCSS('color', GREEN);
-        await expect(button).toHaveAttribute('data-colors', `${BLUE} ${GREEN}`);
+        await expectNoLostColor(page, project, { slow: /\/counter\.tsx/, delay });
       });
     }
+
+    test('shows no element without its style when the stylesheet is slow', async ({
+      page,
+      project,
+    }) => {
+      await expectNoLostColor(page, project, { slow: /\/(global|stylex)\.css/, delay: 400 });
+    });
 
     test('reloads the page when a styles file gets its first component', async ({
       page,
@@ -324,6 +341,21 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
     });
   });
 }
+
+test.describe('with a link to a stylesheet with the marker', () => {
+  test.use({ stylesheet: 'a stylesheet with the marker' });
+
+  test('shows no element without its style when the stylesheet is slow', async ({
+    page,
+    project,
+  }) => {
+    await expectNoLostColor(page, project, {
+      html: 'linked-counter.html',
+      slow: /\/global\.css/,
+      delay: 400,
+    });
+  });
+});
 
 // A page asks for a stylesheet behind a `<link>` before its socket opens.
 test.describe('when only the page starts a compile', () => {

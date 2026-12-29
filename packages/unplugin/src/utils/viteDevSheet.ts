@@ -778,9 +778,17 @@ export default function createViteDevSheet({
     }
 
     const cssModules = await invalidateAndCollectCssModules(server, cssPlaceholder, cssMarkerCache);
+    const isLinked = ({ id }: ModuleNode) => id !== null && linkedStylesheets.has(id);
+    const linked = cssModules.filter(isLinked);
 
-    // The array replaces the modules that Vite updates. Undefined keeps them.
-    return cssModules.length > 0 ? [...modules, ...cssModules] : undefined;
+    // The browser starts all updates of one message at the same time. It runs an imported
+    // stylesheet together with the component, but it does not wait for a linked one. Thus a
+    // linked one has its own message, as the standalone stylesheet.
+    if (linked.length > 0) server.ws.send(stylesheetUpdate(linked.map(({ url }) => url)));
+    if (linked.length === cssModules.length) return undefined;
+
+    // The array replaces the modules that Vite updates.
+    return [...modules, ...cssModules.filter(module => !isLinked(module))];
   }
 
   return {

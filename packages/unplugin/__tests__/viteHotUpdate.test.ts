@@ -664,6 +664,32 @@ ${ACCEPT_UPDATES}`,
       }
     });
 
+    // The browser starts all updates of one message at the same time.
+    test.each([
+      ['a linked stylesheet with the marker', options, '/global.css?direct'],
+      ['a standalone stylesheet', { fileName: 'stylex.css' }, '/stylex.css'],
+    ])('sends %s before the module', async (_name, pluginOptions, stylesheet) => {
+      const hot = await startHotServer(
+        { 'main.js': styled('red', component) },
+        { options: pluginOptions, plugins: [refreshPlugin] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        await hot.get('/global.css');
+        await hot.edit('main.js', styled('blue', component));
+        await hot.quiet();
+
+        const [first = [], second = []] = hot.sent.map(payload => updatedPathsIn([payload]));
+
+        expect(first).toContain(stylesheet);
+        expect(second).toContain('/main.js');
+        expect(second).not.toContain(stylesheet);
+      } finally {
+        await hot.close();
+      }
+    });
+
     test('gives the compile error to the browser and recovers after the next good edit', async () => {
       const logged: string[] = [];
       const error = vi.spyOn(console, 'error').mockImplementation((message: unknown) => {

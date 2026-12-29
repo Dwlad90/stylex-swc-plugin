@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import {
   COMPILER_EXTENSIONS,
+  COMPILER_FALLBACK_OPTIONS,
   COMPILER_RESOLVE_OPTIONS,
   resolveTokenImports,
   tokenFilesOf,
@@ -16,24 +17,38 @@ const RESOLVER_SOURCE = path.join(
   '../../../crates/stylex-path-resolver/src/resolvers/mod.rs'
 );
 
+/** The fields and the conditions that a resolver of the compiler has in the source. */
+function resolverOptions(name: string): { fields: string[]; conditions: string[] } {
+  const [, options = ''] =
+    new RegExp(`static ${name}\\b.*?ResolveOptions \\{(.*?)\\n {2}\\}\\)`, 's').exec(
+      readFileSync(RESOLVER_SOURCE, 'utf8')
+    ) ?? [];
+  const [, conditions = ''] = /condition_names\(&\[(.*?)\]\)/s.exec(options) ?? [];
+
+  return {
+    fields: Array.from(options.matchAll(/^ {4}([\w.]+)/gm), ([, field = '']) => field),
+    conditions: Array.from(conditions.matchAll(/"([\w-]+)"/g), ([, condition = '']) => condition),
+  };
+}
+
 // The compiler does not export its options, so the copy in this package is checked with the
 // source. If they differ, the sheet and the code can use different token files.
 test('the search for a token file has the options of the compiler', () => {
-  const [, options = ''] =
-    /static RESOLVER\b.*?ResolveOptions \{(.*?)\n {2}\};/s.exec(
-      readFileSync(RESOLVER_SOURCE, 'utf8')
-    ) ?? [];
-  const fields = Array.from(options.matchAll(/^ {4}(\w+):/gm), ([, name]) => name);
-  const [, conditions = ''] = /condition_names: vec!\[(.*?)\]/s.exec(options) ?? [];
-
   // A field that is not here has its default: `main` only, and no `browser` map.
-  expect(fields).toEqual(['extensions', 'condition_names', 'symlinks']);
-  // `default` always matches in Turbopack.
-  expect(Array.from(conditions.matchAll(/"(\w+)"/g), ([, name]) => name)).toEqual([
-    ...(COMPILER_RESOLVE_OPTIONS?.conditionNames ?? []),
-    'default',
-  ]);
+  expect(resolverOptions('RESOLVER')).toEqual({
+    fields: ['extensions', 'condition_names', 'symlinks', '..Default'],
+    // `default` always matches in Turbopack.
+    conditions: [...(COMPILER_RESOLVE_OPTIONS?.conditionNames ?? []), 'default'],
+  });
   expect(COMPILER_RESOLVE_OPTIONS).toMatchObject({ mainFields: ['main'], aliasFields: [] });
+});
+
+test('the second search for a token file has the options of the compiler', () => {
+  expect(resolverOptions('FALLBACK_RESOLVER')).toEqual({
+    fields: ['condition_names', '..RESOLVER.options'],
+    conditions: [...(COMPILER_FALLBACK_OPTIONS?.conditionNames ?? []), 'default'],
+  });
+  expect(COMPILER_FALLBACK_OPTIONS).toMatchObject({ mainFields: ['main'], aliasFields: [] });
 });
 
 test('the extensions of a token file are the ones of the compiler, in the same order', () => {
@@ -105,6 +120,22 @@ describe('the token files of an import', () => {
     const file = path.join(directory, 't.stylex.ts');
 
     expect(tokenFilesOf('./t.stylex', file)).toEqual([file]);
+  });
+
+  test('is the one of the second search only if the first search finds none', async () => {
+    const loader = {
+      context: directory,
+      getResolve: (options: typeof COMPILER_RESOLVE_OPTIONS) => (_: string, specifier: string) =>
+        options === COMPILER_FALLBACK_OPTIONS || specifier === 'both/t.stylex'
+          ? Promise.resolve(`/${options?.conditionNames?.[0]}/${specifier}.js`)
+          : Promise.reject(new Error('Not found')),
+    };
+
+    // The order of the imports stays.
+    expect(await resolveTokenImports(loader, ['old/t.stylex', 'both/t.stylex'])).toEqual([
+      { specifier: 'old/t.stylex', file: '/import/old/t.stylex.js' },
+      { specifier: 'both/t.stylex', file: '/node/both/t.stylex.js' },
+    ]);
   });
 
   test('is absent if Turbopack finds none', async () => {

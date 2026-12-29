@@ -99,19 +99,33 @@ function stylexOf(metadata: object | undefined): unknown {
   return metadata && 'stylex' in metadata ? metadata.stylex : undefined;
 }
 
-/** The rules that each compiler gives for a style with an imported variable. */
-function rulesOf(
+/** A module that has a style with an imported variable, and the options to compile it. */
+function moduleWith(
   importPath: string,
-  { aliases, source = 'page.js', resolution = { type: 'commonJS', rootDir: root } }: Setup = {}
-): { ours: unknown; babel: unknown } {
-  const filename = path.resolve(root, source);
-  const code = [
-    "import * as stylex from '@stylexjs/stylex';",
-    `import { colors } from '${importPath}';`,
-    'export const styles = stylex.create({ root: { color: colors.primary } });',
-  ].join('\n');
-  const options = { dev: false, aliases, unstable_moduleResolution: resolution };
-  const reference = withPosixRelativePaths(() =>
+  { aliases, source = 'page.js', resolution = { type: 'commonJS', rootDir: root } }: Setup
+) {
+  return {
+    filename: path.resolve(root, source),
+    code: [
+      "import * as stylex from '@stylexjs/stylex';",
+      `import { colors } from '${importPath}';`,
+      'export const styles = stylex.create({ root: { color: colors.primary } });',
+    ].join('\n'),
+    options: { dev: false, aliases, unstable_moduleResolution: resolution },
+  };
+}
+
+/** The rules that this compiler gives. */
+function ourRulesOf(importPath: string, setup: Setup = {}): unknown {
+  const { filename, code, options } = moduleWith(importPath, setup);
+
+  return transform(filename, code, options).metadata.stylex;
+}
+
+/** The rules that Babel gives. It throws if it does not find the file. */
+function babelRulesOf(importPath: string, setup: Setup = {}): unknown {
+  const { filename, code, options } = moduleWith(importPath, setup);
+  const result = withPosixRelativePaths(() =>
     babel.transformSync(code, {
       filename,
       babelrc: false,
@@ -120,14 +134,16 @@ function rulesOf(
     })
   );
 
-  return {
-    ours: transform(filename, code, options).metadata.stylex,
-    babel: stylexOf(reference?.metadata),
-  };
+  return stylexOf(result?.metadata);
 }
 
+const rulesOf = (importPath: string, setup?: Setup) => ({
+  ours: ourRulesOf(importPath, setup),
+  babel: babelRulesOf(importPath, setup),
+});
+
 /** The rules for an import that names its file, with no alias and no choice. */
-const rulesOfFile = (file: string): unknown => rulesOf(`./${file}`).babel;
+const rulesOfFile = (file: string): unknown => babelRulesOf(`./${file}`);
 
 describe('an import that matches more than one alias', () => {
   const short = ['@/*', 'b/*'] as const;
@@ -205,6 +221,90 @@ describe('an alias to a relative path or to a package', () => {
 
     expect(ours).toEqual(reference);
     expect(ours).toEqual(rulesOfFile(file));
+  });
+});
+
+describe('a package with conditions in its exports', () => {
+  const files = ['a.stylex.js', 'b.stylex.js'];
+
+  test.each([
+    { first: 'require', second: 'import' },
+    { first: 'development', second: 'import' },
+    { first: 'production', second: 'import' },
+    { first: 'require', second: 'node' },
+    { first: 'browser', second: 'default' },
+  ])('ignores $first and takes $second', ({ first, second }) => {
+    const name = `skips-${first}-${second}`;
+
+    writePackage(
+      name,
+      { './t.stylex': { [first]: './a.stylex.js', [second]: './b.stylex.js' } },
+      files
+    );
+
+    const { ours, babel: reference } = rulesOf(`${name}/t.stylex`);
+
+    expect(ours).toEqual(reference);
+    expect(ours).toEqual(rulesOfFile(`node_modules/${name}/b.stylex.js`));
+  });
+
+  test.each([
+    { first: 'import', second: 'node' },
+    { first: 'node', second: 'import' },
+    { first: 'default', second: 'import' },
+  ])('takes $first before $second, in the order of the package', ({ first, second }) => {
+    const name = `order-${first}-${second}`;
+
+    writePackage(
+      name,
+      { './t.stylex': { [first]: './a.stylex.js', [second]: './b.stylex.js' } },
+      files
+    );
+
+    const { ours, babel: reference } = rulesOf(`${name}/t.stylex`);
+
+    expect(ours).toEqual(reference);
+    expect(ours).toEqual(rulesOfFile(`node_modules/${name}/a.stylex.js`));
+  });
+
+  test('takes the same file through an alias', () => {
+    writePackage(
+      'aliased',
+      { './t.stylex': { require: './a.stylex.js', import: './b.stylex.js' } },
+      files
+    );
+
+    const { ours, babel: reference } = rulesOf('@/t.stylex', { aliases: { '@/*': ['aliased/*'] } });
+
+    expect(ours).toEqual(reference);
+    expect(ours).toEqual(rulesOfFile('node_modules/aliased/b.stylex.js'));
+  });
+
+  // A difference on purpose: Babel does not find the file.
+  test('still finds a file that only has the condition require', () => {
+    writePackage('only-require', { './t.stylex': { require: './a.stylex.js' } }, files);
+
+    expect(() => babelRulesOf('only-require/t.stylex')).toThrow('Could not resolve the path');
+    expect(ourRulesOf('only-require/t.stylex')).toEqual(
+      rulesOfFile('node_modules/only-require/a.stylex.js')
+    );
+  });
+
+  // The other extension is a separate name for Babel, and it gets the file of that name.
+  test('takes a file for import before one for require with a shorter name', () => {
+    writePackage(
+      'two-names',
+      {
+        './t.stylex': { require: './a.stylex.js' },
+        './t.stylex.js': { import: './b.stylex.js' },
+      },
+      files
+    );
+
+    const { ours, babel: reference } = rulesOf('two-names/t.stylex');
+
+    expect(ours).toEqual(reference);
+    expect(ours).toEqual(rulesOfFile('node_modules/two-names/b.stylex.js'));
   });
 });
 

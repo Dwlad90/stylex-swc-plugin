@@ -62,7 +62,7 @@ export function importResolveOptions(
 
 /**
  * How the compiler finds a token file: the conditions and the fields of `RESOLVER` in the
- * crate `stylex-path-resolver`. It makes the names of the variables from the path of that
+ * crate `stylex-path-resolver`. The conditions are the ones of Babel. The compiler makes the names of the variables from the path of that
  * file.
  *
  * A package can give the server and the browser different files. With the options of the
@@ -70,16 +70,22 @@ export function importResolveOptions(
  * that no code uses.
  */
 export const COMPILER_RESOLVE_OPTIONS: ResolveOptions = {
-  conditionNames: ['import', 'require', 'node', 'development', 'production'],
+  conditionNames: ['node', 'import'],
   mainFields: ['main'],
   aliasFields: [],
+};
+
+/** The second search of the compiler, `FALLBACK_RESOLVER`, if the first one finds no file. */
+export const COMPILER_FALLBACK_OPTIONS: ResolveOptions = {
+  ...COMPILER_RESOLVE_OPTIONS,
+  conditionNames: ['import', 'require', 'node', 'development', 'production'],
 };
 
 /**
  * The code extensions of a token file, in the order of the compiler: `CODE_EXTENSIONS` in
  * the same crate.
  */
-export const COMPILER_EXTENSIONS = ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'];
+export const COMPILER_EXTENSIONS = ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'] as const;
 
 type GetResolve = LoaderContext<unknown>['getResolve'];
 
@@ -181,8 +187,11 @@ export async function resolveTokenImports(
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
   const found = await resolveImports(loader, specifiers, COMPILER_RESOLVE_OPTIONS);
+  const missing = found.filter(({ file }) => file === undefined).map(({ specifier }) => specifier);
+  const fallback = await resolveImports(loader, missing, COMPILER_FALLBACK_OPTIONS);
+  const fallbackFiles = new Map(fallback.map(({ specifier, file }) => [specifier, file]));
 
-  return found.flatMap(({ specifier, file }) =>
+  return found.flatMap(({ specifier, file = fallbackFiles.get(specifier) }) =>
     file === undefined
       ? [{ specifier }]
       : tokenFilesOf(specifier, file).map(tokenFile => ({ specifier, file: tokenFile }))

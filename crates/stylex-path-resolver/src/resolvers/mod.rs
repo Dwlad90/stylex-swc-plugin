@@ -213,36 +213,41 @@ fn get_package_path_by_package_json(
   potential_package_path
 }
 
-/// Creates an oxc_resolver with the appropriate options for resolving import
-/// paths. Lazy static resolver instance - created once and reused for all
-/// resolution calls. This is thread-safe and avoids the overhead of creating a
-/// new resolver for each call.
+/// Finds the files of packages as Babel does: with the conditions `node` and `import` only.
+/// A package gives each condition its own file, and the path of the file is in the hash of
+/// each variable name.
+///
+/// It is made one time, because it keeps the files that it read.
+// JS-parity: `moduleResolve` of `import-meta-resolve`.
 static RESOLVER: Lazy<Resolver> = Lazy::new(|| {
-  let options = ResolveOptions {
+  Resolver::new(ResolveOptions {
     extensions: EXTENSIONS.iter().map(|e| e.to_string()).collect(),
-    // Condition names for package.json exports field resolution.
-    // Order matters: more specific conditions should come before general ones.
-    // Note: "types" is excluded because StyleX resolves runtime code, not type definitions.
-    // - "import": ESM imports (prioritized over CommonJS)
-    // - "require": CommonJS require
-    // - "node": Node.js environment (StyleX runs at build time in Node)
-    // - "development"/"production": Environment-specific exports
-    // - "default": Fallback condition
-    condition_names: vec![
-      "import".to_string(),
-      "require".to_string(),
-      "node".to_string(),
-      "development".to_string(),
-      "production".to_string(),
-      "default".to_string(),
-    ],
+    condition_names: condition_names(&["node", "import", "default"]),
     // Resolve symlinks to their real paths (important for pnpm)
     symlinks: true,
     ..Default::default()
-  };
-
-  Resolver::new(options)
+  })
 });
+
+/// Finds the file of a package that has none for `RESOLVER`, for example a package that
+/// names only `require`. Babel does not find such a file.
+static FALLBACK_RESOLVER: Lazy<Resolver> = Lazy::new(|| {
+  RESOLVER.clone_with_options(ResolveOptions {
+    condition_names: condition_names(&[
+      "import",
+      "require",
+      "node",
+      "development",
+      "production",
+      "default",
+    ]),
+    ..RESOLVER.options().clone()
+  })
+});
+
+fn condition_names(names: &[&str]) -> Vec<String> {
+  names.iter().map(|name| name.to_string()).collect()
+}
 
 /// Resolves a path only as it is written, as `import-meta-resolve` does. It adds no
 /// extension, because the order in which `resolve_through_aliases` adds them decides
@@ -293,26 +298,40 @@ pub fn resolve_file_path(
     return Ok(path);
   }
 
-  let mut resolve = |import_path: &str| {
-    resolve_exact_file_path(
-      import_path,
-      source_file_path,
-      root_path,
-      aliases,
-      root_dir,
-      package_json_seen,
-    )
+  let mut resolve_with = |resolver: &Resolver| {
+    let mut resolve = |import_path: &str| {
+      resolve_exact_file_path(
+        resolver,
+        import_path,
+        source_file_path,
+        root_path,
+        aliases,
+        root_dir,
+        package_json_seen,
+      )
+    };
+
+    resolve(import_path_str).or_else(|error| {
+      // The first attempt already tried each extension with such an import.
+      if import_path_str.starts_with('.') && split_code_extension(import_path_str).is_none() {
+        return Err(error);
+      }
+
+      paths_with_other_extension(import_path_str)
+        .find_map(|path| resolve(&path).ok())
+        .ok_or(error)
+    })
   };
 
-  resolve(import_path_str).or_else(|error| {
-    // The first attempt already tried each extension with such an import.
-    if import_path_str.starts_with('.') && split_code_extension(import_path_str).is_none() {
+  // The first resolver gets each extension before the second one starts, so the file that
+  // Babel finds always wins.
+  resolve_with(&RESOLVER).or_else(|error| {
+    // No resolver has a part in a relative import.
+    if import_path_str.starts_with('.') {
       return Err(error);
     }
 
-    paths_with_other_extension(import_path_str)
-      .find_map(|path| resolve(&path).ok())
-      .ok_or(error)
+    resolve_with(&FALLBACK_RESOLVER)
   })
 }
 
@@ -388,6 +407,7 @@ fn paths_with_other_extension(path: &str) -> impl Iterator<Item = String> {
 /// in-memory FS. Excluded from coverage instrumentation for that reason.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn resolve_exact_file_path(
+  resolver: &Resolver,
   import_path_str: &str,
   source_file_path: &str,
   root_path: &str,
@@ -468,11 +488,11 @@ fn resolve_exact_file_path(
       return Ok(resolved);
     }
 
-    if let Some(resolved) = try_resolve_as_module(&RESOLVER, aliased_path, source_file_dir) {
+    if let Some(resolved) = try_resolve_as_module(resolver, aliased_path, source_file_dir) {
       return Ok(resolved);
     }
 
-    if let Some(resolved) = try_resolve_as_module(&RESOLVER, aliased_path, root_path) {
+    if let Some(resolved) = try_resolve_as_module(resolver, aliased_path, root_path) {
       return Ok(resolved);
     }
   }
@@ -484,7 +504,7 @@ fn resolve_exact_file_path(
     source_file_dir.display()
   );
 
-  if let Ok(resolution) = RESOLVER.resolve(source_file_dir, import_path_str) {
+  if let Ok(resolution) = resolver.resolve(source_file_dir, import_path_str) {
     let resolved_path = resolution.full_path();
 
     debug!("oxc_resolver resolved to: {}", resolved_path.display());
@@ -495,7 +515,7 @@ fn resolve_exact_file_path(
   }
 
   // Fallback: try resolving from root path as well
-  if let Ok(resolution) = RESOLVER.resolve(root_path, import_path_str) {
+  if let Ok(resolution) = resolver.resolve(root_path, import_path_str) {
     let resolved_path = resolution.full_path();
 
     debug!(

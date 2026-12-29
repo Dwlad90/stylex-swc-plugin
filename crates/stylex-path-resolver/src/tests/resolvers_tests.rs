@@ -2078,7 +2078,7 @@ mod resolve_nested_external_imports_tests {
 
     let expected_result = format!(
       "{}/{}",
-      root_path, "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.cjs"
+      root_path, "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"
     );
 
     assert_eq!(

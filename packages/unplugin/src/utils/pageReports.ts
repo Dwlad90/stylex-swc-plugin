@@ -30,9 +30,11 @@ export interface PageReportsHost {
   readonly standalonePath: () => string | null;
   /** The newest revision of the rules. */
   readonly rulesRevision: () => number;
-  /** The revision of the rules in the last message to all pages. */
+  /** The revision of the rules that the last refresh covered. */
   readonly refreshedRevision: () => number;
-  /** Tells if a message to all pages comes soon. */
+  /** The same, or a newer revision if an edit already sent the stylesheets. */
+  readonly sentRevision: () => number;
+  /** Tells if a message with the newest rules comes soon to all pages. */
   readonly isUpdateDue: () => boolean;
   /** Tells if the server runs. A restart can leave the socket of the old one open. */
   readonly isCurrent: (server: ViteDevServer) => boolean;
@@ -66,6 +68,7 @@ export default function createPageReports({
   isUpdateDue,
   refreshedRevision,
   rulesRevision,
+  sentRevision,
   standalonePath,
   stylesheetUpdate,
 }: PageReportsHost): PageReports {
@@ -83,7 +86,7 @@ export default function createPageReports({
   // Tells if a page with an open socket has old rules, and no message to it is due. If a
   // refresh is due, the page gets that one. A second message could load the page again.
   function missedUpdate(revision: number): boolean {
-    return !isUpdateDue() && revision < refreshedRevision();
+    return !isUpdateDue() && revision < sentRevision();
   }
 
   // A page runs a marker stylesheet. If the last update came before that, the page did not
@@ -136,7 +139,7 @@ export default function createPageReports({
 
     // The Vite client can load the page again for an update. If the host keeps the HTML, the
     // page then sends the same report. Without this, each answer would start the next load.
-    page.answeredAt = refreshedRevision();
+    page.answeredAt = sentRevision();
     client.send(stylesheetUpdate(paths));
   }
 

@@ -301,6 +301,34 @@ describe('the dev stylesheet', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    // The message of the edit came too early for this page, and the refresh does not repeat it.
+    test.each(['imported', 'linked'])(
+      'sends the %s stylesheet to a page that missed the message of an edit',
+      async kind => {
+        const { id, report, reportPage, revision, send, server, sheet } = await startPage();
+        const page = sheet.notePage();
+
+        if (kind === 'linked') {
+          await server.transformRequest('/global.css?direct');
+          sheet.noteLinkedStylesheet(`${id}?direct`);
+        }
+
+        sheet.recordRules('a', rulesOf('a'));
+        await sheet.handleHotUpdate({
+          file: '/a.vue',
+          modules: [],
+          read: () => '',
+          server,
+          timestamp: Date.now(),
+        });
+
+        if (kind === 'linked') reportPage({ page, isRestored: false });
+        else report({ id, revision });
+
+        expect(send).toHaveBeenCalledTimes(1);
+      }
+    );
+
     test('sends an update to a page with old HTML only if a page links the stylesheet', async () => {
       const { addRules, id, reportPage, send, server, sheet } = await startPage();
       const oldPage = { page: sheet.notePage(), isRestored: false };

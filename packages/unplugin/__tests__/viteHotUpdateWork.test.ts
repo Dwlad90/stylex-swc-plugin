@@ -480,8 +480,9 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       const holdCompiles: Plugin = {
         name: 'hold-compiles',
         enforce: 'pre',
-        async transform(code) {
-          if (code.includes('#')) await lastEdit.promise;
+        async transform() {
+          // An editor empties a file before it writes it, so the text can have no color.
+          if (editCount > 0) await lastEdit.promise;
           return null;
         },
         handleHotUpdate() {

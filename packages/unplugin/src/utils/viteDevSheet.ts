@@ -358,8 +358,9 @@ export default function createViteDevSheet({
   let isStylesheetUnannounced = false;
   const pageReports = createPageReports({
     isCurrent: server => server === currentServer,
-    isUpdateDue: () => cssRefreshTimer !== null,
+    isUpdateDue: () => cssRefreshTimer !== null && !hasNewestEdit(),
     refreshedRevision: () => refreshedRulesRevision,
+    sentRevision: () => (hasNewestEdit() ? rulesRevision : refreshedRulesRevision),
     rulesRevision: () => rulesRevision,
     standalonePath,
     stylesheetUpdate,
@@ -500,17 +501,23 @@ export default function createViteDevSheet({
     }
   }
 
+  // Tells if the hot update hook updated the stylesheets for the newest rules. The refresh that
+  // is still due then does not send them again, so a page that missed them needs an answer.
+  function hasNewestEdit(): boolean {
+    return lastEdit?.revision === rulesRevision;
+  }
+
   // Tells if the browser got the newest stylesheet with the last edit. A second message would
   // compile and load the same stylesheet again. Vite writes the time of the edit on each module
-  // that it sends. It does not send the stylesheet if a different plugin stops the update.
+  // that it updates. It does not do this if a different plugin stops the update.
   function hasEditUpdate(server: ViteDevServer, { id, lastHMRTimestamp }: ModuleNode): boolean {
-    if (id === null || lastEdit?.revision !== rulesRevision) return false;
+    if (id === null || !hasNewestEdit()) return false;
     if (pageReports.isLinked(id)) return true;
 
     const clientGraph = server.environments?.client.moduleGraph;
     const sentAt = clientGraph ? clientGraph.getModuleById(id)?.lastHMRTimestamp : lastHMRTimestamp;
 
-    return sentAt !== undefined && sentAt >= lastEdit.timestamp;
+    return sentAt !== undefined && sentAt === lastEdit?.timestamp;
   }
 
   // The collected rules changed, so the browser needs the stylesheet again.
@@ -787,14 +794,15 @@ export default function createViteDevSheet({
 
     for (const module of cssModules) server.moduleGraph.invalidateModule(module);
 
-    lastEdit = { revision: rulesRevision, timestamp };
-
     const linked = cssModules.filter(({ id }) => pageReports.isLinked(id));
 
     // The browser starts all updates of one message at the same time. It runs an imported
     // stylesheet together with the component, but it does not wait for a linked one. Thus a
     // linked one has its own message, as the standalone stylesheet.
     if (linked.length > 0) server.ws.send(stylesheetUpdate(linked.map(({ url }) => url)));
+
+    lastEdit = { revision: rulesRevision, timestamp };
+
     if (linked.length === cssModules.length) return undefined;
 
     // The array replaces the modules that Vite updates.

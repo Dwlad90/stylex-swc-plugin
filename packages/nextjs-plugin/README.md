@@ -295,6 +295,9 @@ The way back: use the import path `@stylexswc/nextjs-plugin`, the flag
 
 ### From the PostCSS setup to the carrier setup
 
+The carrier setup is the fastest choice for Turbopack in dev, and its cold build
+takes the same time. See [the numbers](#speed-under-turbopack).
+
 1. Update Next.js to 16.4.6 or later.
 2. Do the steps of the [carrier setup](#carrier-setup). Put the import of the
    carrier stylesheet at the position that the import of your `@stylex;` file

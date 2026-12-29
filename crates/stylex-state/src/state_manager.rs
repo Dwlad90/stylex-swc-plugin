@@ -2595,16 +2595,25 @@ impl StateManager {
 
     // One metadata per rule, so a style map that holds rules yields metadata.
     let metadatas = MetaData::convert_from_injected_styles_map(style);
-    let inject_var_ident = self.setup_injection_imports();
 
-    // The keys are the same for every rule of one call, so they are read once
-    // here rather than once per metadata in the loop.
-    let keys = placement_keys(ast, fallback_ast_hash);
-    let registration = self.injection.next_registration();
+    warn_of_lost_rules(ast, fallback_ast_hash);
+
+    // Without the option, the flush drops each injection call, so none is built. The keys
+    // are the same for each rule of one call, so they are read one time.
+    let injection = self.options.runtime_injection.is_some().then(|| {
+      (
+        self.setup_injection_imports(),
+        placement_keys(ast, fallback_ast_hash),
+        self.injection.next_registration(),
+      )
+    });
 
     for metadata in metadatas {
       self.add_style(&metadata);
-      self.add_style_to_inject(&metadata, &inject_var_ident, &keys, registration);
+
+      if let Some((inject_var_ident, keys, registration)) = &injection {
+        self.add_style_to_inject(&metadata, inject_var_ident, keys, *registration);
+      }
     }
 
     // Update all references to this call expression with the new AST
@@ -3123,24 +3132,34 @@ pub fn flush_pending_insertions(
 /// or `viewTransitionClass` answered with. [`RegisteredObjects`] looks for
 /// those two and nothing else, so anything else here is not a key.
 ///
-/// Anything else, with no fallback beside it, is a producer whose rules cannot
-/// be placed, and the module is printed without them. No producer does that
-/// today -- a hoisted `create` is the one that hands over something else, and
-/// it hands the fallback over with it -- so the warning is for the producer
-/// written next, which would otherwise lose its rules in silence.
+/// Anything else gives no key of its own. A hoisted `create` is such a producer,
+/// and it hands over the fallback.
 fn placement_keys(ast: &Expr, fallback_ast_hash: Option<u128>) -> Vec<u128> {
   let mut keys = Vec::with_capacity(2);
 
-  if matches!(
-    normalize_expr(ast),
-    Expr::Object(_) | Expr::Lit(Lit::Str(_))
-  ) {
+  if is_placement_object(ast) {
     keys.push(stable_hash_unspanned(ast));
   }
 
   keys.extend(fallback_ast_hash);
 
-  if keys.is_empty() {
+  keys
+}
+
+/// Whether the placement walk can find `ast` in a statement.
+fn is_placement_object(ast: &Expr) -> bool {
+  matches!(
+    normalize_expr(ast),
+    Expr::Object(_) | Expr::Lit(Lit::Str(_))
+  )
+}
+
+/// Warns if [`placement_keys`] finds no key. The rules of the call cannot be placed, and the
+/// module is printed without them. No producer does that today, so the warning is for the
+/// producer that is written next. It does not depend on the injection option, and it needs no
+/// hash of the object.
+fn warn_of_lost_rules(ast: &Expr, fallback_ast_hash: Option<u128>) {
+  if fallback_ast_hash.is_none() && !is_placement_object(ast) {
     // The kind is read off the same expression the guard above read, so the
     // message names what was registered rather than a parenthesis around it.
     warn!(
@@ -3149,8 +3168,6 @@ fn placement_keys(ast: &Expr, fallback_ast_hash: Option<u128>) -> Vec<u128> {
       get_expr_node_kind(normalize_expr(ast))
     );
   }
-
-  keys
 }
 
 /// The injection calls one registration queued for one object.

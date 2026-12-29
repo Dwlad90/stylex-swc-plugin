@@ -84,7 +84,8 @@ stylesheet, so `autoprefixer` still works.
 Styles from `node_modules` or from a workspace package need the name of the
 package in `transpilePackages`, or in
 [`extractionPackages`](#extractionpackages) if Next.js does not have to
-transpile it.
+transpile it. The packages of the scope `@stylexjs/`, such as
+`@stylexjs/open-props`, do not need this.
 
 Make this plugin the outermost one. In this setup it returns a function, because
 Next.js gives the phase only to a function. If your config is a function too,
@@ -634,7 +635,8 @@ The options below are for the carrier setup only.
 - Description: The full names of packages whose StyleX goes into the stylesheet,
   in addition to `transpilePackages`, for example `['@my-org/design-system']`. A
   scope such as `@my-org/` gives an error. The packages that they import are not
-  included.
+  included. The packages of the scope `@stylexjs/`, such as
+  `@stylexjs/open-props`, are always included.
 
 #### `extractionRoots`
 
@@ -793,8 +795,8 @@ stylexPlugin({
 
 ### My styles from `@stylexjs/open-props` (or another library) are missing
 
-Add the package to `transpilePackages` in your Next.js config. If you set
-`include` in the PostCSS plugin, add the files of the package there too.
+Add the package to `transpilePackages` in your Next.js config. The carrier setup
+includes the packages of the scope `@stylexjs/` itself. If you set `include` in the PostCSS plugin, add the files of the package there too.
 
 ### Does this work with React Server Components?
 

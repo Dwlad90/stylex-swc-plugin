@@ -1,7 +1,7 @@
 import './app.css';
 // The carrier stylesheet, which gets the StyleX CSS. It is after `app.css`, so the
 // cascade layers of StyleX are after the layer `resets`.
-import '@stylexswc/turbopack-plugin/stylex.css';
+import '@stylexswc/nextjs-plugin/stylex.css';
 import * as stylex from '@stylexjs/stylex';
 
 import { globalTokens as $ } from '@/app/globalTokens.stylex';

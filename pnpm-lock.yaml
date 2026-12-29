@@ -1109,9 +1109,6 @@ importers:
       '@stylexswc/playwright':
         specifier: catalog:internal
         version: link:../../packages/playwright
-      '@stylexswc/turbopack-plugin':
-        specifier: catalog:internal
-        version: link:../../packages/turbopack-plugin
       '@types/node':
         specifier: catalog:types
         version: 26.6.6

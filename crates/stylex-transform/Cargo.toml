@@ -44,7 +44,6 @@ swc_core = { workspace = true, features = [
   "ecma_transforms_typescript",
   "ecma_utils",
 ] }
-swc_sourcemap.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
@@ -66,6 +65,7 @@ swc_ecma_parser = { workspace = true, features = ["verify"] }
 # dev-dependency only where a target names it, so each bench in this crate
 # writes `use swc_malloc as _;`.
 swc_malloc.workspace = true
+swc_sourcemap.workspace = true
 testing.workspace = true
 
 [[bench]]

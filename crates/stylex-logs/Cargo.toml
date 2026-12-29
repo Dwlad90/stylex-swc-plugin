@@ -14,12 +14,14 @@ doctest = false
 
 [dependencies]
 colored.workspace = true
-ctor.workspace = true
 env_logger.workspace = true
 log.workspace = true
-pretty_env_logger.workspace = true
 
 stylex_macros = { path = "../stylex-macros" }
+
+[dev-dependencies]
+ctor.workspace = true
+pretty_env_logger.workspace = true
 
 [lints]
 workspace = true

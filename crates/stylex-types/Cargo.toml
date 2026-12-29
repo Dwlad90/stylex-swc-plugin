@@ -16,13 +16,13 @@ doctest = false
 derive_more.workspace = true
 indexmap.workspace = true
 serde.workspace = true
-serde_json = { workspace = true, features = ["preserve_order"] }
 stylex_structures = { path = "../stylex-structures" }
 stylex_utils = { path = "../stylex-utils" }
 
 [dev-dependencies]
 ctor.workspace = true
 pretty_env_logger.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
 
 [lints]
 workspace = true

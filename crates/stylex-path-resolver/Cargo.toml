@@ -13,12 +13,10 @@ crate-type = ["rlib"]
 doctest = false
 
 [dependencies]
-ctor.workspace = true
 indexmap.workspace = true
 log.workspace = true
 once_cell.workspace = true
 path-clean = { workspace = true }
-pretty_env_logger.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,6 +29,8 @@ package-json = "0.5.0"
 pathdiff = { version = "0.2.3" }
 
 [dev-dependencies]
+ctor.workspace = true
+pretty_env_logger.workspace = true
 serial_test.workspace = true
 
 [lints]

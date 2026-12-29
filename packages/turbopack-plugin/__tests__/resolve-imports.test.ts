@@ -54,7 +54,7 @@ test('the second search for a token file has the options of the compiler', () =>
 test('the extensions of a token file are the ones of the compiler, in the same order', () => {
   const source = readFileSync(RESOLVER_SOURCE, 'utf8');
   const [, list = ''] = /const EXTENSIONS:[^=]*= \[(.*?)\];/s.exec(source) ?? [];
-  const [, count] = /const CODE_EXTENSIONS:.*?EXTENSIONS\.split_at\((\d+)\)/s.exec(source) ?? [];
+  const [, count] = /const CODE_EXTENSION_COUNT: usize = (\d+);/.exec(source) ?? [];
 
   expect(
     Array.from(list.matchAll(/"(\.\w+)"/g), ([, extension]) => extension).slice(0, Number(count))

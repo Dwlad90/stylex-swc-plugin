@@ -1,5 +1,5 @@
 //! Unit tests for path resolver internal helpers: `file_not_found_error`
-//! and `possible_aliased_paths`.
+//! and `alias_targets`.
 
 use std::{
   fs,
@@ -7,7 +7,7 @@ use std::{
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::resolvers::{Aliases, file_not_found_error, possible_aliased_paths, resolve_file_path};
+use crate::resolvers::{Aliases, alias_targets, file_not_found_error, resolve_file_path};
 
 fn fixture_root(name: &str) -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -34,93 +34,58 @@ fn file_not_found_error_creates_not_found() {
   assert!(err.to_string().contains("./foo/bar"));
 }
 
-/// With empty aliases map, possible_aliased_paths should return only the
-/// original path.
-#[test]
-fn possible_aliased_paths_empty_aliases() {
-  let aliases = Aliases::default();
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
+/// The targets of `import_path` with one alias.
+fn targets_with(alias: &str, target: &str, import_path: &str) -> Vec<String> {
+  alias_targets(
+    import_path,
+    &Aliases::from_iter([(alias.to_string(), vec![target.to_string()])]),
+  )
 }
 
-/// Exact alias match should add the aliased path after the original.
 #[test]
-fn possible_aliased_paths_exact_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@pkg/foo".to_string(), vec!["/abs/path/foo".to_string()]);
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths.len(), 2);
-  assert_eq!(paths[0], PathBuf::from("@pkg/foo"));
-  assert_eq!(paths[1], PathBuf::from("/abs/path/foo"));
+fn an_import_has_no_targets_without_aliases() {
+  assert!(alias_targets("@pkg/foo", &Aliases::default()).is_empty());
 }
 
-/// Wildcard alias should expand the matched portion.
 #[test]
-fn possible_aliased_paths_wildcard_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@src/*".to_string(), vec!["./src/*".to_string()]);
-  let paths = possible_aliased_paths("@src/components/Button", &aliases);
-  assert_eq!(paths.len(), 2);
-  assert_eq!(paths[0], PathBuf::from("@src/components/Button"));
-  assert_eq!(paths[1], PathBuf::from("./src/components/Button"));
-}
-
-/// The text before the `*` and the text after it can use the same characters, as in Babel.
-#[test]
-fn possible_aliased_paths_overlapping_wildcard() {
-  let aliases = Aliases::from_iter([("@/*/t.ts".to_string(), vec!["/x/*y".to_string()])]);
-
-  for (import_path, target) in [
-    ("@/t.ts", "/x/y"),
-    ("@//t.ts", "/x/y"),
-    ("@/a/t.ts", "/x/ay"),
-    ("@/é/t.ts", "/x/éy"),
+fn an_alias_gives_its_target_to_each_import_that_agrees_with_it() {
+  for (alias, target, import_path, expected) in [
+    ("@pkg/foo", "/abs/path/foo", "@pkg/foo", "/abs/path/foo"),
+    ("@/*", "/src/*", "@/button.js", "/src/button.js"),
+    ("@/*", "../../ui/*", "@/a/b.stylex", "../../ui/a/b.stylex"),
+    // The text before the star and the text after it can use the same characters.
+    ("@/*/t.ts", "/x/*y", "@/t.ts", "/x/y"),
+    ("@/*/t.ts", "/x/*y", "@//t.ts", "/x/y"),
+    ("@/*/t.ts", "/x/*y", "@/a/t.ts", "/x/ay"),
+    ("@/*/t.ts", "/x/*y", "@/é/t.ts", "/x/éy"),
+    // Only the text between the first two stars must agree with the end of the import.
+    ("@/**", "/x/*", "@/t.stylex", "/x/t.stylex"),
+    ("@/*.stylex*no", "/x/*/*", "@/t.stylex", "/x/t/t"),
+    ("***", "/x/*", "@/t.stylex", "/x/@/t.stylex"),
+    ("*", "/x/*", "", "/x/"),
   ] {
-    let paths = possible_aliased_paths(import_path, &aliases);
-
     assert_eq!(
-      paths,
-      vec![PathBuf::from(import_path), PathBuf::from(target)]
+      targets_with(alias, target, import_path),
+      [expected],
+      "{alias}"
     );
   }
 }
 
-/// Only the text between the first two stars must agree with the end of the import.
 #[test]
-fn possible_aliased_paths_with_more_than_one_star() {
-  let import_path = "@/t.stylex";
-
-  for (alias, value, target) in [
-    ("@/**", "/x/*", "/x/t.stylex"),
-    ("@/*.stylex*no", "/x/*/*", "/x/t/t"),
-    ("***", "/x/*", "/x/@/t.stylex"),
+fn an_alias_gives_nothing_to_another_import() {
+  for (alias, import_path) in [
+    ("@other/*", "@pkg/foo"),
+    ("@other/bar", "@pkg/foo"),
+    ("@pkg", "@pkg/foo"),
+    ("@/*.js", "@/foo.ts"),
+    ("", "@pkg/foo"),
   ] {
-    let aliases = Aliases::from_iter([(alias.to_string(), vec![value.to_string()])]);
-
-    assert_eq!(
-      possible_aliased_paths(import_path, &aliases),
-      vec![PathBuf::from(import_path), PathBuf::from(target)]
+    assert!(
+      targets_with(alias, "/x/*", import_path).is_empty(),
+      "{alias}"
     );
   }
-}
-
-/// Non-matching wildcard alias should return only the original path.
-#[test]
-fn possible_aliased_paths_no_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@other/*".to_string(), vec!["./other/*".to_string()]);
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
-}
-
-/// Non-matching exact alias (no wildcard) should return only the original path.
-/// Exercises the false branch of `else if alias == import_path_str`.
-#[test]
-fn possible_aliased_paths_exact_alias_no_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@other/bar".to_string(), vec!["/abs/other".to_string()]);
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
 }
 
 /// Relative imports without extension should try known JS/TS extensions.
@@ -304,21 +269,6 @@ fn resolve_file_path_resolves_relative_alias_via_module_resolver() {
   assert_eq!(resolved, root.join("src/colors.stylex.js"));
 }
 
-/// Module-resolution aliases must ignore paths that cannot be represented as
-/// UTF-8 import specifiers.
-#[cfg(unix)]
-#[test]
-fn try_resolve_as_module_returns_none_for_non_utf8_path() {
-  use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
-
-  let invalid = Path::new(OsStr::from_bytes(b"\xff"));
-
-  assert!(
-    super::try_resolve_as_module(&super::RESOLVER, invalid, &fixture_root("application-pnpm"))
-      .is_none()
-  );
-}
-
 /// No-op `log` sink whose only purpose is to let `debug!` calls fire so their
 /// (lazily-evaluated) arguments are exercised.
 ///
@@ -352,7 +302,7 @@ fn enable_debug_logging() -> log::LevelFilter {
 }
 
 /// Same successful `/ROOT/` rewrite as above, but with debug logging enabled so
-/// the `debug!("rewrote /ROOT/ aliased path …")` in `try_resolve_aliased_path`
+/// the `debug!("rewrote /ROOT/ aliased path …")` in `resolve_absolute_target`
 /// actually formats its arguments. `debug!` is lazy — its argument expressions
 /// only run when the active level admits `Debug` — so this is the path that
 /// exercises the rewritten-path log line.

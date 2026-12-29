@@ -4,8 +4,12 @@
  * files that select a way are in `setup.mjs`.
  */
 
-/** The two token modules and the root layout. They have no marker. */
-const SHARED_MODULES = 3;
+/** The root layout. Like the token files, it has no marker. */
+const LAYOUTS = 1;
+
+/** The files `tokens.stylex.ts` and `breakpoints.stylex.ts`, which each component imports. */
+export const MIN_TOKEN_FILES = 2;
+export const MAX_TOKEN_FILES = 1_000;
 
 /** One route file and the components that only this route uses. */
 const MODULES_PER_ROUTE = 101;
@@ -95,6 +99,19 @@ ${Object.entries(BREAKPOINTS)
 });
 `;
 
+/**
+ * One more token file, which only some components import. A large application has many of
+ * them, and the carrier setup reads each one again after a style edit.
+ */
+const palette = index => `import * as stylex from '@stylexjs/stylex';
+
+export const palette = stylex.defineVars({
+  main: 'hsl(${index % 360} 50% 50%)',
+});
+`;
+
+const paletteName = index => `palette-${String(index).padStart(4, '0')}`;
+
 const layout = `import './stylex.css';
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
@@ -118,7 +135,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
  * The styles of one component. All values except the marker come from short
  * lists, so many modules make the same atomic rule, as in a real application.
  */
-function styleText(marker, random) {
+function styleText(marker, random, hasPalette) {
   const color = () => `colors.color${random.below(COLORS)}`;
   const space = () => `spaces.space${random.below(SPACES)}`;
   const breakpoint = () => `[breakpoints.${random.pick(Object.keys(BREAKPOINTS))}]`;
@@ -143,7 +160,7 @@ function styleText(marker, random) {
     color: { default: ${color()}, ':focus-visible': ${color()} },
     fontSize: { default: ${random.pick([12, 14, 16])}, ${breakpoint()}: ${random.pick([18, 20, 24])} },
     fontWeight: ${random.pick([400, 500, 700])},
-    marginBlock: ${space()},
+    marginBlock: ${space()},${hasPalette ? '\n    outlineColor: palette.main,' : ''}
   },
 });
 `;
@@ -168,7 +185,13 @@ const tokenImports = from => `import { breakpoints } from '${from}/breakpoints.s
 import { colors, spaces } from '${from}/tokens.stylex';
 `;
 
-function componentText({ id, name, marker, isClient, inPackage, children }, random) {
+function componentText(
+  { id, name, marker, isClient, inPackage, children, palette, isEdited },
+  random
+) {
+  const from = inPackage ? '.' : '@speed/ui';
+  const paletteImport =
+    palette === undefined ? '' : `import { palette } from '${from}/${palette}.stylex';\n`;
   const imports = children.map(child =>
     child.inPackage
       ? `import { ${child.name} } from '@speed/ui/${child.id}';`
@@ -177,14 +200,14 @@ function componentText({ id, name, marker, isClient, inPackage, children }, rand
 
   return `${isClient ? "'use client';\n\n" : ''}import * as stylex from '@stylexjs/stylex';
 ${isClient ? "import { useState } from 'react';\n" : ''}
-${tokenImports(inPackage ? '.' : '@speed/ui')}${imports.map(line => `${line}\n`).join('')}import { text } from './${id}.text';
+${tokenImports(from)}${paletteImport}${imports.map(line => `${line}\n`).join('')}import { text } from './${id}.text';
 
-${styleText(marker, random)}
+${styleText(marker, random, palette !== undefined)}
 type Props = { readonly title?: string };
 
 export function ${name}({ title = text }: Props) {
 ${isClient ? '  const [count, setCount] = useState<number>(0);\n\n' : ''}  return (
-    <div data-marker={${marker}} {...stylex.props(styles.root)}>
+    <div data-marker={${marker}}${isEdited ? ' data-logic="0"' : ''} {...stylex.props(styles.root)}>
       ${
         isClient
           ? '<button onClick={() => setCount(count + 1)} {...stylex.props(styles.label)}>{title} {count}</button>'
@@ -252,10 +275,11 @@ function createComponents(markers, firstId, random) {
  * `routes` has the path of each route and the markers that its page shows.
  * `edited` is a client component of the first route.
  *
- * @param {{ modules: number, seed: number }} options `modules` is the exact
- *   number of modules that use StyleX.
+ * @param {{ modules: number, seed: number, tokenFiles?: number }} options `modules` is the
+ *   exact number of modules that use StyleX, and `tokenFiles` is how many of them only have
+ *   tokens.
  */
-export function createApplication({ modules, seed }) {
+export function createApplication({ modules, seed, tokenFiles = MIN_TOKEN_FILES }) {
   if (!Number.isInteger(modules) || modules < MIN_MODULES || modules > MAX_MODULES) {
     throw new Error(
       `The number of modules must be an integer from ${MIN_MODULES} to ${MAX_MODULES}. Got ${modules}.`
@@ -263,17 +287,28 @@ export function createApplication({ modules, seed }) {
   }
 
   const random = createRandom(seed);
-  const routeModules = modules - SHARED_MODULES;
+  const routeModules = modules - LAYOUTS - tokenFiles;
   const routeCount = Math.ceil(routeModules / MODULES_PER_ROUTE);
+  const palettes = range(tokenFiles - MIN_TOKEN_FILES, paletteName);
+
+  // Each route has a page, and each palette needs a component that imports it.
+  if (routeModules - routeCount < Math.max(1, palettes.length)) {
+    throw new Error(`${modules} modules are not enough for ${tokenFiles} token files.`);
+  }
+
   const files = {
     'app/app/layout.tsx': layout,
     'packages/ui/src/tokens.stylex.ts': tokens,
     'packages/ui/src/breakpoints.stylex.ts': breakpoints,
     'app/components/format.ts': format,
     'packages/ui/src/format.ts': format,
+    ...Object.fromEntries(
+      palettes.map((name, index) => [`packages/ui/src/${name}.stylex.ts`, palette(index)])
+    ),
   };
   const markers = range(routeModules, markerOf);
   let edited;
+  let componentCount = 0;
 
   const routes = range(routeCount, index => {
     // An equal share for each route, so that no route has only a page.
@@ -285,16 +320,20 @@ export function createApplication({ modules, seed }) {
     const name = `route-${String(index).padStart(3, '0')}`;
 
     files[`app/app/${name}/page.tsx`] = pageText({ marker: pageMarker, root: components[0] });
-    for (const component of components) {
-      const path = componentPath(component);
-
-      files[`${path}.tsx`] = componentText(component, random);
-      files[`${path}.text.ts`] = textModule(component.name);
-    }
-
     const last = components.at(-1);
 
     edited ??= { file: `${componentPath(last)}.tsx`, marker: last.marker };
+
+    for (const component of components) {
+      const path = componentPath(component);
+
+      // With no palette, the name is absent.
+      component.palette = palettes[componentCount % palettes.length];
+      component.isEdited = component.marker === edited.marker;
+      componentCount += 1;
+      files[`${path}.tsx`] = componentText(component, random);
+      files[`${path}.text.ts`] = textModule(component.name);
+    }
 
     return { path: `/${name}`, markers: routeMarkers };
   });
@@ -309,4 +348,15 @@ export function editModule(text, marker, newMarker) {
   }
 
   return text.replaceAll(String(marker), String(newMarker));
+}
+
+const LOGIC = /data-logic="\d+"/;
+
+/** Changes the code of the edited component, and none of its styles. */
+export function editLogic(text, number) {
+  if (!LOGIC.test(text)) {
+    throw new Error('The module does not have the attribute data-logic.');
+  }
+
+  return text.replace(LOGIC, `data-logic="${number}"`);
 }

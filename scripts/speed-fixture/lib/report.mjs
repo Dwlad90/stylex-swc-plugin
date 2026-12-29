@@ -16,10 +16,16 @@ const MEASURES = {
   firstLoadMs: { title: 'First load of a route', unit: 's', format: seconds },
   styleEditMs: { title: 'Style edit to the browser', unit: 'ms', format: milliseconds },
   unstyledMs: { title: 'New JavaScript without its CSS', unit: 'ms', format: milliseconds },
+  logicEditMs: { title: 'Edit of code to the browser', unit: 'ms', format: milliseconds },
   devMemory: { title: 'Peak memory of the dev server', unit: 'GiB', format: gibibytes },
   allRoutesEditMs: { title: 'Style edit, all routes compiled', unit: 'ms', format: milliseconds },
   allRoutesUnstyledMs: {
     title: 'New JavaScript without its CSS, all routes compiled',
+    unit: 'ms',
+    format: milliseconds,
+  },
+  allRoutesLogicEditMs: {
+    title: 'Edit of code, all routes compiled',
     unit: 'ms',
     format: milliseconds,
   },

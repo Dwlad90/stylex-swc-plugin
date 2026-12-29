@@ -21,16 +21,17 @@ pnpm exec playwright install --only-shell chromium # one time
 pnpm speed:fixture measure --next 16.5.3 --output result.json
 ```
 
-| Option         | Value                                           | Default |
-| -------------- | ----------------------------------------------- | ------- |
-| `--next`       | A version or a dist-tag. Required.              |         |
-| `--leg`        | `webpack`, `postcss` or `carrier`               | all     |
-| `--runs`       | The number of runs of each leg, 2 or more       | 5       |
-| `--modules`    | The number of StyleX modules, from 10 to 90,000 | 5000    |
-| `--seed`       | An integer from 0 to 4294967295                 | 1       |
-| `--output`     | A file that gets the values of each run, JSON   | no file |
-| `--keep`       | Keeps the temporary directory                   | off     |
-| `--allow-load` | Also accepts runs on a busy machine             | off     |
+| Option          | Value                                                    | Default |
+| --------------- | -------------------------------------------------------- | ------- |
+| `--next`        | A version or a dist-tag. Required.                       |         |
+| `--leg`         | `webpack`, `postcss` or `carrier`                        | all     |
+| `--runs`        | The number of runs of each leg, 2 or more                | 5       |
+| `--modules`     | The number of StyleX modules, from 10 to 90,000          | 5000    |
+| `--token-files` | The number of them that only have tokens, from 2 to 1000 | 2       |
+| `--seed`        | An integer from 0 to 4294967295                          | 1       |
+| `--output`      | A file that gets the values of each run, JSON            | no file |
+| `--keep`        | Keeps the temporary directory                            | off     |
+| `--allow-load`  | Also accepts runs on a busy machine                      | off     |
 
 To measure each leg on each Next.js version of the speed gate, give a directory
 for the results. A version that fails does not stop the next one. Other options
@@ -70,12 +71,16 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
 | First load                     | The request of the first route                                 | Each component of the route has its own style   |
 | Style edit                     | The write of the file                                          | The browser shows the new style, with no reload |
 | New JavaScript without its CSS | The browser runs the new JavaScript                            | The browser shows the new style                 |
+| Edit of code                   | The write of the file, with no change of a style               | The browser runs the new code                   |
 | Peak memory                    | All processes of the cold build or dev                         | The largest sum of their resident memory (`ps`) |
 
 - Each module has a rule that no other module has: an `order` with a number, the
   marker. A build fails the measurement if a marker is not in the sheet, because
   a build that loses rules is fast for the wrong reason.
-- The two edit times are the medians of 7 edits of one client component.
+- The edit times are the medians of 7 edits of one client component.
+- With `--token-files`, each more token file is in the workspace package, and
+  some components import it. The `carrier` leg reads each token file again after
+  a style edit, so this option shows the cost of many token files.
 - Each component also imports one module that does not use StyleX and has an
   import of its own, because a real application has many of them. `--modules`
   does not count these.
@@ -85,7 +90,7 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
 - "Ready" of Next.js is not the end of the start, because Next.js writes it
   before it loads the config.
 
-The two edit times and the memory of dev are measured two times: after one route
+The edit times and the memory of dev are measured two times: after one route
 is open, and again after the server compiled each route. The second time, the
 page must have the rule of each module, so the sheet of dev has its full size.
 The `webpack` leg does not do the second part, because its dev server takes too

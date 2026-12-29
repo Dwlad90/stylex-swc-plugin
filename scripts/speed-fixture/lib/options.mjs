@@ -3,7 +3,7 @@
 import { parseArgs } from 'node:util';
 
 import { selectFrom, readVersion } from '../../lib/options.mjs';
-import { MAX_MODULES, MIN_MODULES } from '../application.mjs';
+import { MAX_MODULES, MAX_TOKEN_FILES, MIN_MODULES, MIN_TOKEN_FILES } from '../application.mjs';
 import { LEGS } from '../setup.mjs';
 
 /** The size of the application in the speed gate of the feature. */
@@ -15,6 +15,7 @@ const MIN_RUNS = 2;
 const APPLICATION_OPTIONS = {
   modules: { type: 'string', default: MODULES },
   seed: { type: 'string', default: '1' },
+  'token-files': { type: 'string', default: String(MIN_TOKEN_FILES) },
 };
 
 /** The state of the random generator has 32 bits. */
@@ -28,10 +29,11 @@ function readInteger(name, text, min = 0, max = MAX_INTEGER) {
   throw new Error(`--${name} must be an integer from ${min} to ${max}. Got "${text}".`);
 }
 
-const readApplication = ({ modules, seed }) => ({
+const readApplication = ({ modules, seed, 'token-files': tokenFiles }) => ({
   // The limits of the application, so that a wrong number stops before any work.
   modules: readInteger('modules', modules, MIN_MODULES, MAX_MODULES),
   seed: readInteger('seed', seed),
+  tokenFiles: readInteger('token-files', tokenFiles, MIN_TOKEN_FILES, MAX_TOKEN_FILES),
 });
 
 const COMMANDS = {

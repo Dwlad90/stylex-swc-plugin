@@ -1095,6 +1095,35 @@ export const styles = stylex.create({
     );
   });
 
+  test('builds the CSS one time for many HTML requests in dev', async () => {
+    const transformCss = vi.fn<(css: string) => string>(css => css);
+    const root = await writeFixtureRoot('.stylex-vite-html-', linkFixtureFiles);
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: linkFixturePlugins(true, { transformCss }),
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+    const html = () => server.transformIndexHtml('/index.html', buildFixtureHtml);
+
+    try {
+      await server.transformRequest('/main.js');
+
+      const first = await html();
+
+      // The CSS is new, but the name of the stylesheet is known.
+      await writeFile(path.join(root, 'late.js'), buildFixtureSource.replace("'red'", "'blue'"));
+      await server.transformRequest('/late.js');
+
+      expect((await html()).replace('page="2"', 'page="1"')).toBe(first);
+      expect(transformCss).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  });
+
   test.each<[string, UnpluginStylexRSOptions, InlineConfig]>([
     // The server collects no rules then.
     ['without extracted CSS', { extractCSS: false }, {}],

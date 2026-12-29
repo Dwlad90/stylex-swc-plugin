@@ -251,6 +251,8 @@ async function compileEditedModules(
 
 export interface ViteDevSheetHost {
   readonly cssPlaceholder: NormalizedOptions['useCssPlaceholder'];
+  /** The plugin collects the rules. If not, an edit has no new stylesheet. */
+  readonly hasRules: boolean;
   /** The rules of all modules. The plugin reads them, and this file changes them. */
   readonly rules: StyleXRules;
   readonly bundledDevCss: Pick<BundledDevCss, 'enabled' | 'refresh'>;
@@ -284,8 +286,8 @@ export interface ViteDevSheet extends Pick<
    * the module that waits.
    */
   readonly waitForPage: (id: string) => Promise<void>;
-  /** The rules for a stylesheet, with the ones that the last edits replaced. */
-  readonly servedRules: () => StyleXRules;
+  /** All rules and the ones that the last edits replaced, or `null` if no edit replaced a rule. */
+  readonly rulesWithReplaced: () => StyleXRules | null;
   /** Keeps the rules of a module, or drops them if it has none. */
   readonly recordRules: (id: string, moduleRules: StyleXMetadata['stylex'] | undefined) => void;
   /** Notes the start of a compile. Without it, an old compile can replace newer rules. */
@@ -316,6 +318,7 @@ export interface ViteDevSheet extends Pick<
 export default function createViteDevSheet({
   bundledDevCss,
   cssPlaceholder,
+  hasRules,
   hasStyleX,
   hasValidExtension,
   isSelected,
@@ -737,7 +740,7 @@ export default function createViteDevSheet({
   }: HmrContext): Promise<ModuleNode[] | undefined> {
     // For example a stylesheet or an image, which have no StyleX code. The
     // parts of a Vue file have their own extensions in the module id.
-    if (!file.endsWith('.vue') && !hasValidExtension(file)) {
+    if (!hasRules || (!file.endsWith('.vue') && !hasValidExtension(file))) {
       return undefined;
     }
 
@@ -814,7 +817,7 @@ export default function createViteDevSheet({
     notePage: pageReports.notePage,
     noteStylesheetRules: pageReports.noteStylesheetRules,
     recordRules,
-    servedRules: () => replacedRules.addTo(rules),
+    rulesWithReplaced: () => replacedRules.addTo(rules),
     stopIfOnlyForRules(id) {
       if (compileOrder.isOnlyForRules(id)) {
         throw new Error('StyleX has the rules of this module.');

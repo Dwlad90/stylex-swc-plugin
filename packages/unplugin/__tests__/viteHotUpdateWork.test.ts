@@ -263,6 +263,26 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     });
 
+    test('compiles no edit for its rules if the CSS is not extracted', async () => {
+      const record = recordCompiles();
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        { options: { extractCSS: false }, plugins: [record] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        record.compiled.length = 0;
+        await hot.edit('main.js', styled('blue'));
+        await hot.firstMessage();
+
+        expect(record.compiled).toEqual([]);
+        expect(hot.updatedPaths()).toEqual(['/main.js']);
+      } finally {
+        await hot.close();
+      }
+    });
+
     test('drops the rules of a file that is deleted after a restart', async () => {
       const hot = await startHotServer(
         { 'main.js': styled('red'), 'card.js': styled('blue') },

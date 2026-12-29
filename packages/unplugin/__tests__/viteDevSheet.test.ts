@@ -58,6 +58,7 @@ function createSheet({ isBundled = false, hasMarker = false, onBundledRefresh = 
   return createViteDevSheet({
     bundledDevCss: { enabled: isBundled, refresh: onBundledRefresh },
     cssPlaceholder: hasMarker ? placeholder : false,
+    hasRules: true,
     hasStyleX: () => true,
     hasValidExtension: () => true,
     isSelected: () => true,

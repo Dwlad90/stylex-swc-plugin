@@ -5,8 +5,8 @@ import createReplacedRules, { KEEP_REPLACED_RULES_MS } from '../src/utils/replac
 
 const rule = (name: string, ltr = `.${name}{color:red}`): StyleXRule => [name, { ltr }, 3000];
 
-const namesIn = (rules: Record<string, StyleXRule[]>): string[] =>
-  Object.values(rules).flatMap(own => own.map(([name]) => name));
+const namesIn = (rules: Record<string, StyleXRule[]> | null): string[] =>
+  Object.values(rules ?? {}).flatMap(own => own.map(([name]) => name));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -17,10 +17,8 @@ afterEach(() => {
 });
 
 describe('the replaced rules', () => {
-  test('gives the same rules if there was no edit', () => {
-    const rules = { a: [rule('x1')] };
-
-    expect(createReplacedRules(() => {}).addTo(rules)).toBe(rules);
+  test('gives nothing if there was no edit', () => {
+    expect(createReplacedRules(() => {}).addTo({ a: [rule('x1')] })).toBeNull();
   });
 
   test('adds each old rule one time and does not change the current rules', () => {
@@ -56,6 +54,15 @@ describe('the replaced rules', () => {
     replaced.keep('a', [old]);
 
     expect(namesIn(replaced.addTo({}))).toEqual(isKept ? [old[0]] : []);
+  });
+
+  // The page can be closed, and each edit then adds rules that no browser needs.
+  test('keeps the rules that the browser has and the ones before the last edit', () => {
+    const replaced = createReplacedRules(() => {});
+
+    for (let edit = 0; edit < 1000; edit += 1) replaced.keep('a', [rule(`x${edit}`)]);
+
+    expect(namesIn(replaced.addTo({}))).toEqual(['x0', 'x999']);
   });
 
   test('keeps the old rules of all edits until their module is released', async () => {
@@ -95,7 +102,7 @@ describe('the replaced rules', () => {
 
     await vi.advanceTimersByTimeAsync(1);
 
-    expect(replaced.addTo({})).toEqual({});
+    expect(replaced.addTo({})).toBeNull();
     expect(onDrop).toHaveBeenCalledOnce();
   });
 
@@ -109,7 +116,7 @@ describe('the replaced rules', () => {
     replaced.clear();
     await vi.advanceTimersByTimeAsync(KEEP_REPLACED_RULES_MS * 2);
 
-    expect(replaced.addTo({})).toEqual({});
+    expect(replaced.addTo({})).toBeNull();
     expect(onDrop).not.toHaveBeenCalled();
   });
 });

@@ -630,6 +630,7 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   const devSheet = createViteDevSheet({
     bundledDevCss,
     cssPlaceholder: normalizedOptions.useCssPlaceholder,
+    hasRules: normalizedOptions.extractCSS,
     hasStyleX: code => hasStyleXCode(normalizedOptions, code),
     hasValidExtension: file => hasValidExtension(file, normalizedOptions.pageExtensions),
     isSelected: id => shouldTransformStyleXFile(id, normalizedOptions),
@@ -646,9 +647,10 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   // The css of the dev server, with the rules that the last edits replaced. An old rule can
   // use a constant that no file has now, so it must not stop the new rules.
   function collectDevCss(): DevCss {
-    const devCss = toDevCss(devSheet.servedRules());
+    const withReplaced = devSheet.rulesWithReplaced();
+    const devCss = withReplaced && toDevCss(withReplaced);
 
-    return devCss.isServable ? devCss : toDevCss(stylexRules);
+    return devCss?.isServable ? devCss : toDevCss(stylexRules);
   }
 
   // Only the Vite load hook can tell that the marker really is part of this
@@ -656,6 +658,18 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
   // legitimately produces no CSS, such as an SSR bundle.
   let placeholderSeen = false;
   let viteIsSsrBuild = false;
+
+  // The path of the standalone stylesheet for the rules of this moment.
+  async function stylesheetPath(): Promise<string | null> {
+    const { processedFileName } = await generateCSSAssets(
+      stylexRules,
+      normalizedOptions,
+      transformedOptions,
+      viteUserAssetsDir
+    );
+
+    return processedFileName ? ensureLeadingSlash(processedFileName) : null;
+  }
 
   // The marker stylesheet with the rules of the dev server, or with the build placeholder.
   // Gives `null` for each other module.
@@ -1035,28 +1049,18 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
         // The CSS goes into the stylesheet with the marker, so the HTML gets no link.
         if (normalizedOptions.useCssPlaceholder) return reportTags;
 
-        const { processedFileName } = await generateCSSAssets(
-          stylexRules,
-          normalizedOptions,
-          transformedOptions,
-          viteUserAssetsDir
-        );
+        // The dev server answers to one name, also if the name has a hash and the rules change.
+        // Thus only the first HTML needs the CSS for the name.
+        const linkedFileName = (isDev && cssFileName) || (await stylesheetPath());
 
-        if (!processedFileName) return reportTags;
+        if (!linkedFileName) return reportTags;
 
-        const normalizedFileName = ensureLeadingSlash(processedFileName);
-
-        if (isDev) {
-          // Deliberately the base-less path, unlike the href below. It is sent
-          // as an HMR path, which is base-less, and matched against request
-          // URLs, which still carry the base: the middleware is registered from
-          // `configureServer`, so it runs ahead of Vite's own base middleware.
-          // Hence the substring match there rather than an exact one.
-          cssFileName ||= normalizedFileName;
-        }
-
-        // A name with a hash follows the rules, but the dev server answers to the first name.
-        const linkedFileName = (isDev && cssFileName) || normalizedFileName;
+        // Deliberately the base-less path, unlike the href below. It is sent
+        // as an HMR path, which is base-less, and matched against request
+        // URLs, which still carry the base: the middleware is registered from
+        // `configureServer`, so it runs ahead of Vite's own base middleware.
+        // Hence the substring match there rather than an exact one.
+        if (isDev) cssFileName ??= linkedFileName;
 
         return [
           {

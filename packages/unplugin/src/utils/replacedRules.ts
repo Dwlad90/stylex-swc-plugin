@@ -28,20 +28,31 @@ const REPLACED_RULES_ID = '\0stylexswc:replaced-rules';
 const isSafeToKeep = ([, { ltr }]: StyleXRule): boolean =>
   !ltr.includes(':root,') && !ltr.startsWith('@property');
 
+/**
+ * The old rules of a module that the browser did not get again. The edits between these two are
+ * dropped, or the rules would grow with each edit while no page is open.
+ */
+interface WaitingRules {
+  /** The rules of the code that the browser got last. */
+  readonly inBrowser: readonly StyleXRule[];
+  /** A slow request can still bring this code to the browser. */
+  readonly beforeLastEdit: readonly StyleXRule[];
+}
+
 export interface ReplacedRules {
   /** Keeps the rules that a module had before its new ones, until `release`. */
   readonly keep: (id: string, rules: readonly StyleXRule[]) => void;
   /** Drops the replaced rules of a module after a short time. */
   readonly release: (id: string) => void;
-  /** The current rules and the replaced ones. */
-  readonly addTo: (rules: StyleXRules) => StyleXRules;
+  /** The current rules and the replaced ones, or `null` if there are no replaced ones. */
+  readonly addTo: (rules: StyleXRules) => StyleXRules | null;
   readonly clear: () => void;
 }
 
 /** `onDrop` runs each time some replaced rules are no longer kept. */
 export default function createReplacedRules(onDrop: () => void): ReplacedRules {
   // The browser does not have the new code of these modules. Keyed by module id.
-  const waiting = new Map<string, StyleXRule[]>();
+  const waiting = new Map<string, WaitingRules>();
   const released: StyleXRule[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -56,10 +67,13 @@ export default function createReplacedRules(onDrop: () => void): ReplacedRules {
       dropReleased();
     },
     keep(id, rules) {
-      const kept = new Map(waiting.get(id)?.map(rule => [rule[0], rule]));
+      const kept = rules.filter(isSafeToKeep);
 
-      for (const rule of rules.filter(isSafeToKeep)) kept.set(rule[0], rule);
-      if (kept.size > 0) waiting.set(id, Array.from(kept.values()));
+      if (kept.length === 0) return;
+
+      const { inBrowser = kept } = waiting.get(id) ?? {};
+
+      waiting.set(id, { inBrowser, beforeLastEdit: kept });
     },
     release(id) {
       const rules = waiting.get(id);
@@ -67,7 +81,7 @@ export default function createReplacedRules(onDrop: () => void): ReplacedRules {
       if (!rules) return;
 
       waiting.delete(id);
-      released.push(...rules);
+      released.push(...rules.inBrowser, ...rules.beforeLastEdit);
 
       // A page can be some fast edits behind, so each release starts the time again.
       clearTimeout(timer);
@@ -79,12 +93,14 @@ export default function createReplacedRules(onDrop: () => void): ReplacedRules {
       timer.unref();
     },
     addTo(rules) {
-      if (waiting.size === 0 && released.length === 0) return rules;
+      if (waiting.size === 0 && released.length === 0) return null;
 
       const current = new Set(Object.values(rules).flatMap(own => own.map(([name]) => name)));
-      const old = new Map(
-        [...released, ...Array.from(waiting.values()).flat()].map(rule => [rule[0], rule])
-      );
+      const kept = Array.from(waiting.values(), ({ beforeLastEdit, inBrowser }) => [
+        ...inBrowser,
+        ...beforeLastEdit,
+      ]);
+      const old = new Map([...released, ...kept.flat()].map(rule => [rule[0], rule]));
 
       return {
         ...rules,

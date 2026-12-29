@@ -7,12 +7,7 @@ use std::{
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use rustc_hash::FxHashMap;
-
-use crate::{
-  package_json::PackageJsonExtended,
-  resolvers::{Aliases, file_not_found_error, possible_aliased_paths, resolve_file_path},
-};
+use crate::resolvers::{Aliases, file_not_found_error, possible_aliased_paths, resolve_file_path};
 
 fn fixture_root(name: &str) -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -134,7 +129,6 @@ fn resolve_file_path_resolves_relative_import_without_extension() {
   let root = fixture_root("application-pnpm");
   let source_file = root.join("src/pages/home.js");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let resolved = resolve_file_path(
@@ -143,7 +137,6 @@ fn resolve_file_path_resolves_relative_import_without_extension() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -156,7 +149,6 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
   let root = fixture_root("application-pnpm");
   let source_file = root.join("src/pages/home.js");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let err = resolve_file_path(
@@ -165,7 +157,6 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -177,8 +168,6 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
 #[test]
 fn resolve_file_path_rejects_source_path_without_parent() {
   let root = fixture_root("application-pnpm");
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-
   let alias = ("stylex-*".to_string(), vec!["./no-such-file-*".to_string()]);
 
   for aliases in [Aliases::default(), Aliases::from_iter([alias])] {
@@ -188,7 +177,6 @@ fn resolve_file_path_rejects_source_path_without_parent() {
       root.to_str().unwrap(),
       &aliases,
       None,
-      &mut package_json_seen,
     )
     .unwrap_err();
 
@@ -206,7 +194,6 @@ fn resolve_file_path_falls_back_to_root_resolver() {
 
   fs::write(&source_file, "export {};").unwrap();
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let resolved = resolve_file_path(
@@ -215,7 +202,6 @@ fn resolve_file_path_falls_back_to_root_resolver() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -234,7 +220,6 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
   let root = fixture_root("application-pnpm");
   let source_file = root.join("src/pages/home.js");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let err = resolve_file_path(
@@ -243,7 +228,6 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -263,7 +247,6 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
 fn resolve_file_path_resolves_root_placeholder_alias() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -273,7 +256,6 @@ fn resolve_file_path_resolves_root_placeholder_alias() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -286,7 +268,6 @@ fn resolve_file_path_resolves_root_placeholder_alias() {
 fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["\\ROOT\\src\\*".to_string()]);
 
@@ -296,7 +277,6 @@ fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -309,7 +289,6 @@ fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
 fn resolve_file_path_resolves_relative_alias_via_module_resolver() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["../*".to_string()]);
 
@@ -319,7 +298,6 @@ fn resolve_file_path_resolves_relative_alias_via_module_resolver() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -385,7 +363,6 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
 
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -395,7 +372,6 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -411,7 +387,6 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
 fn resolve_file_path_root_placeholder_without_root_dir_is_not_found() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -421,7 +396,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_is_not_found() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -440,7 +414,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
 
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -450,7 +423,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -467,7 +439,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
 fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -477,7 +448,6 @@ fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -485,22 +455,22 @@ fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
   assert!(err.to_string().contains("@consts/does-not-exist.stylex"));
 }
 
-/// `resolve_path` must fall back to the original `processing_file` (rather
-/// than the stripped path) when `processing_file` is **outside** of
-/// `root_dir.parent().parent()` and `strip_prefix` therefore returns `Err`.
-/// This exercises the `unwrap_or_else(|| processing_file.to_path_buf())`
-/// closure in `resolve_path`; without this test the closure body is never
-/// executed (the existing should_panic tests all live inside `root_dir`,
-/// so they hit `.map(Path::to_path_buf)` instead).
+/// Windows adds a prefix to each real path, and no other path of a project has it.
 #[test]
-#[should_panic(expected = "Resolve path must be a file, but got: /tmp/")]
-fn resolve_path_panics_when_strip_prefix_fails() {
-  // root_dir.parent().parent() == "/foo", which is *not* a prefix of
-  // `/tmp/...`, so `strip_prefix` returns `Err` and the unwrap_or_else
-  // fallback fires.
-  let root_dir = std::path::Path::new("/foo/bar/baz");
-  let processing_file = std::path::Path::new("/tmp/not-a-supported.extension");
-
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let _ = crate::resolvers::resolve_path(processing_file, root_dir, &mut package_json_seen);
+fn without_verbatim_prefix_gives_the_usual_path() {
+  for (path, expected) in [
+    (r"\\?\C:\app\t.stylex.js", r"C:\app\t.stylex.js"),
+    (
+      r"\\?\UNC\server\share\t.stylex.js",
+      r"\\server\share\t.stylex.js",
+    ),
+    (r"C:\app\t.stylex.js", r"C:\app\t.stylex.js"),
+    ("/app/t.stylex.js", "/app/t.stylex.js"),
+    ("", ""),
+  ] {
+    assert_eq!(
+      super::without_verbatim_prefix(PathBuf::from(path)),
+      PathBuf::from(expected)
+    );
+  }
 }

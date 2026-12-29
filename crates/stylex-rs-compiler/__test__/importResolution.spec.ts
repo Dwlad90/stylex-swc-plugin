@@ -300,6 +300,28 @@ describe('a project with no package.json', () => {
   });
 });
 
+// A user without the permission to make a link cannot run this on Windows.
+describe.skipIf(process.platform === 'win32')('a symbolic link to a token file', () => {
+  beforeAll(() => {
+    fs.mkdirSync(path.join(root, 'linked'));
+    fs.symlinkSync(path.join(root, 'c/t.stylex.js'), path.join(root, 'linked/t.stylex.js'));
+    fs.symlinkSync(path.join(root, 'c'), path.join(root, 'linked/directory'));
+  });
+
+  test.each<{ importPath: string; aliases?: () => Aliases }>([
+    { importPath: './linked/t.stylex' },
+    { importPath: './linked/t.stylex.js' },
+    { importPath: './linked/directory/t.stylex' },
+    { importPath: '@/t.stylex', aliases: () => ({ '@/*': ['./linked/*'] }) },
+    { importPath: '@/t.stylex', aliases: () => ({ '@/*': [path.join(root, 'linked/*')] }) },
+    { importPath: '@/t.stylex', aliases: () => ({ '@/*': ['/ROOT/linked/*'] }) },
+  ])('gives the names of Babel for $importPath', ({ importPath, aliases }) => {
+    const { ours, babel: reference } = rulesOf(importPath, { aliases: aliases?.() });
+
+    expect(ours).toEqual(reference);
+  });
+});
+
 describe('a package with conditions in its exports', () => {
   const files = ['a.stylex.js', 'b.stylex.js'];
 

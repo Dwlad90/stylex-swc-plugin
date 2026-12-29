@@ -1,9 +1,6 @@
 //! `resolve_file_path` when more than one file can be the target of an import: an
 //! import that names a different code extension than the file on the disk, an import
 //! with no code extension, and an import that matches more than one alias.
-//!
-//! This is an integration test because the unit-test build of `resolve_path`
-//! panics for an absent file, and the real build does not.
 
 use std::{
   fs,
@@ -11,8 +8,7 @@ use std::{
   sync::atomic::{AtomicUsize, Ordering},
 };
 
-use rustc_hash::FxHashMap;
-use stylex_path_resolver::{package_json::PackageJsonExtended, resolvers::resolve_file_path};
+use stylex_path_resolver::resolvers::resolve_file_path;
 
 fn temp_dir() -> PathBuf {
   static COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -70,7 +66,6 @@ fn resolve_in_project(
     root.to_str().unwrap(),
     &aliases,
     Some(root.to_str().unwrap()),
-    &mut FxHashMap::<String, PackageJsonExtended>::default(),
   )
   .map(|path| {
     // The module resolver gives the real path of a file.
@@ -431,9 +426,62 @@ fn tries_a_path_from_the_root_before_the_aliases() {
       .into_iter()
       .collect(),
     None,
-    &mut FxHashMap::<String, PackageJsonExtended>::default(),
   );
 
   fs::remove_dir_all(&directory).unwrap();
   assert_eq!(resolved.unwrap(), file);
+}
+
+/// A folder can have the name of a token file.
+#[test]
+fn takes_only_a_file() {
+  for import_path in ["./t.stylex", "./t.stylex.js"] {
+    assert_eq!(
+      resolve_in_project(
+        &["t.stylex/index.js", "t.stylex.js/index.js", "t.stylex.ts"],
+        import_path,
+        &[]
+      )
+      .unwrap(),
+      "t.stylex.ts",
+      "{import_path}"
+    );
+  }
+}
+
+/// A package manager can link a token file, and a bundler loads its real path. The module
+/// that declares the variables and the module that uses them must agree.
+#[cfg(unix)]
+#[test]
+fn gives_the_real_path_of_a_linked_file() {
+  let directory = temp_dir().canonicalize().unwrap();
+  let file = directory.join("real/t.stylex.ts");
+  fs::create_dir_all(directory.join("real")).unwrap();
+  fs::write(&file, "").unwrap();
+  std::os::unix::fs::symlink(&file, directory.join("link.stylex.ts")).unwrap();
+  std::os::unix::fs::symlink(directory.join("real"), directory.join("folder")).unwrap();
+  std::os::unix::fs::symlink("absent.ts", directory.join("broken.stylex.ts")).unwrap();
+
+  let resolve = |import_path: &str| {
+    resolve_file_path(
+      import_path,
+      directory.join("page.js").to_str().unwrap(),
+      directory.to_str().unwrap(),
+      &Default::default(),
+      None,
+    )
+  };
+  let resolved = [
+    "./link.stylex",
+    "./link.stylex.js",
+    "./folder/t.stylex",
+    "./folder/../real/t.stylex",
+  ]
+  .map(|import_path| resolve(import_path).ok());
+  let broken = resolve("./broken.stylex");
+
+  fs::remove_dir_all(&directory).unwrap();
+
+  assert!(resolved.iter().all(|path| path.as_ref() == Some(&file)));
+  assert!(broken.is_err());
 }

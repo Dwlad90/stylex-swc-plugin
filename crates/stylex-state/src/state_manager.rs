@@ -2174,20 +2174,14 @@ impl StateManager {
         let no_aliases = Aliases::default();
         let aliases = self.options.aliases.as_ref().unwrap_or(&no_aliases);
 
-        let resolved_file_path = match file_path_resolver(
-          import_path,
-          source_file_path,
-          root_path,
-          aliases,
-          root_dir,
-          package_json_seen,
-        ) {
-          Ok(resolved_file_path) => resolved_file_path,
-          Err(err) => {
-            debug!("Could not resolve import path {}: {}", import_path, err);
-            return ImportPathResolution::Unresolved;
-          },
-        };
+        let resolved_file_path =
+          match file_path_resolver(import_path, source_file_path, root_path, aliases, root_dir) {
+            Ok(resolved_file_path) => resolved_file_path,
+            Err(err) => {
+              debug!("Could not resolve import path {}: {}", import_path, err);
+              return ImportPathResolution::Unresolved;
+            },
+          };
 
         debug!("Resolved import path: {}", resolved_file_path);
 
@@ -3412,7 +3406,6 @@ fn file_path_resolver(
   root_path: &str,
   aliases: &Aliases,
   root_dir: Option<&str>,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> anyhow::Result<String> {
   let resolved_path = resolve_file_path(
     relative_file_path,
@@ -3420,7 +3413,6 @@ fn file_path_resolver(
     root_path,
     aliases,
     root_dir,
-    package_json_seen,
   )?;
 
   Ok(resolved_path.display().to_string())

@@ -1,7 +1,7 @@
 use indexmap::IndexSet;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, default::Default, env, fs::read_to_string};
+use std::{default::Default, env, fs::read_to_string};
 use stylex_macros::stylex_panic;
 
 use package_json::{PackageDependencies, PackageJsonManager};
@@ -149,21 +149,6 @@ pub fn recursive_find_node_modules(
   }
 
   node_modules_paths
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub(crate) fn get_package_json_deps(
-  cwd: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> HashMap<String, String> {
-  let (package_json, _) = get_package_json(cwd, package_json_seen);
-
-  let mut package_dependencies = package_json.dependencies.unwrap_or_default();
-  let package_dev_dependencies = package_json.dev_dependencies.unwrap_or_default();
-
-  package_dependencies.extend(package_dev_dependencies);
-
-  package_dependencies
 }
 
 #[cfg(test)]

@@ -1,19 +1,12 @@
-use fancy_regex::Regex;
 use indexmap::IndexMap;
 use log::debug;
 use once_cell::sync::Lazy;
 use oxc_resolver::{ResolveOptions, Resolver};
 use path_clean::PathClean;
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxBuildHasher;
 use std::{
   fs,
   path::{Path, PathBuf},
-};
-use stylex_macros::stylex_panic;
-
-use crate::{
-  package_json::{PackageJsonExtended, get_package_json_deps},
-  utils::{contains_subpath, relative_path},
 };
 
 #[cfg(test)]
@@ -36,182 +29,6 @@ const CODE_EXTENSIONS: &[&str] = EXTENSIONS.split_at(6).0;
 /// The targets of each alias, in the order of the user. The first alias that finds a file
 /// wins.
 pub type Aliases = IndexMap<String, Vec<String>, FxBuildHasher>;
-
-pub static FILE_PATTERN: Lazy<Regex> =
-  Lazy::new(|| Regex::new(r#"\.(jsx?|tsx?|mdx?|mjs|cjs)$"#).unwrap());
-
-#[cfg(test)]
-fn resolve_path_cwd(root_dir: &Path) -> PathBuf {
-  root_dir.to_path_buf()
-}
-
-/// Production code path — `cfg(test)` is false when this crate is compiled
-/// as a dependency, so this variant is instrumented but never executed
-/// during testing.
-#[cfg(not(test))]
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn resolve_path_cwd(_root_dir: &Path) -> PathBuf {
-  "cwd".into()
-}
-
-pub fn resolve_path(
-  processing_file: &Path,
-  root_dir: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> String {
-  let is_match = processing_file
-    .to_str()
-    .and_then(|s| FILE_PATTERN.is_match(s).ok())
-    .unwrap_or(false);
-  if !is_match {
-    #[cfg(test)]
-    let processing_path = root_dir
-      .parent()
-      .and_then(|p| p.parent())
-      .and_then(|root| processing_file.strip_prefix(root).ok())
-      .map(Path::to_path_buf)
-      .unwrap_or_else(|| processing_file.to_path_buf());
-
-    #[cfg(not(test))]
-    let processing_path = processing_file.to_path_buf();
-
-    stylex_panic!(
-      r#"Resolve path must be a file, but got: {}"#,
-      processing_path.display()
-    );
-  }
-
-  let cwd = resolve_path_cwd(root_dir);
-
-  let path_by_package_json =
-    match resolve_from_package_json(processing_file, root_dir, &cwd, package_json_seen) {
-      Ok(value) => value,
-      Err(value) => return value,
-    };
-
-  let resolved_path_by_package_name = path_by_package_json.clean().display().to_string();
-
-  #[cfg(test)]
-  {
-    let cwd_resolved_path = format!("{}/{}", root_dir.display(), resolved_path_by_package_name);
-
-    assert!(
-      fs::metadata(&cwd_resolved_path).is_ok(),
-      "Path resolution failed: {}",
-      resolved_path_by_package_name
-    );
-  }
-
-  resolved_path_by_package_name
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn resolve_from_package_json(
-  processing_file: &Path,
-  root_dir: &Path,
-  cwd: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> Result<PathBuf, String> {
-  let resolved_path = match processing_file.strip_prefix(root_dir) {
-    Ok(stripped) => stripped.to_path_buf(),
-    Err(_) => {
-      let processing_file_str = processing_file.to_string_lossy();
-
-      if let Some(node_modules_index) = processing_file_str.rfind("node_modules") {
-        // NOTE: This is a workaround for the case when the file is located in the
-        // node_modules directory and pnpm is package manager
-
-        let resolved_path_from_node_modules = processing_file_str
-          .split_at(node_modules_index)
-          .1
-          .to_string();
-
-        if !resolved_path_from_node_modules.is_empty() {
-          return Err(resolved_path_from_node_modules);
-        }
-      }
-
-      let relative_package_path = relative_path(processing_file, root_dir);
-
-      get_package_path_by_package_json(cwd, &relative_package_path, package_json_seen)
-    },
-  };
-
-  Ok(resolved_path)
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn get_package_path_by_package_json(
-  cwd: &Path,
-  relative_package_path: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> PathBuf {
-  let package_dependencies = get_package_json_deps(cwd, package_json_seen);
-
-  let mut potential_package_path: PathBuf = PathBuf::default();
-
-  for name in package_dependencies.keys() {
-    let potential_path_section = name.split("/").last().unwrap_or_default();
-
-    if contains_subpath(relative_package_path, Path::new(&potential_path_section)) {
-      let relative_package_path_str = relative_package_path.display().to_string();
-
-      let potential_file_path = relative_package_path_str
-        .split(potential_path_section)
-        .last()
-        .unwrap_or_default();
-
-      if !potential_file_path.is_empty()
-        || relative_package_path_str.ends_with(format!("/{}", potential_path_section).as_str())
-      {
-        // Try multiple import specifier variations to handle exports field matching.
-        // Prefer the version with an explicit extension first, to align with typical
-        // module resolution behavior when both extension-less and
-        // extension-qualified paths exist.
-        let import_specifiers = if potential_file_path.is_empty() {
-          vec![name.to_string()]
-        } else {
-          // Try full path with extension first, then without extension
-          let path_with_ext = format!("{}{}", name, potential_file_path);
-          let path_without_ext = Path::new(&path_with_ext)
-            .with_extension("")
-            .to_string_lossy()
-            .to_string();
-          vec![path_with_ext, path_without_ext]
-        };
-
-        for import_specifier in import_specifiers {
-          if let Ok(resolution) = RESOLVER.resolve(cwd, &import_specifier) {
-            let resolved_path = resolution.full_path();
-            // Compute relative path from cwd to the resolved file
-            if let Some(relative_resolved) = pathdiff::diff_paths(&resolved_path, cwd) {
-              // Use the relative path (which may start with ../ for parent directories)
-              potential_package_path = relative_resolved;
-            } else {
-              // Fallback: Convert to node_modules-relative path
-              let resolved_str = resolved_path.to_string_lossy();
-              if let Some(node_modules_idx) = resolved_str.rfind("node_modules") {
-                potential_package_path = PathBuf::from(&resolved_str[node_modules_idx..]);
-              } else {
-                potential_package_path = resolved_path;
-              }
-            }
-            break;
-          }
-        }
-
-        if potential_package_path.as_os_str().is_empty() {
-          potential_package_path =
-            PathBuf::from(format!("node_modules/{}{}", name, potential_file_path));
-        }
-
-        break;
-      }
-    }
-  }
-
-  potential_package_path
-}
 
 /// Finds the files of packages as Babel does: with the conditions `node` and `import` only.
 /// A package gives each condition its own file, and the path of the file is in the hash of
@@ -291,48 +108,83 @@ pub fn resolve_file_path(
   root_path: &str,
   aliases: &Aliases,
   root_dir: Option<&str>,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> std::io::Result<PathBuf> {
-  if let Some(path) = resolve_through_aliases(import_path_str, source_file_path, aliases, root_dir)
-  {
-    return Ok(path);
-  }
+  let source_file_dir = Path::new(source_file_path).parent().ok_or_else(|| {
+    std::io::Error::new(
+      std::io::ErrorKind::InvalidInput,
+      format!(
+        "Source file path '{}' has no parent directory",
+        source_file_path
+      ),
+    )
+  })?;
 
-  let mut resolve_with = |resolver: &Resolver| {
-    let mut resolve = |import_path: &str| {
-      resolve_exact_file_path(
-        resolver,
-        import_path,
-        source_file_path,
-        root_path,
-        aliases,
-        root_dir,
-        package_json_seen,
-      )
-    };
-
-    resolve(import_path_str).or_else(|error| {
-      // The first attempt already tried each extension with such an import.
-      if import_path_str.starts_with('.') && split_code_extension(import_path_str).is_none() {
-        return Err(error);
-      }
-
-      paths_with_other_extension(import_path_str)
-        .find_map(|path| resolve(&path).ok())
-        .ok_or(error)
+  let resolved = if import_path_str.starts_with('.') {
+    resolve_relative_import(import_path_str, source_file_dir)
+  } else {
+    resolve_through_aliases(import_path_str, source_file_dir, aliases, root_dir).or_else(|| {
+      // The first resolver gets each extension before the second one starts, so the file
+      // that Babel finds always wins.
+      [&*RESOLVER, &*FALLBACK_RESOLVER]
+        .into_iter()
+        .find_map(|resolver| {
+          std::iter::once(import_path_str.to_string())
+            .chain(paths_with_other_extension(import_path_str))
+            .find_map(|path| {
+              resolve_exact_file_path(
+                resolver,
+                &path,
+                source_file_dir,
+                Path::new(root_path),
+                aliases,
+                root_dir,
+              )
+            })
+        })
     })
   };
 
-  // The first resolver gets each extension before the second one starts, so the file that
-  // Babel finds always wins.
-  resolve_with(&RESOLVER).or_else(|error| {
-    // No resolver has a part in a relative import.
-    if import_path_str.starts_with('.') {
-      return Err(error);
-    }
+  resolved.ok_or_else(|| file_not_found_error(import_path_str))
+}
 
-    resolve_with(&FALLBACK_RESOLVER)
-  })
+/// Finds the file of an import that starts with a dot.
+///
+/// This reads the disk each time and does not use a resolver, because a resolver keeps its
+/// answers, and a development server must see a new file.
+fn resolve_relative_import(import_path_str: &str, source_file_dir: &Path) -> Option<PathBuf> {
+  // Babel does not know the Markdown files, so they are last.
+  let markdown = EXTENSIONS[CODE_EXTENSIONS.len()..]
+    .iter()
+    .filter(|_| split_code_extension(import_path_str).is_none())
+    .map(|extension| format!("{import_path_str}{extension}"));
+
+  std::iter::once(import_path_str.to_string())
+    .chain(paths_with_other_extension(import_path_str))
+    .chain(markdown)
+    .find_map(|path| real_file(&source_file_dir.join(path).clean()))
+}
+
+/// Gives the path of a file with no symbolic link in it, or nothing if there is no such file.
+///
+/// A bundler and Babel use this path too. It is in the hash of each variable name, so the
+/// module that declares a variable and the module that uses it must have the same one.
+fn real_file(path: &Path) -> Option<PathBuf> {
+  let real_path = fs::canonicalize(path).ok().filter(|real| real.is_file())?;
+
+  Some(without_verbatim_prefix(real_path))
+}
+
+/// Removes the prefix that Windows adds to a real path. No other path of a project has it,
+/// so a comparison of the two would fail.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+  let Some(rest) = path.to_str().and_then(|path| path.strip_prefix(r"\\?\")) else {
+    return path;
+  };
+
+  match rest.strip_prefix(r"UNC\") {
+    Some(share) => PathBuf::from(format!(r"\\{share}")),
+    None => PathBuf::from(rest),
+  }
 }
 
 /// Finds the file of an import that agrees with an alias.
@@ -346,16 +198,15 @@ pub fn resolve_file_path(
 // JS-parity: `filePathResolver`.
 fn resolve_through_aliases(
   import_path_str: &str,
-  source_file_path: &str,
+  source_file_dir: &Path,
   aliases: &Aliases,
   root_dir: Option<&str>,
 ) -> Option<PathBuf> {
-  if aliases.is_empty() || import_path_str.starts_with('.') {
+  if aliases.is_empty() {
     return None;
   }
 
   let root_dir = root_dir.map(Path::new);
-  let source_file_dir = Path::new(source_file_path).parent()?;
   // The first path is the import itself. It can name a file only if it is absolute.
   let first_path = usize::from(!import_path_str.starts_with('/'));
 
@@ -409,59 +260,12 @@ fn paths_with_other_extension(path: &str) -> impl Iterator<Item = String> {
 fn resolve_exact_file_path(
   resolver: &Resolver,
   import_path_str: &str,
-  source_file_path: &str,
-  root_path: &str,
+  source_file_dir: &Path,
+  root_path: &Path,
   aliases: &Aliases,
   root_dir: Option<&str>,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> std::io::Result<PathBuf> {
+) -> Option<PathBuf> {
   let root_dir = root_dir.map(Path::new);
-  let source_file_dir = Path::new(source_file_path).parent().ok_or_else(|| {
-    std::io::Error::new(
-      std::io::ErrorKind::InvalidInput,
-      format!(
-        "Source file path '{}' has no parent directory",
-        source_file_path
-      ),
-    )
-  })?;
-  let root_path = Path::new(root_path);
-
-  // Handle relative imports
-  if import_path_str.starts_with('.') {
-    if FILE_PATTERN.is_match(import_path_str).unwrap_or(false) {
-      let resolved = PathBuf::from(resolve_path(
-        &source_file_dir.join(import_path_str),
-        root_path,
-        package_json_seen,
-      ));
-      let full_path = root_path.join(&resolved).clean();
-      if fs::metadata(&full_path).is_ok() {
-        return Ok(full_path);
-      }
-    } else {
-      for ext in EXTENSIONS.iter() {
-        let import_path_str_with_ext = format!("{}{}", import_path_str, ext);
-        let candidate_file_path = source_file_dir.join(&import_path_str_with_ext);
-
-        if fs::metadata(&candidate_file_path).is_err() {
-          continue;
-        }
-
-        let resolved = PathBuf::from(resolve_path(
-          &candidate_file_path,
-          root_path,
-          package_json_seen,
-        ));
-        let full_path = root_path.join(&resolved).clean();
-        if fs::metadata(&full_path).is_ok() {
-          return Ok(full_path);
-        }
-      }
-    }
-
-    return Err(file_not_found_error(import_path_str));
-  }
 
   // Handle absolute imports (starting with /)
   if import_path_str.starts_with('/') {
@@ -470,14 +274,14 @@ fn resolve_exact_file_path(
     // First try aliased paths
     for aliased_path in possible_aliased_paths(import_path_str, aliases) {
       if let Some(resolved) = try_resolve_aliased_path(&aliased_path, root_dir) {
-        return Ok(resolved);
+        return Some(resolved);
       }
     }
 
     // Then try root path
     let root_based_path = root_path.join(path_without_slash);
     if let Some(resolved) = try_resolve_with_extensions(&root_based_path) {
-      return Ok(resolved);
+      return Some(resolved);
     }
   }
 
@@ -485,15 +289,15 @@ fn resolve_exact_file_path(
   let aliased_paths = possible_aliased_paths(import_path_str, aliases);
   for aliased_path in aliased_paths.iter().skip(1) {
     if let Some(resolved) = try_resolve_aliased_path(aliased_path, root_dir) {
-      return Ok(resolved);
+      return Some(resolved);
     }
 
     if let Some(resolved) = try_resolve_as_module(resolver, aliased_path, source_file_dir) {
-      return Ok(resolved);
+      return Some(resolved);
     }
 
     if let Some(resolved) = try_resolve_as_module(resolver, aliased_path, root_path) {
-      return Ok(resolved);
+      return Some(resolved);
     }
   }
 
@@ -511,7 +315,7 @@ fn resolve_exact_file_path(
 
     // Try to convert to pnpm path if applicable
     let pnpm_path = try_resolve_pnpm_path(&resolved_path);
-    return Ok(pnpm_path.clean());
+    return Some(pnpm_path.clean());
   }
 
   // Fallback: try resolving from root path as well
@@ -524,10 +328,10 @@ fn resolve_exact_file_path(
     );
     // Try to convert to pnpm path if applicable
     let pnpm_path = try_resolve_pnpm_path(&resolved_path);
-    return Ok(pnpm_path.clean());
+    return Some(pnpm_path.clean());
   }
 
-  Err(file_not_found_error(import_path_str))
+  None
 }
 
 /// Tries to find the corresponding pnpm path for a resolved node_modules path.

@@ -591,9 +591,8 @@ fn a_number_through_an_unreadable_element_keeps_its_own_refusal() {
   );
 }
 
-/// The answer arrives before the join allocates. Measured, the reported array
-/// took 10.2 seconds and a hundred and eighty megabytes through the number bridge
-/// before this change, and 104 milliseconds after it.
+/// The answer arrives before the join allocates. A join of this array takes about
+/// 180 megabytes.
 #[test]
 fn the_number_arrives_before_the_join_allocates() {
   let source = module(&reported_array(), "width: +a,");

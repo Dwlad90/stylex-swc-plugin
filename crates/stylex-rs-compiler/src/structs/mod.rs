@@ -146,7 +146,7 @@ pub struct StyleXTransformResult {
   pub map: Option<String>,
   /// The specifiers of the modules that the source imports after the type
   /// strip, in source order and without duplicates: each static import, each
-  /// re-export, and each dynamic import with a literal specifier.
+  /// re-export, and each dynamic import or `require` call with a literal specifier.
   pub imports: Vec<String>,
 }
 

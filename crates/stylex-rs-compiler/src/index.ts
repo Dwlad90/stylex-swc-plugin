@@ -433,7 +433,8 @@ export function transform(
 
 /**
  * Lists the modules that `source` imports: each static import, each re-export, and each
- * dynamic import with a literal specifier. An import of a type is not in the list.
+ * dynamic import or `require` call with a literal specifier. An import of a type is not in
+ * the list.
  *
  * For a module that does not use StyleX, this is the `imports` field of `transform`, for less
  * work: there is no StyleX transform and no output code. A syntax error throws the same error

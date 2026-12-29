@@ -411,7 +411,7 @@ pub fn transform(
         }
 
         let program = strip_types(program, &file_path, unresolved_mark, top_level_mark);
-        let imports = collect_imports(&program);
+        let imports = collect_imports(&program, unresolved_mark);
 
         let mut program = program
           .apply(&mut visit_mut_pass(&mut stylex))
@@ -494,7 +494,12 @@ fn read_imports(path: &Path, source: String) -> Result<Vec<String>> {
   let program = parse_module(&file, path, None)?;
 
   Ok(GLOBALS.set(&Globals::default(), || {
-    collect_imports(&strip_types(program, path, Mark::new(), Mark::new()))
+    let unresolved_mark = Mark::new();
+
+    collect_imports(
+      &strip_types(program, path, unresolved_mark, Mark::new()),
+      unresolved_mark,
+    )
   }))
 }
 

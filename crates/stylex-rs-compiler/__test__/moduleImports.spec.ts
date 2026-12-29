@@ -42,7 +42,9 @@ const SHAPES: Array<[name: string, source: string, expected: string[]]> = [
     "import { A } from './a'; @A(() => import('./b')) export class B { @A c; d(@A e) {} }",
     ['./a', './b'],
   ],
-  ['a `require` call', "const a = require('./a'); import('./b');", ['./b']],
+  ['a `require` call', "const a = require('./a'); import('./b');", ['./a', './b']],
+  ['a local `require`', "use(function (require) { require('./a'); });", []],
+  ['a condition', "import(dark ? './dark' : './light');", ['./dark', './light']],
   ['Windows line ends and a shebang', "#!/usr/bin/env node\r\nimport './a';\r\n", ['./a']],
 ];
 

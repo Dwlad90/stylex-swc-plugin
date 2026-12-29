@@ -126,13 +126,14 @@ Transforming the example above with source maps enabled
 ```
 
 `imports` has the specifier of each static import, each re-export, and each
-dynamic import with a literal specifier. The list is in source order and has no
-duplicates. It does not have:
+dynamic import or `require` call with a literal specifier. For
+`import(dark ? './dark' : './light')`, it has the two. The list is in source
+order and has no duplicates. It does not have:
 
 - a type-only import
 - in a TypeScript file, an import that no value uses
 - a dynamic import with a computed specifier
-- a `require` call, which includes `import a = require('./a')`
+- a call of a `require` that the module declares itself
 - an import that the StyleX transform adds
 
 When `swcPlugins` is set, the list describes the output of the plugins. The field

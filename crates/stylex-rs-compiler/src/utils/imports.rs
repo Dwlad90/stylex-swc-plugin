@@ -1,8 +1,11 @@
 use stylex_utils::collections::FxIndexSet;
 use swc_core::{
   atoms::Wtf8Atom,
+  common::{Mark, SyntaxContext},
   ecma::{
-    ast::{CallExpr, Callee, ExportAll, Expr, ImportDecl, Lit, NamedExport, Program, Str},
+    ast::{
+      BinaryOp, CallExpr, Callee, ExportAll, Expr, ImportDecl, Lit, NamedExport, Program, Str,
+    },
     utils::stack_size::maybe_grow_default,
     visit::{Visit, VisitWith},
   },
@@ -15,12 +18,18 @@ use swc_core::{
 /// strip, the module still has type-only imports. After the StyleX transform,
 /// the module can have an import that the source does not have.
 ///
-/// The list has each static import, each re-export, and each dynamic import
-/// with a literal specifier. It does not have a `require` call. The strip
-/// changes `import a = require('./a')` to such a call, so that form is not in
-/// the list.
-pub(crate) fn collect_imports(program: &Program) -> Vec<String> {
-  let mut collector = ImportCollector::default();
+/// The list has each static import, each re-export, and each dynamic import or
+/// `require` call with a literal specifier. If a condition selects the
+/// specifier, the list has each literal that it can select.
+///
+/// `unresolved_mark` is the mark that the resolver gave to a name with no
+/// declaration in the module. A module in a bundled file has a `require` of its
+/// own, whose specifiers name no file.
+pub(crate) fn collect_imports(program: &Program, unresolved_mark: Mark) -> Vec<String> {
+  let mut collector = ImportCollector {
+    specifiers: FxIndexSet::default(),
+    unresolved: SyntaxContext::empty().apply_mark(unresolved_mark),
+  };
   program.visit_with(&mut collector);
 
   collector
@@ -32,15 +41,61 @@ pub(crate) fn collect_imports(program: &Program) -> Vec<String> {
     .collect()
 }
 
-/// Holds atoms and not strings, so that a repeated specifier costs no copy.
-#[derive(Default)]
 struct ImportCollector {
+  /// Atoms and not strings, so that a repeated specifier costs no copy.
   specifiers: FxIndexSet<Wtf8Atom>,
+  /// The context of a name with no declaration in the module.
+  unresolved: SyntaxContext,
 }
 
 impl ImportCollector {
   fn add(&mut self, specifier: &Str) {
     self.specifiers.insert(specifier.value.clone());
+  }
+
+  /// Tells whether the call loads the module that its first argument names.
+  fn is_import(&self, call: &CallExpr) -> bool {
+    match &call.callee {
+      Callee::Import(_) => true,
+      Callee::Expr(callee) => matches!(
+        &**callee,
+        Expr::Ident(name) if name.sym == "require" && name.ctxt == self.unresolved
+      ),
+      Callee::Super(_) => false,
+    }
+  }
+
+  /// Adds each literal that the expression can give. Only the running module
+  /// knows a different value, so it is not added.
+  fn add_literals(&mut self, specifier: &Expr) {
+    match specifier {
+      Expr::Lit(Lit::Str(specifier)) => self.add(specifier),
+      Expr::Tpl(template) if template.exprs.is_empty() => {
+        self.specifiers.extend(
+          template
+            .quasis
+            .iter()
+            .filter_map(|text| text.cooked.clone()),
+        );
+      },
+      Expr::Paren(paren) => self.add_literals(&paren.expr),
+      Expr::Cond(condition) => maybe_grow_default(|| {
+        self.add_literals(&condition.cons);
+        self.add_literals(&condition.alt);
+      }),
+      Expr::Bin(operation)
+        if matches!(
+          operation.op,
+          BinaryOp::LogicalOr | BinaryOp::LogicalAnd | BinaryOp::NullishCoalescing
+        ) =>
+      {
+        maybe_grow_default(|| {
+          self.add_literals(&operation.left);
+          self.add_literals(&operation.right);
+        });
+      },
+      _ => {},
+    }
   }
 }
 
@@ -65,26 +120,15 @@ impl Visit for ImportCollector {
   }
 
   fn visit_call_expr(&mut self, call: &CallExpr) {
-    // Only the running module knows a computed specifier, so it is not added.
-    if matches!(call.callee, Callee::Import(_))
+    if self.is_import(call)
       && let Some(specifier) = call.args.first()
-      && let Some(specifier) = literal_specifier(&specifier.expr)
+      && specifier.spread.is_none()
     {
-      self.specifiers.insert(specifier);
+      self.add_literals(&specifier.expr);
     }
 
     // An argument can hold an import of its own.
     call.visit_children_with(self);
-  }
-}
-
-/// The text of a specifier that is a string, or a template with no expression.
-fn literal_specifier(specifier: &Expr) -> Option<Wtf8Atom> {
-  match specifier {
-    Expr::Lit(Lit::Str(specifier)) => Some(specifier.value.clone()),
-    Expr::Tpl(template) if template.exprs.is_empty() => template.quasis.first()?.cooked.clone(),
-    Expr::Paren(paren) => literal_specifier(&paren.expr),
-    _ => None,
   }
 }
 

@@ -270,6 +270,15 @@ describe('turbopack rules that the user already wrote', () => {
     ['one rule with a condition', { condition: 'browser', loaders: ['a'] }],
     ['a list of conditions', [{ condition: 'browser', loaders: ['a'] }, { condition: 'node' }]],
     ['a list with short forms', ['a', { loader: 'b' }, { loaders: ['c'] }]],
+    [
+      'a list that mixes the forms and the conditions',
+      [
+        { condition: 'browser', loaders: ['a'] },
+        'b',
+        { loader: 'c', options: { flag: true } },
+        { condition: { path: '*.ts' }, loaders: ['d'] },
+      ],
+    ],
     ['an empty list', []],
     // Next.js 15 accepts this value, but its present type does not have it.
     ['the value false', JSON.parse('false')],
@@ -607,6 +616,12 @@ describe('loader options that JSON cannot hold', () => {
       );
     });
 
+    test.each([NaN, Infinity, -Infinity])('stops the config for the number %d too', size => {
+      expect(() =>
+        withStyleX({ rsOptions: { env: { sizes: [size] } }, cssExtraction: 'carrier' })
+      ).toThrow(`rsOptions.env.sizes.0 is ${size},`);
+    });
+
     test('is found next to a circular value', () => {
       const env: Record<string, unknown> = { last: () => '' };
 
@@ -646,6 +661,25 @@ describe('loader options that JSON cannot hold', () => {
         rsOptions: { dev: true, env: { size: 4 } },
         stylexImports: ['stylex'],
       });
+    });
+
+    // The error alone would not tell the user about the function.
+    test('gives the warning before the error for a circular value', () => {
+      const env: Record<string, unknown> = { last: () => '' };
+
+      env.self = env;
+
+      expect(() => buildRules({}, { rsOptions: { env } })).toThrow(/cannot be written as JSON/);
+      expect(warn.mock.calls).toEqual([[expect.stringContaining('rsOptions.env.last')]]);
+    });
+
+    // JSON writes `null` in the place of these numbers.
+    test('names a number that is not finite', () => {
+      buildRules({}, { rsOptions: { env: { most: Infinity, sizes: [1, NaN], zero: 0 } } });
+
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining(': rsOptions.env.most, rsOptions.env.sizes.1.')],
+      ]);
     });
 
     test('names a function in a list', () => {

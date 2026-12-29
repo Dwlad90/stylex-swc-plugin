@@ -5,6 +5,7 @@ import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
 import { selectionPattern, withStylexImports } from '@stylexswc/plugin-shared/module-selection';
 import { escapeRegExp, writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
 import type { StyleXOptions } from '@stylexswc/rs-compiler';
+import type { StyleXTurbopackLoaderOptions } from '@stylexswc/turbopack-plugin/loader';
 import {
   PHASE_DEVELOPMENT_SERVER,
   PHASE_INFO,
@@ -21,9 +22,9 @@ import type {
 import { checkStylesAfterCompile } from './missing-styles';
 import {
   assertCarrierSetup,
-  assertNoFunctions,
+  assertNoLostValues,
   assertOneOf,
-  warnAboutFunctions,
+  warnAboutLostValues,
   warnAboutUnusedOptions,
   warnAboutWebpackFunction,
 } from './option-checks';
@@ -128,7 +129,7 @@ const withPostcssSetup =
       rsOptions,
       stylexImports,
       swcPluginHashes,
-    });
+    } satisfies StyleXTurbopackLoaderOptions);
 
     return {
       ...nextConfig,
@@ -269,13 +270,13 @@ function withStyleX(
   assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
 
   if (cssExtraction === 'postcss') {
-    warnAboutFunctions({ rsOptions, stylexImports });
+    warnAboutLostValues({ rsOptions, stylexImports });
     warnAboutUnusedOptions(options);
 
     return withPostcssSetup(options);
   }
 
-  assertNoFunctions({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
+  assertNoLostValues({ rsOptions, stylexImports, useCSSLayers, extractionPackages });
 
   return (nextConfig = {}) => {
     // A spread of a function gives an empty object, with no error. In a phase that

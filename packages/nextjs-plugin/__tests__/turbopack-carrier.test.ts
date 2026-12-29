@@ -244,6 +244,37 @@ describe('the checks of the carrier setup', () => {
     }
   );
 
+  test('the documents and the CI name the oldest version that is accepted', () => {
+    nextPackage.version = '15.0.0';
+
+    const versionsIn = (file: string, pattern: RegExp): Set<string | undefined> => {
+      const text = readFileSync(path.join(__dirname, '../../..', file), 'utf8');
+
+      return new Set(Array.from(text.matchAll(pattern), ([, version]) => version));
+    };
+    let minimum: string | undefined;
+
+    try {
+      carrierConfig();
+    } catch (error) {
+      minimum = /needs Next\.js (\S+)/.exec(String(error))?.[1];
+    }
+
+    expect(minimum).toMatch(/^\d+\.\d+\.\d+$/);
+
+    for (const file of [
+      'packages/nextjs-plugin/README.md',
+      'packages/nextjs-plugin/src/turbopack-options.ts',
+      'packages/postcss-plugin/README.md',
+    ]) {
+      expect(versionsIn(file, /\b(\d+\.\d+\.\d+)(?: or later|\+)/g)).toEqual(new Set([minimum]));
+    }
+
+    expect(
+      versionsIn('.github/workflows/pr-validation.yml', /["'](\d+\.\d+\.\d+)["'], ["']latest/g)
+    ).toEqual(new Set([minimum]));
+  });
+
   test('refuses a carrier stylesheet that does not exist, and names the path', () => {
     expect(() => carrierConfig({ carrierCss: './styles/missing.css' })).toThrow(
       path.join(projectDir, 'styles', 'missing.css')
@@ -285,6 +316,43 @@ describe('the checks of the carrier setup', () => {
       `${path.join(projectDir, 'sheet')} has no extension`
     );
     expect(() => carrierConfig({ carrierCss: 'link' })).not.toThrow();
+  });
+
+  // Turbopack gives CSS Modules new class names, which no element would have.
+  test.each(['carrier.module.css', 'carrier.module.scss'])(
+    'refuses the CSS module %s as the carrier stylesheet',
+    name => {
+      writeFileSync(path.join(projectDir, name), '');
+
+      expect(() => carrierConfig({ carrierCss: name })).toThrow(
+        /carrier\.module\.s?css is a CSS module.*without \.module/
+      );
+    }
+  );
+
+  test('accepts a carrier stylesheet with `module` in a different place of its name', () => {
+    writeFileSync(path.join(projectDir, 'module.css'), '');
+    expect(() => carrierConfig({ carrierCss: 'module.css' })).not.toThrow();
+  });
+
+  // Turbopack gives the name on the disk to the loader, and a comparison with a different
+  // letter case finds no carrier.
+  test('refuses a path with a wrong letter case, and names the correct path', context => {
+    mkdirSync(path.join(projectDir, 'Styles'));
+    writeFileSync(path.join(projectDir, 'Styles', 'Main.css'), '');
+
+    context.skip(
+      !existsSync(path.join(projectDir, 'styles')),
+      'This file system has two files for two letter cases.'
+    );
+
+    for (const carrierCss of ['styles/Main.css', './Styles/main.css']) {
+      expect(() => carrierConfig({ carrierCss })).toThrow(
+        `write ${path.join('Styles', 'Main.css')}, with the same letter case`
+      );
+    }
+
+    expect(() => carrierConfig({ carrierCss: 'Styles/Main.css' })).not.toThrow();
   });
 
   test.each([null, 5, ['carrier.css'], {}, ''])(

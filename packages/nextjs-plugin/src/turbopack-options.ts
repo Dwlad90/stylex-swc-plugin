@@ -156,6 +156,24 @@ function resolveCarrier(carrierCss: string): string {
   }
 
   const realPath = realpathSync(carrierPath);
+  const nameInProject = path.relative(realpathSync(process.cwd()), realPath);
+  const nameOnDisk = path.relative(
+    realpathSync.native(process.cwd()),
+    realpathSync.native(carrierPath)
+  );
+
+  // macOS and Windows find the file, but a loader gets the name on the disk.
+  if (nameInProject !== nameOnDisk && nameInProject.toLowerCase() === nameOnDisk.toLowerCase()) {
+    throw new Error(
+      `${PLUGIN_NAME}: carrierCss does not have the letter case of the file. For ${nameInProject}, write ${nameOnDisk}, with the same letter case in the import.`
+    );
+  }
+
+  if (/\.module\.[^.]+$/.test(realPath)) {
+    throw new Error(
+      `${PLUGIN_NAME}: the carrierCss file ${realPath} is a CSS module, and Next.js would change the class names of StyleX in it. Give it a name without .module.`
+    );
+  }
 
   // The rule of the carrier selects its files by their extension. The extension of `carrier.`
   // is only the dot.

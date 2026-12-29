@@ -43,19 +43,37 @@ export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'miss
   }
 }
 
+/** A value in the options that JSON cannot hold. */
+interface LostValue {
+  readonly name: string;
+  /** What the value is, for a message. */
+  readonly kind: string;
+}
+
+/** Tells what the value is if JSON drops it, or writes `null` in its place, with no message. */
+function lostKindOf(value: unknown): string | undefined {
+  if (typeof value === 'function') {
+    return 'a function';
+  }
+
+  return typeof value === 'number' && !Number.isFinite(value) ? String(value) : undefined;
+}
+
 /**
- * Gives the name of each option that is or contains a function. Turbopack gets the options of
- * a loader as JSON. It drops a function with no message, or writes `null` in an array.
+ * Finds the functions, and the numbers such as `Infinity`, in the options. Turbopack gets the
+ * options of a loader as JSON.
  */
-function functionNamesIn(options: object): string[] {
+function lostValuesIn(options: object): LostValue[] {
   // The loop goes through the values that it adds. A value can contain itself.
   const pending: Array<[name: string, value: unknown]> = Object.entries(options);
   const seen = new Set<unknown>();
-  const names: string[] = [];
+  const found: LostValue[] = [];
 
   for (const [name, value] of pending) {
-    if (typeof value === 'function') {
-      names.push(name);
+    const kind = lostKindOf(value);
+
+    if (kind !== undefined) {
+      found.push({ name, kind });
     } else if (typeof value === 'object' && value !== null && !seen.has(value)) {
       seen.add(value);
 
@@ -65,37 +83,37 @@ function functionNamesIn(options: object): string[] {
     }
   }
 
-  return names;
+  return found;
 }
 
-/** Refuses a function in the options of the carrier setup. */
-export function assertNoFunctions(
+/** Refuses a value that JSON cannot hold in the options of the carrier setup. */
+export function assertNoLostValues(
   options: Pick<
     StyleXTurbopackOptions,
     'extractionPackages' | 'rsOptions' | 'stylexImports' | 'useCSSLayers'
   >
 ): void {
-  const [name] = functionNamesIn(options);
+  const [lost] = lostValuesIn(options);
 
-  if (name !== undefined) {
+  if (lost !== undefined) {
     throw new TypeError(
-      `${PLUGIN_NAME}: ${name} is a function, and Next.js cannot give a function to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
+      `${PLUGIN_NAME}: ${lost.name} is ${lost.kind}, and Next.js cannot give this value to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
     );
   }
 }
 
 /**
- * Writes a warning for the functions in the options of the PostCSS setup. An error would stop
- * a build that worked before this check.
+ * Writes a warning for the values in the options of the PostCSS setup that JSON cannot hold. An
+ * error would stop a build that worked before this check.
  */
-export function warnAboutFunctions(
+export function warnAboutLostValues(
   options: Pick<StyleXTurbopackOptions, 'rsOptions' | 'stylexImports'>
 ): void {
-  const names = functionNamesIn(options);
+  const names = lostValuesIn(options).map(({ name }) => name);
 
   if (names.length > 0) {
     console.warn(
-      `${PLUGIN_NAME}: Next.js cannot give a function to a Turbopack loader, so the loader does not get these values: ${names.join(', ')}. Use values that JSON can hold, or remove the functions.`
+      `${PLUGIN_NAME}: Next.js gives the options to a Turbopack loader as JSON, which cannot hold a function, NaN or Infinity. The loader does not get these values: ${names.join(', ')}. Use values that JSON can hold, or remove them.`
     );
   }
 }

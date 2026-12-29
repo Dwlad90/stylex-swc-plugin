@@ -397,6 +397,83 @@ describe('the imports whose rules are in the stylesheet', () => {
     expect(await searchesFor('./pk/src/card', 'app/pk/src/card.js')).toBe(1);
   });
 
+  // Each `package.json` here gives the server a file that the search for the browser cannot show.
+  test.each<[string, string, string, string, object]>([
+    [
+      'a file with a name that starts with the path',
+      './button',
+      'app/button.browser.js',
+      'app/button',
+      { main: '../button.server.js', browser: '../button.browser.js' },
+    ],
+    [
+      'the directory of the package itself',
+      '..',
+      'app/pk/b.js',
+      'app/pk',
+      { main: './s.js', browser: './b.js' },
+    ],
+    [
+      'an alias to an index file',
+      '~/button',
+      'app/button/index.js',
+      'app/button',
+      { main: './s.js', browser: './index.js' },
+    ],
+  ])('take five searches for %s', async (_title, specifier, file, directory, fields) => {
+    writePackage(directory, specifier === '..' ? 'pk' : 'other', fields);
+
+    expect(
+      await searchesFor(specifier, file, specifier === '..' ? 'app/pk/src/i.js' : undefined)
+    ).toBe(5);
+  });
+
+  test('take five searches for an alias of npm whose `exports` select by runtime', async () => {
+    writePackage('node_modules/alias', 'ui', {
+      exports: { './button': { node: './s.js', default: './button.js' } },
+    });
+
+    expect(await searchesFor('alias/button', 'node_modules/alias/button.js')).toBe(5);
+  });
+
+  test('take five searches if two packages have the name of the import', async () => {
+    writePackage('.', 'ui');
+    writePackage('packages/ui', 'ui');
+    writePackage('packages/ui/button', undefined, {
+      main: '../dist/s.js',
+      browser: '../dist/b.js',
+    });
+
+    expect(await searchesFor('ui/button', 'packages/ui/dist/b.js')).toBe(5);
+  });
+
+  test('add the server file if the `browser` field removes the file of a different package', async () => {
+    writePackage('app/pk', 'pk', { browser: { './s.js': false } });
+
+    expect(await follow('./pk/s', undefined, { serverFiles: { node: 'app/pk/s.js' } })).toEqual({
+      files: ['app/pk/s.js'],
+      warnings: [],
+    });
+  });
+
+  // An application has thousands of these.
+  test.each([
+    ['./card', 'app/card.tsx'],
+    ['./card.js', 'app/card.ts'],
+    ['./card.view', 'app/card.view.ts'],
+    ['./card', 'app/card/index.ts'],
+    ['@/card', 'app/src/card.tsx'],
+    ['@/card', 'app/src/card/index.tsx'],
+    // A library of a workspace can have no `package.json`.
+    ['@my-org/icons', 'app/libs/icons/src/index.ts'],
+    ['#/card', 'app/src/card.ts'],
+    ['@components', 'app/src/components/index.ts'],
+  ])('take one search for %s, which is the file %s', async (specifier, file) => {
+    writePackage('lib', 'lib');
+
+    expect(await searchesFor(specifier, file)).toBe(1);
+  });
+
   // The `exports` of a package have no effect on a path.
   test('take one search for a relative import in a package that selects by runtime', async () => {
     writePackage('app', 'app', { exports: { node: './n.js' } });

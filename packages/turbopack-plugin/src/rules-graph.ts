@@ -90,9 +90,6 @@ interface Run extends FollowScope, PackageCheck {
   readonly versions: Map<string, string | undefined>;
 }
 
-/** Each way to load a different module has one of these words. */
-const IMPORT_WORD = /\b(?:import|from|require)\b/;
-
 /** The word of an `import` or of an `export`, and the comments after it. */
 const WORD_BEFORE_SPECIFIER =
   /\b(?:import|from)\s*(?:\(\s*)?(?:(?:\/\*(?:(?!\*\/).)*\*\/|\/\/[^\n]*\n)\s*)*$/s;
@@ -104,9 +101,9 @@ const WORD_BEFORE_SPECIFIER =
 function hasImportOf(source: string, specifier: string): boolean {
   const places = source.matchAll(new RegExp(`['"\`]${escapeRegExp(specifier)}['"\`]`, 'g'));
 
-  // Only a short text before each place, because a module can be very large.
+  // Only a part of the text before each place, because a module can be very large.
   return Array.from(places).some(({ index }) =>
-    WORD_BEFORE_SPECIFIER.test(source.slice(Math.max(0, index - 200), index))
+    WORD_BEFORE_SPECIFIER.test(source.slice(Math.max(0, index - 1000), index))
   );
 }
 
@@ -125,11 +122,6 @@ async function compile(
     if (result.imports !== undefined) {
       return result;
     }
-  }
-
-  // Many modules import nothing, for example a file of constants.
-  if (!IMPORT_WORD.test(source)) {
-    return {};
   }
 
   try {

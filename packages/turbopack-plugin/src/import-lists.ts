@@ -57,17 +57,23 @@ function readLists(file: string, options: string): Map<string, ImportList> {
   }
 }
 
+/** Each way to load a different module has one of these words. */
+const IMPORT_WORD = /\b(?:import|from|require)\b/;
+
 /** Makes a function that finds the imports of a module that has no rules for the stylesheet. */
 function importFinder(
   loaderOptions: GraphLoaderOptions,
   swcPluginsKeepImports: boolean
 ): ImportLists['importsOf'] {
-  // A SWC plugin can change the imports, but to run it takes most of the time.
-  const swcPlugins = swcPluginsKeepImports
-    ? undefined
-    : compilerOptionsOf(loaderOptions).swcPlugins;
+  const { swcPlugins = [] } = compilerOptionsOf(loaderOptions);
 
-  return (file, source) => moduleImports(file, source, { swcPlugins });
+  // A SWC plugin can change the imports, but to run it takes most of the time.
+  if (swcPlugins.length > 0 && !swcPluginsKeepImports) {
+    return (file, source) => moduleImports(file, source, { swcPlugins });
+  }
+
+  // Many modules import nothing, for example a file of constants.
+  return (file, source) => (IMPORT_WORD.test(source) ? moduleImports(file, source) : []);
 }
 
 export function openImportLists(

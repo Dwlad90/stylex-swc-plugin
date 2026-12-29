@@ -107,13 +107,53 @@ export function isFollowed(
   return isSamePackage || !isLinkedPackage(importer, packageNameIn(specifier));
 }
 
+const withoutExtension = (file: string): string =>
+  path.join(path.dirname(file), path.parse(file).name);
+
+/** An import of `./a.js` can be of the file `a.ts`. */
+const JAVASCRIPT_EXTENSION = /\.[cm]?jsx?$/;
+
+/** Tells whether a file is the one that a path names. The path can have no extension. */
+const isFileAt = (file: string, requested: string): boolean =>
+  file === requested ||
+  [requested, requested.replace(JAVASCRIPT_EXTENSION, '')].includes(withoutExtension(file));
+
+const isBelow = (file: string, directory: string): boolean =>
+  file.startsWith(`${directory}${path.sep}`);
+
+/** The packages that select the file for the import of a directory. */
+const packagesOfDirectory = (directory: string, { lookups }: FollowScope): Package[] =>
+  packagesAbove(path.join(directory, 'index.js'), lookups);
+
+const selectsByRuntime = (packages: readonly Package[]): boolean =>
+  packages.some(found => found.selectsByRuntime);
+
+/** Tells whether a runtime can get a different file for a path, which is absolute. */
+function canPathHaveServerFile(requested: string, file: string, scope: FollowScope): boolean {
+  if (isFileAt(file, requested)) {
+    return false;
+  }
+
+  // A `package.json` in the directory can name a file at a different place. The packages above
+  // the directory have no effect on a path.
+  return (
+    !isBelow(file, requested) ||
+    selectsByRuntime(
+      packagesOfDirectory(requested, scope)
+        .concat(packagesAbove(file, scope.lookups))
+        .filter(({ directory }) => directory === requested || isBelow(directory, requested))
+    )
+  );
+}
+
 /**
  * Tells whether the server can get a different file for a followed import. If so, the graph
  * searches four more times.
  *
- * Only a `package.json` can do this. Most imports are of files in the application, and need no
- * second search. If it is not clear which `package.json` selects the file, the answer is yes,
- * because an absent style gives no message.
+ * Only a `package.json` can do this. The answer is no if the file is the one that the import
+ * names, or if each `package.json` on the way gives all runtimes the same file. If it is not
+ * clear, the answer is yes. Most imports are of files in the application, and need no second
+ * search.
  */
 export function canHaveServerFile(
   importer: string,
@@ -122,9 +162,12 @@ export function canHaveServerFile(
 ): boolean {
   const { lookups } = scope;
   const importerPackages = packagesAbove(importer, lookups);
+  const requested = path.resolve(path.dirname(importer), specifier);
+  const hasBrowserMap = (packages: readonly Package[]): boolean =>
+    packages.some(found => found.hasBrowserMap);
 
   if (
-    importerPackages.some(({ hasBrowserMap }) => hasBrowserMap) ||
+    hasBrowserMap(importerPackages) ||
     (specifier.startsWith('#') &&
       importerPackages.some(({ hasRuntimeImports }) => hasRuntimeImports))
   ) {
@@ -133,7 +176,7 @@ export function canHaveServerFile(
 
   // A package can have a file for the server only.
   if (file === undefined) {
-    return !isRelative(specifier);
+    return !isRelative(specifier) || hasBrowserMap(packagesOfDirectory(requested, scope));
   }
 
   if (!isFollowed(importer, { specifier, file }, scope)) {
@@ -141,39 +184,31 @@ export function canHaveServerFile(
   }
 
   const packages = packagesAbove(file, lookups);
-  const isOther = (found: Package | undefined): boolean =>
-    found?.directory !== importerPackages[0]?.directory;
 
-  // `exports` has no effect here. But the path can be a directory with a `package.json`, which
-  // names a file at a different place.
+  if (hasBrowserMap(packages)) {
+    return true;
+  }
+
   if (isRelative(specifier)) {
-    const requested = path.resolve(path.dirname(importer), specifier);
-    // Most paths are of a file, and need no look at the disk.
-    const requestedPackages = file.startsWith(`${requested}.`)
-      ? []
-      : packagesAbove(path.join(requested, 'index.js'), lookups);
-
-    return (
-      [...packages, ...requestedPackages].some(({ hasBrowserMap }) => hasBrowserMap) ||
-      [packages[0], requestedPackages[0]].some(
-        found => isOther(found) && found?.selectsByRuntime === true
-      )
-    );
+    return canPathHaveServerFile(requested, file, scope);
   }
 
   const name = packageNameIn(specifier);
-  const owner = Array.from(packages)
-    .reverse()
-    .find(found => found.name === name);
+  // The root of a workspace can have the name of one of its packages.
+  const owners = packages.filter(found => found.name === name);
 
-  // An alias or a private import. In a different package, its path there is not known.
-  if (owner === undefined) {
-    return isOther(packages[0]);
+  // An alias. The directory that it names is not known, so in a different package the answer is
+  // yes. In the package of the importer it is no, because an application has many of these.
+  if (owners.length === 0) {
+    return packages[0]?.directory !== importerPackages[0]?.directory;
   }
 
-  const requested = path.join(owner.directory, specifier.slice(name.length), 'index.js');
-
-  return [...packages, ...packagesAbove(requested, lookups)].some(
-    ({ selectsByRuntime }) => selectsByRuntime
+  return (
+    selectsByRuntime(packages) ||
+    owners.some(({ directory }) =>
+      selectsByRuntime(
+        packagesOfDirectory(path.join(directory, specifier.slice(name.length)), scope)
+      )
+    )
   );
 }

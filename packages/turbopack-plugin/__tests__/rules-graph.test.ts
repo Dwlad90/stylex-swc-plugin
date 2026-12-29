@@ -458,7 +458,8 @@ describe('a file that changes after the graph read it', () => {
       }
     );
 
-    expect(edits).toBeLessThan(20);
+    // Each read of the page takes five searches, because the import gives a different file.
+    expect(edits).toBeLessThan(100);
     expect(marks).toContain(2);
     expect(warnings).toEqual([expect.stringContaining(path.join(directory, 'page.js'))]);
   });
@@ -593,6 +594,23 @@ describe('a file that include or exclude skips', () => {
     expect(await collectWith()).toMatchObject({ marks: [2], warnings: [] });
     expect(await collectWith(true)).toMatchObject({ marks: [2, 3], warnings: [] });
     expect(await collectWith(false)).toMatchObject({ marks: [2], warnings: [] });
+  });
+
+  // The plugin can add an import. A stand-in for one is a file that has no path.
+  test('runs the SWC plugins on a module with no import, if they can add one', async () => {
+    const collectWith = (swcPluginsKeepImports: boolean): Promise<CollectedGraph> =>
+      collect(
+        { 'page.js': 'export const a = 1;' },
+        {
+          swcPluginsKeepImports,
+          options: { rsOptions: { dev: false, swcPlugins: [['./absent-plugin.wasm', {}]] } },
+        }
+      );
+
+    expect((await collectWith(false)).warnings).toContainEqual(
+      expect.stringMatching(/could not read the imports of .*page\.js/)
+    );
+    expect((await collectWith(true)).warnings).toEqual([]);
   });
 
   test('gives a warning when the compiler cannot read its imports', async () => {

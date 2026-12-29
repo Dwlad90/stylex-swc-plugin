@@ -9,7 +9,6 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { generateStyleXOutput } from '@stylexswc/plugin-shared/compile';
 import { moduleImports } from '@stylexswc/rs-compiler';
 
 import { memoDirectory } from './compile-memo';
@@ -58,16 +57,12 @@ function readLists(file: string, options: string): Map<string, ImportList> {
   }
 }
 
-/** Selects how to find the imports of a module that has no rules for the stylesheet. */
+/** Makes a function that finds the imports of a module that has no rules for the stylesheet. */
 function importFinder(loaderOptions: GraphLoaderOptions): ImportLists['importsOf'] {
-  // The compiler gives no import list for a file that `include` or `exclude` skips.
-  const { include: _include, exclude: _exclude, ...options } = compilerOptionsOf(loaderOptions);
+  const { swcPlugins } = compilerOptionsOf(loaderOptions);
 
-  // A SWC plugin can change the imports, and only a full compile runs it. The module can have
-  // StyleX that needs the other options, for example an alias.
-  return options.swcPlugins?.length
-    ? (file, source) => generateStyleXOutput(file, source, options, undefined, false).imports ?? []
-    : moduleImports;
+  // A SWC plugin can change the imports.
+  return (file, source) => moduleImports(file, source, { swcPlugins });
 }
 
 export function openImportLists(loaderOptions: GraphLoaderOptions): ImportLists {

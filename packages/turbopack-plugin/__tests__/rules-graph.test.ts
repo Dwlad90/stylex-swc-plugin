@@ -452,8 +452,9 @@ describe('a file that include or exclude skips', () => {
     expect(marks).toEqual([2]);
   });
 
-  // Only a full compile runs the SWC plugins, and it needs the options that the module needs.
-  test('can use SWC plugins and an alias', async () => {
+  // The plugin removes the only use of `unused`. No StyleX transform runs, so the style, which is
+  // not correct, gives no message.
+  test('gives the imports that remain after the SWC plugins', async () => {
     const plugin = createRequire(require.resolve('@stylexswc/rs-compiler')).resolve(
       '@swc/plugin-remove-console'
     );
@@ -461,25 +462,28 @@ describe('a file that include or exclude skips', () => {
       {
         'package.json': '{ "name": "app" }',
         'page.js': "import './skipped';",
-        'skipped.js': [
+        'skipped.ts': [
           "import * as stylex from '@stylexjs/stylex';",
-          "import { t } from '@/t.stylex.js';",
+          "import { unused } from './unused';",
           "import './a';",
-          'export const s = stylex.create({ root: { color: t.main } });',
-        ].join('\n'),
-        't.stylex.js': [
-          "import * as stylex from '@stylexjs/stylex';",
-          "export const t = stylex.defineVars({ main: 'red' });",
+          'console.log(unused);',
+          'export const s = stylex.create(globalThis.unknown);',
         ].join('\n'),
         'a.js': styled(2),
+        'unused.js': styled(3),
       },
       {
+        resolve: (from, specifier) => {
+          const extension = specifier === './skipped' ? '.ts' : '.js';
+
+          return specifier.startsWith('.') ? path.join(from, specifier + extension) : undefined;
+        },
         options: {
           swcPluginHashes: ['hash'],
           rsOptions: {
             ...options.rsOptions,
+            exclude: [/skipped\.ts$/],
             swcPlugins: [[plugin, {}]],
-            aliases: { '@/*': [path.join(directory, '*')] },
           },
         },
       }

@@ -110,15 +110,15 @@ function loaderOptions(
   return loader.options ?? {};
 }
 
+/** The condition of the rule for StyleX modules: the text to have, and the files to skip. */
+const moduleCondition = (options: CarrierOptions = {}) =>
+  itemsAt(carrierConfig(options), GLOB)[0]?.condition as {
+    all: [{ content: RegExp }, { not: { path: RegExp } }];
+  };
+
 /** The pattern of the `content` condition that a rule for StyleX has. */
 function contentPattern(options: CarrierOptions = {}): RegExp {
-  const condition = itemsAt(carrierConfig(options), GLOB)[0]?.condition;
-
-  if (typeof condition !== 'object' || !('content' in condition) || !condition.content) {
-    throw new Error('The rule has no content condition');
-  }
-
-  return condition.content;
+  return moduleCondition(options).all[0].content;
 }
 
 describe('the PostCSS setup', () => {
@@ -624,6 +624,19 @@ describe('the content condition of the carrier setup', () => {
 
     expect(pattern.test('from-compiler')).toBe(true);
     expect(pattern.test('from-plugin')).toBe(false);
+  });
+
+  // One file of Next.js has 860 KB and the text `sx`, and has no StyleX.
+  test.each([
+    ['node_modules/next/dist/compiled/next-devtools/index.js', true],
+    ['node_modules/.pnpm/next@16.4.6_a/node_modules/next/dist/client/index.js', true],
+    ['node_modules/next/index.js', false],
+    ['node_modules/next-ui/dist/button.js', false],
+    ['node_modules/@acme/next/dist/button.js', false],
+    ['packages/next/dist/button.js', false],
+    ['app/next/dist/page.js', false],
+  ])('skips the compiled files of Next.js and no other file: %s', (file, isSkipped) => {
+    expect(moduleCondition().all[1].not.path.test(file)).toBe(isSkipped);
   });
 
   // Turbopack applies each rule that matches, in order. StyleX must read the

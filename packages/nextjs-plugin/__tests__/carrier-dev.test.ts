@@ -381,11 +381,8 @@ describe.concurrent('the carrier setup in next dev', () => {
           const remove = (directory: string): void => {
             rmSync(directory, { recursive: true, maxRetries: 5 });
           };
-          // The loader also compiles a file of Next.js that has the text `sx`.
-          const takeRuns = (): Record<string, number> =>
-            compilerRuns(
-              takeLogOf(projectDir).filter(({ compiled }) => compiled?.startsWith(projectDir))
-            );
+          // Next.js has a large file with the text `sx`, which must not get to the compiler.
+          const takeRuns = (): Record<string, number> => compilerRuns(takeLogOf(projectDir));
 
           await develop(async server => {
             await waitForMarks(server, [1, 2, 3]);

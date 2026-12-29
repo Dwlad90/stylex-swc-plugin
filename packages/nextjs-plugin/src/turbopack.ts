@@ -65,6 +65,12 @@ const PAGES_APP_GLOB = '_app.*';
 const PAGES_APP_PATH = /(?:^|\/)pages\/_app(?:\.\w+)*\.[cm]?[jt]sx?$/;
 
 /**
+ * The compiled files of Next.js, which have no StyleX. The dev tools are one large file with the
+ * text `sx:`, so the pattern for the content selects it.
+ */
+const NEXT_FILES = /(?:^|\/)node_modules\/next\/dist\//;
+
+/**
  * Writes the options of a loader as JSON text. The loader makes each RegExp again from this form.
  * `assertWritable` refuses a value of the user that JSON cannot hold.
  */
@@ -162,9 +168,14 @@ function withCarrierSetup(
         // Turbopack reads the pattern in its own process, so a module that the
         // loader would only return costs no message to a loader process.
         condition: {
-          content: selectionPattern(
-            withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
-          ),
+          all: [
+            {
+              content: selectionPattern(
+                withStylexImports(pluginOptions.rsOptions ?? {}, pluginOptions.stylexImports)
+              ),
+            },
+            { not: { path: NEXT_FILES } },
+          ],
         },
         loaders: [
           createStyleXLoader(serializeLoaderOptions(moduleLoader), CARRIER_SETUP_LOADERS.module),

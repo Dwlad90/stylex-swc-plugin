@@ -7,6 +7,7 @@ import {
   DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
   DEFAULT_STYLEX_IMPORTS,
   DEFAULT_STYLEX_PACKAGES,
+  INCLUDE_EXTENSIONS,
   NEXTJS_COMPILER_NAMES,
   VIRTUAL_ENTRYPOINT_CSS_PATTERN,
 } from './constants';
@@ -53,8 +54,9 @@ type ChunkLike = {
 /**
  * Bundler-agnostic core of the StyleX webpack/rspack plugins: option
  * normalization, rule bookkeeping (both transports), the Next.js
- * cross-compiler registry, and final CSS generation. The wrapper packages
- * extend it and implement only `apply()` with bundler-specific hook wiring.
+ * cross-compiler registry, and final CSS generation. It holds the state of one
+ * compiler. The `apply()` of each wrapper package makes one, and adds only the
+ * bundler-specific hook wiring.
  */
 export class StyleXPluginCore {
   stylexRules: StyleXRulesMap = new Map();
@@ -141,6 +143,20 @@ export class StyleXPluginCore {
     // Only reachable when apply() skipped resolveCarrier() — fall back to
     // matching the packaged carrier by filename.
     return VIRTUAL_ENTRYPOINT_CSS_PATTERN;
+  }
+
+  /**
+   * Matches the files that can hold variables and constants. The compiler reads the
+   * values of such a file by its name, so its importers do not use its exports. As in the
+   * compiler, the name can end with the configured text, or have a code extension after it.
+   */
+  getTokenFilePattern(): RegExp {
+    const extension =
+      this.loaderOption.rsOptions.unstable_moduleResolution?.themeFileExtension ?? '.stylex';
+
+    return new RegExp(
+      `${escapeRegExp(extension)}(?:\\.const)?(?:\\.(?:${INCLUDE_EXTENSIONS.join('|')}))?$`
+    );
   }
 
   getChunkName(defaultChunkName: string): string {

@@ -7,10 +7,11 @@ import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { describe, expect, test, vi } from 'vitest';
 
 import StyleXPlugin, { STYLEX_CHUNK_NAME } from '../src';
+import type { StyleXPluginOption } from '../src';
 
 type Source = InstanceType<typeof sources.RawSource>;
 
-function createMockCompiler(chunkModules: Array<{ identifier: () => string }> = []) {
+function createMockCompiler() {
   const rules: RuleSetRule[] = [];
   const assets: Record<string, Source> = {
     'stylex.css': new sources.RawSource('/* carrier placeholder */'),
@@ -51,9 +52,6 @@ function createMockCompiler(chunkModules: Array<{ identifier: () => string }> = 
         },
       ],
     ]),
-    chunkGraph: {
-      getChunkModules: vi.fn(() => chunkModules),
-    },
     updateAsset: vi.fn(
       (assetName: string, update: (_source: Source) => Source, _info?: unknown) => {
         const source = assets[assetName];
@@ -118,19 +116,30 @@ function dummyImportIdentifier(rules: StyleXRule[], from = 'src/button.tsx') {
   return `css|/repo/node_modules/@stylexswc/plugin-shared/dist/stylex-virtual.css?${query.toString()}|used-exports`;
 }
 
+/** Gives the condition of the loader rule, through which Rspack reads the allowlist. */
+function filterOf(options?: StyleXPluginOption) {
+  const { compiler, rules } = createMockCompiler();
+
+  new StyleXPlugin(options).apply(compiler as unknown as Compiler);
+
+  return rules[0]?.include as (resourcePath: string) => boolean;
+}
+
 describe('@stylexswc/rspack-plugin', () => {
-  test('re-collects rules from chunk module identifiers and appends to the carrier CSS asset', async () => {
+  test('collects rules from module identifiers and appends to the carrier CSS asset', async () => {
     const transformCss = vi.fn(async (css: string, filePath: string | undefined) => {
       return `${css}\n/* transformed:${filePath} */`;
     });
     const plugin = new StyleXPlugin({ transformCss });
     const stylexRules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
 
-    const { compiler, assets, runProcessAssets } = createMockCompiler([
-      { identifier: () => dummyImportIdentifier(stylexRules) },
-    ]);
+    const { compiler, assets, runFinishModules, runProcessAssets } = createMockCompiler();
 
     plugin.apply(compiler as unknown as Compiler);
+    runFinishModules([
+      { identifier: () => dummyImportIdentifier(stylexRules) },
+      { identifier: () => 'javascript/auto|/repo/src/button.tsx' },
+    ]);
     await runProcessAssets();
 
     expect(transformCss).toHaveBeenCalledTimes(1);
@@ -148,32 +157,17 @@ describe('@stylexswc/rspack-plugin', () => {
     );
   });
 
-  test('clears stale StyleX rules when no current chunk modules contain dummy imports', async () => {
-    const transformCss = vi.fn((css: string) => css);
-    const plugin = new StyleXPlugin({ transformCss });
-    plugin.stylexRules.set('/deleted.tsx', [['xstale', { ltr: 'color:red', rtl: null }, 3000]]);
-
-    const { compiler, runProcessAssets } = createMockCompiler();
-
-    plugin.apply(compiler as unknown as Compiler);
-    await runProcessAssets();
-
-    expect(plugin.stylexRules.size).toBe(0);
-    expect(transformCss).not.toHaveBeenCalled();
-  });
-
-  test('collects rules from module identifiers in finishModules', () => {
+  test('drops rules that are absent from a later compilation', async () => {
     const plugin = new StyleXPlugin();
     const stylexRules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
-    const { compiler, runFinishModules } = createMockCompiler();
+    const { compiler, assets, runFinishModules, runProcessAssets } = createMockCompiler();
 
     plugin.apply(compiler as unknown as Compiler);
-    runFinishModules([
-      { identifier: () => dummyImportIdentifier(stylexRules) },
-      { identifier: () => 'javascript/auto|/repo/src/button.tsx' },
-    ]);
+    runFinishModules([{ identifier: () => dummyImportIdentifier(stylexRules) }]);
+    runFinishModules([{ identifier: () => 'javascript/auto|/repo/src/button.tsx' }]);
+    await runProcessAssets();
 
-    expect(plugin.stylexRules.size).toBe(1);
+    expect(assets['stylex.css']?.source().toString()).toBe('/* carrier placeholder */');
   });
 
   test('warns when rules were extracted but no stylex chunk exists', async () => {
@@ -238,7 +232,7 @@ describe('@stylexswc/rspack-plugin', () => {
 
     plugin.apply(compiler as unknown as Compiler);
 
-    expect(rules).toHaveLength(3);
+    expect(rules).toHaveLength(4);
     expect(rules[0]?.enforce).toBe('pre');
     expect(rules[1]?.sideEffects).toBe(true);
     // default carrier sideEffects rule
@@ -335,19 +329,17 @@ describe('@stylexswc/rspack-plugin', () => {
   });
 
   test('scopes node_modules to the stylexPackages allowlist', () => {
-    const plugin = new StyleXPlugin();
+    const isIncluded = filterOf();
     const project = path.join(path.sep, 'project');
     const inNodeModules = (...segments: string[]) =>
       path.join(project, 'node_modules', ...segments);
 
-    expect(plugin.shouldProcessFile(path.join(project, 'app', 'page.tsx'))).toBe(true);
-    expect(plugin.shouldProcessFile(inNodeModules('react', 'index.js'))).toBe(false);
-    expect(
-      plugin.shouldProcessFile(inNodeModules('@stylexjs', 'open-props', 'lib', 'colors.js'))
-    ).toBe(true);
+    expect(isIncluded(path.join(project, 'app', 'page.tsx'))).toBe(true);
+    expect(isIncluded(inNodeModules('react', 'index.js'))).toBe(false);
+    expect(isIncluded(inNodeModules('@stylexjs', 'open-props', 'lib', 'colors.js'))).toBe(true);
     // pnpm layout: the final `node_modules/@stylexjs/...` segment still matches
     expect(
-      plugin.shouldProcessFile(
+      isIncluded(
         inNodeModules(
           '.pnpm',
           '@stylexjs+open-props@0.11.1',
@@ -359,14 +351,12 @@ describe('@stylexswc/rspack-plugin', () => {
         )
       )
     ).toBe(true);
-    expect(plugin.shouldProcessFile(path.join(project, 'app', 'styles.css'))).toBe(false);
+    expect(isIncluded(path.join(project, 'app', 'styles.css'))).toBe(false);
 
-    const custom = new StyleXPlugin({ stylexPackages: ['@stylexjs/', 'my-design-system'] });
-    expect(custom.shouldProcessFile(inNodeModules('my-design-system', 'tokens.js'))).toBe(true);
-    expect(custom.shouldProcessFile(inNodeModules('my-design-system-extra', 'tokens.js'))).toBe(
-      false
-    );
-    expect(custom.shouldProcessFile(inNodeModules('other-lib', 'tokens.js'))).toBe(false);
+    const isIncludedByList = filterOf({ stylexPackages: ['@stylexjs/', 'my-design-system'] });
+    expect(isIncludedByList(inNodeModules('my-design-system', 'tokens.js'))).toBe(true);
+    expect(isIncludedByList(inNodeModules('my-design-system-extra', 'tokens.js'))).toBe(false);
+    expect(isIncludedByList(inNodeModules('other-lib', 'tokens.js'))).toBe(false);
   });
 
   test('parses StyleX rules from `|`-segmented css module identifiers', () => {

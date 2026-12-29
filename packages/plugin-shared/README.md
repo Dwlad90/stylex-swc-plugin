@@ -51,7 +51,7 @@ The two bundlers move extracted rules from the loader to the plugin differently:
   keep their CSS.
 - **rspack**: loaders can't persist `module.buildInfo` across the native
   boundary, so the plugin re-parses rules from the dummy-import queries embedded
-  in chunk module identifiers on every compilation. Identifiers survive caching
+  in module identifiers on every compilation. Identifiers survive caching
   and rebuilding the map drops rules of deleted files.
 
 All paths embedded in module identifiers (the `from` query parameter and the

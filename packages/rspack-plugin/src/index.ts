@@ -10,6 +10,7 @@ import {
   stylexLoaderPath,
   stylexVirtualCssLoaderPath,
 } from '@stylexswc/plugin-shared';
+import type { StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 
 export const STYLEX_CHUNK_NAME = '_stylex-rspack-generated';
@@ -17,12 +18,20 @@ export const STYLEX_CHUNK_NAME = '_stylex-rspack-generated';
 const PACKAGE_NAME = '@stylexswc/rspack-plugin';
 const DEFAULT_CARRIER_PATH = require.resolve('./stylex.css');
 
-export default class StyleXPlugin extends StyleXPluginCore {
+export default class StyleXPlugin {
+  constructor(private readonly options: StyleXPluginOption = {}) {}
+
   apply(compiler: Compiler) {
-    this.resolveCarrier(compiler.context, DEFAULT_CARRIER_PATH);
-    const chunkName = this.getChunkName(STYLEX_CHUNK_NAME);
-    this.assertAndInstallCacheGroup(compiler.options.optimization, PACKAGE_NAME, chunkName);
-    this.resolveDevOption(compiler.options.mode);
+    // One instance can be in more than one config, and each compiler has its own
+    // rules, mode and carrier path.
+    const core = new StyleXPluginCore(this.options);
+
+    core.resolveCarrier(compiler.context, DEFAULT_CARRIER_PATH);
+    const chunkName = core.getChunkName(STYLEX_CHUNK_NAME);
+    core.assertAndInstallCacheGroup(compiler.options.optimization, PACKAGE_NAME, chunkName);
+    core.resolveDevOption(compiler.options.mode);
+
+    const isStylexSource = (resourcePath: string) => core.shouldProcessFile(resourcePath);
 
     // Rspack computes loader lists natively, so loaders can't be injected
     // per-module like the webpack plugin does. Static module rules replace it:
@@ -30,12 +39,12 @@ export default class StyleXPlugin extends StyleXPluginCore {
     compiler.options.module.rules.push(
       {
         test: INCLUDE_REGEXP,
-        enforce: this.loaderOrder === 'last' ? 'post' : 'pre',
-        include: (resourcePath: string) => this.shouldProcessFile(resourcePath),
+        enforce: core.loaderOrder === 'last' ? 'post' : 'pre',
+        include: isStylexSource,
         use: [
           {
             loader: stylexLoaderPath,
-            options: this.loaderOption,
+            options: core.loaderOption,
           },
         ],
       },
@@ -54,7 +63,14 @@ export default class StyleXPlugin extends StyleXPluginCore {
       {
         // The carrier stylesheet has no imports of its own — keep it from
         // being tree shaken even under a `sideEffects: false` package
-        test: this.getCarrierPattern(),
+        test: core.getCarrierPattern(),
+        sideEffects: true,
+      },
+      {
+        // Rspack does not build a module that has no side effects and no used
+        // export. The rules of a token file would then not be in the sheet.
+        test: core.getTokenFilePattern(),
+        include: isStylexSource,
         sideEffects: true,
       }
     );
@@ -66,16 +82,18 @@ export default class StyleXPlugin extends StyleXPluginCore {
       // Plugin options change the generated CSS without any module changing;
       // mix them into chunk hashes so long-term caching notices.
       compilation.hooks.chunkHash.tap(PLUGIN_NAME, (_chunk, hash) => {
-        hash.update(Buffer.from(this.buildChunkHashMeta(PACKAGE_NAME)));
+        hash.update(Buffer.from(core.buildChunkHashMeta(PACKAGE_NAME)));
       });
 
       // rspack rule transport: rebuild the rules map from the dummy-import
       // queries embedded in module identifiers, then publish for the Next.js
       // App Router client merge. Identifiers survive caching, and rebuilding
       // drops rules of files that were deleted or stopped importing stylex.
+      // All modules are read, as in the webpack plugin, and not only those of
+      // the StyleX chunk.
       compilation.hooks.finishModules.tap(PLUGIN_NAME, modules => {
-        this.replaceFromChunkModuleIdentifiers(modules);
-        this.publishNextjsRegistry(compiler.context, compiler.name);
+        core.replaceFromChunkModuleIdentifiers(modules);
+        core.publishNextjsRegistry(compiler.context, compiler.name);
       });
 
       compilation.hooks.processAssets.tapPromise(
@@ -84,26 +102,14 @@ export default class StyleXPlugin extends StyleXPluginCore {
           stage: Compilation.PROCESS_ASSETS_STAGE_PRE_PROCESS,
         },
         async assets => {
-          const stylexChunk = compilation.namedChunks.get(chunkName);
+          core.mergeNextjsRegistry(compiler.context, compiler.name);
 
-          if (stylexChunk != null) {
-            // Refresh from the stylex chunk's own modules: the chunk graph is
-            // final here, so this is the source of truth for the emitted
-            // asset. When the chunk is missing, the finishModules collection
-            // is kept so finalizeStylexAsset can warn about orphaned rules.
-            this.replaceFromChunkModuleIdentifiers(
-              compilation.chunkGraph.getChunkModules(stylexChunk)
-            );
-          }
-
-          this.mergeNextjsRegistry(compiler.context, compiler.name);
-
-          await this.finalizeStylexAsset({
+          await core.finalizeStylexAsset({
             assets,
             chunkName,
             compilerName: compiler.name,
-            carrierHint: this.carrierCss
-              ? `import '${this.carrierCss}'`
+            carrierHint: core.carrierCss
+              ? `import '${core.carrierCss}'`
               : `import '${PACKAGE_NAME}/stylex.css'`,
             getNamedChunk: name => compilation.namedChunks.get(name),
             appendCssToAsset: (name, css) =>

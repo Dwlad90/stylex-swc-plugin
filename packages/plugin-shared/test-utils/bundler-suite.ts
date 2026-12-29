@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { BundlerProject } from './bundler-project';
+import type { Bundler, ProjectPlugin } from './bundler-project';
+
+/** Makes a module with one style, and with a function that uses it. */
+function styledModule(name: string, declaration: string): string {
+  return `
+    import * as stylex from '@stylexjs/stylex';
+
+    const styles = stylex.create({ root: { ${declaration} } });
+
+    export const ${name} = () => stylex.props(styles.root);
+  `;
+}
+
+function entryOf(...names: string[]): string {
+  return [
+    "import 'stylex-carrier.css';",
+    ...names.map(name => `import { ${name} } from './${name}';`),
+    `console.log(${names.map(name => `${name}()`).join(', ')});`,
+  ].join('\n');
+}
+
+/** Holds each build after it collected its rules, until all `builds` are there. */
+function meetAfterModules(builds: number): ProjectPlugin {
+  let arrived = 0;
+  let release: () => void;
+  const everyBuild = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  return {
+    apply(compiler) {
+      compiler.hooks.thisCompilation.tap('meet', compilation => {
+        // The stage puts this wait after the plugin under test.
+        compilation.hooks.finishModules.tapPromise({ name: 'meet', stage: 1000 }, () => {
+          arrived += 1;
+
+          if (arrived === builds) {
+            release();
+          }
+
+          return everyBuild;
+        });
+      });
+    },
+  };
+}
+
+function withoutComments(css: string | null): string | undefined {
+  return css?.replaceAll(/\/\*[^]*?\*\//g, '').trim();
+}
+
+const RS_OPTIONS = { dev: false, unstable_moduleResolution: { type: 'commonJS' } } as const;
+
+/**
+ * The behaviour that the webpack plugin and the Rspack plugin share. Each one collects its
+ * rules in a different way, so each one runs these tests in its own package.
+ */
+export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>): void {
+  const projects: Array<BundlerProject<Plugin>> = [];
+
+  const createProject = (files: Record<string, string>): BundlerProject<Plugin> => {
+    const project = new BundlerProject(bundler, files);
+
+    projects.push(project);
+
+    return project;
+  };
+
+  afterEach(() => {
+    for (const project of projects.splice(0)) {
+      project.remove();
+    }
+  });
+
+  describe(`${name}: rules of the modules`, () => {
+    // The compiler puts the values of a token file into its importers, so the bundler can
+    // think that a package with no side effects does not need the file.
+    test('keeps the tokens of a package with no side effects', async () => {
+      const project = createProject({
+        'entry.js': entryOf('box'),
+        'box.js': `
+          import * as stylex from '@stylexjs/stylex';
+          import { tokens } from './tokens/tokens.stylex';
+          import { sizes } from './tokens/sizes.stylex.const';
+
+          const styles = stylex.create({
+            root: { color: tokens.accent, width: sizes.wide },
+          });
+
+          export const box = () => stylex.props(styles.root);
+        `,
+        'tokens/package.json': JSON.stringify({ name: 'tokens', sideEffects: false }),
+        'tokens/tokens.stylex.js': `
+          import * as stylex from '@stylexjs/stylex';
+
+          export const tokens = stylex.defineVars({ accent: 'rebeccapurple' });
+        `,
+        'tokens/sizes.stylex.const.js': `
+          import * as stylex from '@stylexjs/stylex';
+
+          export const sizes = stylex.defineConsts({ wide: '1200px' });
+        `,
+      });
+      const plugin = bundler.createPlugin({ rsOptions: RS_OPTIONS });
+      const { css } = await project.build({ plugin });
+
+      // Each bundler must give this same sheet.
+      expect(withoutComments(css)).toMatchInlineSnapshot(`
+        ":root, .x1xhv5nx{--x1xjnkpy:rebeccapurple;}
+        .x1v8oz41:not(#\\#){color:var(--x1xjnkpy)}
+        .x1bw9sc:not(#\\#):not(#\\#){width:1200px}"
+      `);
+    });
+
+    test('keeps the tokens of a file with a name from the options', async () => {
+      const project = createProject({
+        'entry.js': entryOf('box'),
+        'box.js': `
+          import * as stylex from '@stylexjs/stylex';
+          import { tokens } from './tokens/colors.tokens';
+
+          const styles = stylex.create({ root: { color: tokens.accent } });
+
+          export const box = () => stylex.props(styles.root);
+        `,
+        'tokens/package.json': JSON.stringify({ name: 'tokens', sideEffects: false }),
+        'tokens/colors.tokens.js': `
+          import * as stylex from '@stylexjs/stylex';
+
+          export const tokens = stylex.defineVars({ accent: 'rebeccapurple' });
+        `,
+      });
+      const plugin = bundler.createPlugin({
+        rsOptions: {
+          dev: false,
+          unstable_moduleResolution: { type: 'commonJS', themeFileExtension: '.tokens' },
+        },
+      });
+      const { css } = await project.build({ plugin });
+
+      expect(css).toContain(':rebeccapurple');
+    });
+  });
+
+  describe(`${name}: one plugin instance in two configs`, () => {
+    test('keeps the rules of each config apart', async () => {
+      const project = createProject({
+        'first.js': entryOf('red'),
+        'second.js': entryOf('blue'),
+        'red.js': styledModule('red', "color: 'red'"),
+        'blue.js': styledModule('blue', "color: 'blue'"),
+      });
+      const plugin = bundler.createPlugin({ rsOptions: RS_OPTIONS });
+      const otherPlugins = [meetAfterModules(2)];
+      const [first, second] = await Promise.all([
+        project.build({ entry: './first.js', plugin, otherPlugins }),
+        project.build({ entry: './second.js', plugin, otherPlugins }),
+      ]);
+
+      expect(first.css).toContain('color:red');
+      expect(first.css).not.toContain('color:blue');
+      expect(second.css).toContain('color:blue');
+      expect(second.css).not.toContain('color:red');
+    });
+
+    test('compiles each config for its own mode', async () => {
+      const project = createProject({
+        'entry.js': entryOf('red'),
+        'red.js': styledModule('red', "color: 'red'"),
+      });
+      const plugin = bundler.createPlugin({});
+      const debugName = /red__styles\.root/;
+      const development = await project.build({ mode: 'development', plugin });
+      const production = await project.build({ mode: 'production', plugin });
+
+      expect(Object.values(development.files).join('\n')).toMatch(debugName);
+      expect(Object.values(production.files).join('\n')).not.toMatch(debugName);
+    });
+  });
+}

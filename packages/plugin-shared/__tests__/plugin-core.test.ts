@@ -283,6 +283,28 @@ describe('StyleXPluginCore carrier patterns', () => {
   });
 });
 
+// The compiler takes a name with the ending, and also one with a code extension after it.
+describe('StyleXPluginCore.getTokenFilePattern', () => {
+  test.each([
+    [undefined, 'a.stylex.js', true],
+    [undefined, 'a.stylex.const.ts', true],
+    [undefined, 'a.stylexXjs', false],
+    [undefined, 'stylex.js', false],
+    [undefined, 'a.stylex/index.js', false],
+    ['.tokens', 'a.tokens.tsx', true],
+    ['.tokens', 'a.stylex.js', false],
+    ['.tokens.js', 'a.tokens.js', true],
+    ['.tokens.js', 'a.tokens.js.ts', true],
+    ['.tokens.js', 'a.tokens.ts', false],
+  ])('with themeFileExtension %s, %s: %s', (themeFileExtension, file, isTokenFile) => {
+    const core = createCore({
+      rsOptions: { unstable_moduleResolution: { type: 'commonJS', themeFileExtension } },
+    });
+
+    expect(core.getTokenFilePattern().test(`/project/${file}`)).toBe(isTokenFile);
+  });
+});
+
 describe('StyleXPluginCore.loaderOption', () => {
   // The loader hands these options to both the module scan and the compiler,
   // so the import sources must be resolved in them, not beside them.

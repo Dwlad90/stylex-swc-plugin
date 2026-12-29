@@ -2,11 +2,7 @@ import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 
 function StyleXTurbopackPlugin() {
   throw new Error(
-    `
-    Turbopack does not support webpack plugins. This affects third-party tools that rely on webpack's plugin system for integration. We do support webpack loaders. If you depend on webpack plugins, you'll need to find Turbopack-compatible alternatives or continue using webpack until equivalent functionality is available.
-
-    https://nextjs.org/docs/app/api-reference/turbopack#webpack-plugins
-`
+    "@stylexswc/turbopack-plugin: Turbopack does not support webpack plugins, so this package has no plugin to call. Import '@stylexswc/nextjs-plugin/turbopack' in your Next.js config."
   );
 }
 

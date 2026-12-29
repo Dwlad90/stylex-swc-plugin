@@ -508,7 +508,7 @@ describe('the messages of the rules graph', () => {
       "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create(globalThis.unknown);";
 
     await expect(collect({ 'page.js': "import './broken';", 'broken.js': broken })).rejects.toThrow(
-      /could not compile .*broken\.js\.\n.*stylex/is
+      /could not compile .*broken\.js\. .*rsOptions\.exclude\.\n.*stylex/is
     );
   });
 

@@ -187,7 +187,7 @@ async function followImports(
 
   for (const specifier of missing) {
     warnings.push(
-      `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet.`
+      `StyleX could not find ${specifier}, which ${context.resourcePath} imports. The styles of that module are not in the stylesheet. Correct the import, or add the file of the module to extractionRoots.`
     );
   }
 
@@ -204,7 +204,7 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
       rules: [],
       files: [],
       warnings: [
-        `StyleX cannot read the imports of ${file}. The styles of a module that only this file imports are not in the stylesheet.`,
+        `StyleX cannot read the imports of ${file}. The styles of a module that only this file imports are not in the stylesheet. Add such a module to extractionRoots.`,
       ],
     };
   }
@@ -223,7 +223,10 @@ async function visitModule(run: Run, file: string): Promise<VisitedModule> {
     };
   } catch (error) {
     // Turbopack names only the carrier stylesheet, whose loader stops here.
-    throw new Error(`StyleX could not compile ${file}.\n${errorMessage(error)}`, { cause: error });
+    throw new Error(
+      `StyleX could not compile ${file}. Correct the file, or skip it with rsOptions.exclude.\n${errorMessage(error)}`,
+      { cause: error }
+    );
   }
 }
 

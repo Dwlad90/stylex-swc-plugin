@@ -331,8 +331,7 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
   log::set_max_level(previous_level);
 }
 
-/// With debug logging, the answer of the module resolver is written with the folder where the
-/// search started.
+/// The debug message of the module resolver reads the answer, and must not change it.
 #[test]
 #[serial_test::serial]
 fn resolve_file_path_of_a_package_logs_at_debug() {

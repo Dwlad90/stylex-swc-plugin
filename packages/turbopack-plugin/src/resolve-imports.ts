@@ -62,8 +62,8 @@ export function importResolveOptions(
 
 /**
  * How the compiler finds a token file: the conditions and the fields of `RESOLVER` in the
- * crate `stylex-path-resolver`. The conditions are the ones of Babel. The compiler makes the names of the variables from the path of that
- * file.
+ * crate `stylex-path-resolver`. The conditions are the ones of Babel. The compiler makes the
+ * names of the variables from the path of that file.
  *
  * A package can give the server and the browser different files. With the options of the
  * context, each loader would find its own file, and the stylesheet could set variables
@@ -187,7 +187,8 @@ export async function resolveTokenImports(
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
   const found = await resolveImports(loader, specifiers, COMPILER_RESOLVE_OPTIONS);
-  // The conditions have no effect on a relative import.
+  // The second search starts for each specifier that the first one does not find, as in the
+  // compiler. The conditions have no effect on a relative import.
   const missing = found
     .filter(({ specifier, file }) => file === undefined && !specifier.startsWith('.'))
     .map(({ specifier }) => specifier);

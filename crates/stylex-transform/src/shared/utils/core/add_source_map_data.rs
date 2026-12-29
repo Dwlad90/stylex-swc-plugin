@@ -389,9 +389,8 @@ fn get_short_path(relative_path: &str, state: &StateManager) -> String {
 /// The directory comes from the state, where the compiler puts it. A
 /// compilation with no readable directory shares no path with the file, and
 /// every rule below already answers for a directory the file lies outside. A
-/// directory that no text can spell is still stripped from the front of the
-/// path; only the package it belongs to goes unread, because a package is
-/// looked up by name.
+/// directory whose path is not valid Unicode is still removed from the front of
+/// the path, but the compiler does not read its package.json.
 fn create_short_filename(
   absolute_path: &str,
   state: &StateManager,

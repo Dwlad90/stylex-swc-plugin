@@ -200,14 +200,15 @@ async function startHotServer(
       for (const handler of onConnection) handler();
     },
     /** From now, a connected page asks for the stylesheet after each message. */
-    answerMessages() {
+    answerMessages(stylesheet = '/global.css') {
       const send = server.ws.send.bind(server.ws);
 
       Object.defineProperty(server.ws, 'clients', { value: new Set([{}]) });
       Object.assign(server.ws, {
         send(payload: unknown) {
           if (isHotPayload(payload)) send(payload);
-          void server.transformRequest('/global.css');
+          // The test can close the server before the answer.
+          void server.transformRequest(stylesheet).catch(() => {});
         },
       });
     },
@@ -267,7 +268,8 @@ interface MacroEdit {
   servedCss: string;
   /** The stylesheet after the browser got the new module, without the replaced rules. */
   settledCss: string;
-  updatedPaths: string[];
+  /** A message made the browser get the stylesheet again: an update of it, or a page reload. */
+  isRefreshed: boolean;
 }
 
 // Edits one module. After the first message from the dev server it fetches only
@@ -319,7 +321,7 @@ async function editMacroModule(
       errors,
       servedCss,
       settledCss: await hot.css(),
-      updatedPaths: hot.updatedPaths(),
+      isRefreshed: hot.updatedPaths().includes(hot.cssPath) || reloads(hot.sent) > 0,
     };
   } finally {
     await hot.close();
@@ -332,14 +334,14 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
   // A hot update must use the output of the plugins that run before StyleX. The
   // raw file can have macros that StyleX cannot read.
   describe.each([
-    ['a stylesheet with the marker', { useCssPlaceholder: placeholder }, '/global.css'],
-    ['a standalone stylesheet', { fileName: 'stylex.css' }, '/stylex.css'],
-  ])('of a module with macros, with %s', (_name, options, cssPath) => {
+    ['a stylesheet with the marker', { useCssPlaceholder: placeholder }],
+    ['a standalone stylesheet', { fileName: 'stylex.css' }],
+  ])('of a module with macros, with %s', (_name, options) => {
     test('updates the rules of a module with macros', async () => {
       const edit = await editMacroModule(macroSource('red'), macroSource('blue'), { options });
 
       expect(edit.errors).toEqual([]);
-      expect(edit.updatedPaths).toContain(cssPath);
+      expect(edit.isRefreshed).toBe(true);
       expect(edit.servedCss).toMatch(/color:\s*blue/);
       expect(edit.settledCss).not.toMatch(/color:\s*red/);
     });
@@ -372,7 +374,7 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       });
 
       expect(edit.errors).toEqual([]);
-      expect(edit.updatedPaths).toContain(cssPath);
+      expect(edit.isRefreshed).toBe(true);
       expect(edit.settledCss).not.toMatch(/color:\s*red/);
     });
 
@@ -1125,6 +1127,61 @@ ${ACCEPT_UPDATES}`,
         await wait(2000);
 
         expect(compiles).toBe(1);
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // Vite sends an imported stylesheet with the component, and the hook sends a linked one.
+    test.each([
+      ['imported', 'global.css'],
+      ['linked', 'global.css?direct'],
+    ])('compiles the %s stylesheet one time for an edit', async (_name, stylesheet) => {
+      const record = recordCompiles();
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        { options: { useCssPlaceholder: placeholder }, plugins: [record] }
+      );
+      const compiles = () => record.compiled.filter(file => file === stylesheet).length;
+
+      try {
+        await hot.server.transformRequest('/main.js');
+        await hot.server.transformRequest(`/${stylesheet}`);
+        await hot.quiet();
+        hot.answerMessages(`/${stylesheet}`);
+        record.compiled.length = 0;
+        await hot.edit('main.js', styled('blue'));
+        await waitUntilSteady(compiles, 'compiling the stylesheet');
+
+        expect(compiles()).toBe(1);
+        // The next edit is not a repeat of this one.
+        await hot.edit('main.js', styled('green'));
+        await vi.waitFor(() => expect(compiles()).toBe(2), { timeout: 10_000 });
+      } finally {
+        await hot.close();
+      }
+    });
+
+    // A framework can answer an edit with its own message.
+    test('still sends the stylesheet if a plugin stops the update of Vite', async () => {
+      const stopUpdate: Plugin = {
+        name: 'stop-update',
+        enforce: 'post',
+        hotUpdate() {
+          return this.environment.name === 'client' ? [] : undefined;
+        },
+      };
+      const hot = await startHotServer(
+        { 'main.js': styled('red') },
+        { options: { useCssPlaceholder: placeholder }, plugins: [stopUpdate] }
+      );
+
+      try {
+        await hot.open('/main.js');
+        await hot.edit('main.js', styled('blue'));
+        await hot.quiet();
+
+        expect(hot.updatedPaths()).toContain('/global.css');
       } finally {
         await hot.close();
       }

@@ -65,23 +65,19 @@ interface RunningCompile {
 }
 
 /**
- * Helper function to invalidate and collect CSS modules containing the placeholder.
- * Used to avoid code duplication in HMR handling.
+ * The CSS modules whose file contains the marker.
  * @param server - Vite dev server instance
  * @param placeholder - CSS placeholder string to search for
- * @returns Array of CSS modules that contain the placeholder
+ * @param cssMarkerCache - The known answers, by file path. This adds the new ones.
  */
-async function invalidateAndCollectCssModules(
+async function collectMarkerModules(
   server: ViteDevServer,
   placeholder: NormalizedOptions['useCssPlaceholder'],
-  carriesMarker: Map<string, boolean>
+  cssMarkerCache: Map<string, boolean>
 ): Promise<ModuleNode[]> {
   const cssModules: ModuleNode[] = [];
 
-  // Skip if placeholder is not a string
-  if (!placeholder || typeof placeholder !== 'string') {
-    return cssModules;
-  }
+  if (!placeholder) return cssModules;
 
   // `mod.file` is the id without its query, so a stylesheet the browser
   // fetched through `<link>` (registered as `style.css?direct`) is matched
@@ -103,17 +99,14 @@ async function invalidateAndCollectCssModules(
         // Whether a stylesheet holds the marker only changes when the file
         // does, and the watcher already reports that, so this is read once
         // rather than on every refresh.
-        let holdsMarker = carriesMarker.get(mod.file);
+        let holdsMarker = cssMarkerCache.get(mod.file);
 
         if (holdsMarker === undefined) {
           holdsMarker = (await promises.readFile(mod.file, 'utf8')).includes(placeholder);
-          carriesMarker.set(mod.file, holdsMarker);
+          cssMarkerCache.set(mod.file, holdsMarker);
         }
 
-        if (holdsMarker) {
-          server.moduleGraph.invalidateModule(mod);
-          cssModules.push(mod);
-        }
+        if (holdsMarker) cssModules.push(mod);
       } catch (e) {
         // Log read errors for debugging HMR issues
         console.debug(`[stylex-unplugin] Failed to read CSS file "${mod.file}":`, e);
@@ -355,6 +348,9 @@ export default function createViteDevSheet({
   let rulesRevision = 0;
   let refreshedRulesRevision = 0;
   let cssRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // The last edit for which the hot update hook updated the stylesheets with the marker, and
+  // the revision of the rules at that moment.
+  let lastEdit: { readonly revision: number; readonly timestamp: number } | null = null;
   // The refresh that runs at this moment, and the revision that it covers.
   let runningRefresh: { readonly revision: number; readonly end: Promise<void> } | null = null;
   // A refresh whose update never reached the browser leaves the stylesheet
@@ -472,23 +468,20 @@ export default function createViteDevSheet({
         // told to refetch the served stylesheet instead.
         bundledDevCss.refresh();
       } else {
-        // Find all CSS modules that actually contain the placeholder
-        const cssModules = await invalidateAndCollectCssModules(
-          server,
-          cssPlaceholder,
-          cssMarkerCache
-        );
-        const paths = cssModules.map(mod => mod.url);
-
+        const cssModules = await collectMarkerModules(server, cssPlaceholder, cssMarkerCache);
+        const oldModules = cssModules.filter(module => !hasEditUpdate(server, module));
+        const paths = oldModules.map(({ url }) => url);
         const standalonePath = cssPlaceholder ? null : linkPath();
 
         if (standalonePath) paths.push(standalonePath);
 
-        if (paths.length > 0) {
-          // A page loads its modules before it opens its socket.
+        for (const module of oldModules) server.moduleGraph.invalidateModule(module);
+
+        // A page loads its modules before it opens its socket.
+        if (cssModules.length > 0 || standalonePath) {
           isStylesheetUnannounced = server.ws.clients.size === 0;
-          server.ws.send(stylesheetUpdate(paths));
         }
+        if (paths.length > 0) server.ws.send(stylesheetUpdate(paths));
       }
 
       // Only now is the revision genuinely covered. Recording it before the
@@ -510,6 +503,19 @@ export default function createViteDevSheet({
         scheduleCssRefresh();
       }
     }
+  }
+
+  // Tells if the browser got the newest stylesheet with the last edit. A second message would
+  // compile and load the same stylesheet again. Vite writes the time of the edit on each module
+  // that it sends. It does not send the stylesheet if a different plugin stops the update.
+  function hasEditUpdate(server: ViteDevServer, { id, lastHMRTimestamp }: ModuleNode): boolean {
+    if (id === null || lastEdit?.revision !== rulesRevision) return false;
+    if (linkedStylesheets.has(id)) return true;
+
+    const clientGraph = server.environments?.client.moduleGraph;
+    const sentAt = clientGraph ? clientGraph.getModuleById(id)?.lastHMRTimestamp : lastHMRTimestamp;
+
+    return sentAt !== undefined && sentAt >= lastEdit.timestamp;
   }
 
   // Tells if a page with an open socket has old rules, and no message to it is due. If a
@@ -741,6 +747,7 @@ export default function createViteDevSheet({
 
     currentServer = server;
     runningRefresh = null;
+    lastEdit = null;
     refreshedRulesRevision = rulesRevision;
     cssRefreshFailures = 0;
     cssMarkerCache.clear();
@@ -814,6 +821,7 @@ export default function createViteDevSheet({
     server,
     modules,
     read,
+    timestamp,
   }: HmrContext): Promise<ModuleNode[] | undefined> {
     // For example a stylesheet or an image, which have no StyleX code. The
     // parts of a Vue file have their own extensions in the module id.
@@ -864,7 +872,12 @@ export default function createViteDevSheet({
       return undefined;
     }
 
-    const cssModules = await invalidateAndCollectCssModules(server, cssPlaceholder, cssMarkerCache);
+    const cssModules = await collectMarkerModules(server, cssPlaceholder, cssMarkerCache);
+
+    for (const module of cssModules) server.moduleGraph.invalidateModule(module);
+
+    lastEdit = { revision: rulesRevision, timestamp };
+
     const isLinked = ({ id }: ModuleNode) => id !== null && linkedStylesheets.has(id);
     const linked = cssModules.filter(isLinked);
 

@@ -8,7 +8,6 @@ import StyleXRspackPlugin, {
   buildVirtualCssPattern,
 } from '@stylexswc/rspack-plugin';
 import type { StyleXPluginOption } from '@stylexswc/rspack-plugin';
-import withRspack from 'next-rspack';
 import { warn } from 'next/dist/build/output/log';
 import { lazyPostCSS } from 'next/dist/build/webpack/config/blocks/css';
 import type { ConfigurationContext as WebpackConfigurationContext } from 'next/dist/build/webpack/config/utils';
@@ -219,6 +218,26 @@ function getStyleXVirtualCssLoader(
   return loaders;
 }
 
+/**
+ * Loads the Rspack adapter of Next.js, which is an optional peer. Only its absence gets a new
+ * error. An adapter that is there and cannot load has a different problem.
+ */
+const loadAdapter = (): ((config: NextConfig) => NextConfig) => {
+  try {
+    // oxlint-disable-next-line typescript/no-require-imports
+    return require('next-rspack') as typeof import('next-rspack');
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Cannot find module 'next-rspack'")) {
+      throw new Error(
+        '@stylexswc/nextjs-plugin/rspack needs the Rspack adapter. Install `next-rspack` in the version of your Next.js.',
+        { cause: error }
+      );
+    }
+
+    throw error;
+  }
+};
+
 const withStyleX =
   (pluginOptions?: StyleXNextRspackPluginOption) =>
   (nextConfig: NextConfig = {}): NextConfig => {
@@ -261,7 +280,7 @@ const withStyleX =
     // `withRspack` switches Next.js to the Rspack bundler for this config
     // (sets NEXT_RSPACK); applied to the final config object so users don't
     // have to compose `next-rspack` themselves
-    return withRspack({
+    return loadAdapter()({
       ...nextConfig,
       ...(useAppRouterRegistry
         ? {

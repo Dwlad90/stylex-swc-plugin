@@ -30,9 +30,6 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 vi.mock('next/dist/build/output/log', () => ({ warn }));
-vi.mock('next-rspack', () => ({
-  default: (config: NextConfig) => config,
-}));
 vi.mock('@stylexswc/rspack-plugin', () => ({
   default: function (options: Record<string, unknown>) {
     rspackPluginOptions.push(options);

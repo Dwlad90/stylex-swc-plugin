@@ -27,8 +27,8 @@ export interface Link {
 /** The text or the link of each file of a project, by path with `/` separators. */
 export type ProjectFiles = Record<string, string | Link>;
 
-/** The bundler that `next build` uses. */
-export type Bundler = 'turbopack' | 'webpack';
+/** The bundler that `next build` uses. Rspack has no flag: the config selects it. */
+export type Bundler = 'turbopack' | 'webpack' | 'rspack';
 
 /** More environment variables of a build. */
 export type BuildEnvironment = Record<string, string>;
@@ -142,7 +142,7 @@ async function runBuild(
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
-      [NEXT_CLI, 'build', `--${bundler}`],
+      [NEXT_CLI, 'build', ...(bundler === 'rspack' ? [] : [`--${bundler}`])],
       {
         cwd,
         timeout: BUILD_TEST_TIMEOUT - 10_000,

@@ -129,7 +129,8 @@ afterEach(() => {
   }
 });
 
-describe('@stylexswc/nextjs-plugin/rspack persistent cache', () => {
+// `rspack-cache-build.test.ts` tests the installed Next.js, which has the cache in a different field.
+describe('the persistent cache with the config of Next.js 16.1 and 16.2', () => {
   test('uses the normalized Next.js page extensions when detecting a proxy entry', () => {
     const projectDirectory = createProject('proxy.custom');
     const config = applyRspackConfig(
@@ -298,4 +299,15 @@ describe('@stylexswc/nextjs-plugin/rspack persistent cache', () => {
     expect(config.experiments?.cache).toBe(false);
     expect(warn).toHaveBeenCalledOnce();
   });
+});
+
+test('the dev server keeps a memory cache when the option stops the persistent one', () => {
+  const { webpack: configure } = withStyleX({
+    extractCSS: false,
+    rspackServerPersistentCache: false,
+  })({});
+  const context = createContext(createProject('app.ts'), { dev: true });
+  const config = configure?.({ cache: { type: 'persistent' } }, context) as webpack.Configuration;
+
+  expect(config.cache).toEqual({ type: 'memory' });
 });

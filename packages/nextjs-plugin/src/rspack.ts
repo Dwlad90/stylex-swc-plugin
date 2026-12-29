@@ -19,14 +19,16 @@ import type { Processor as PostCSSProcessor } from 'postcss';
 import type webpack from 'webpack';
 
 /** Rspack-only; absent from the webpack `Configuration` type Next.js hands us */
-type RspackPersistentCache = false | { type: 'persistent' | 'memory'; [key: string]: unknown };
+type RspackCache = boolean | { type: 'persistent' | 'memory'; [key: string]: unknown };
 
 type RspackExperiments = NonNullable<webpack.Configuration['experiments']> & {
-  cache?: RspackPersistentCache;
+  /** Next.js 16.1 and 16.2 have the persistent cache here, and not in `cache`. */
+  cache?: RspackCache;
 };
 
-type RspackConfiguration = Omit<webpack.Configuration, 'experiments'> &
+type RspackConfiguration = Omit<webpack.Configuration, 'cache' | 'experiments'> &
   WebpackConfigurationContext & {
+    cache?: RspackCache;
     experiments?: RspackExperiments;
   };
 
@@ -34,23 +36,25 @@ export interface StyleXNextRspackPluginOption extends StyleXPluginOption {
   /**
    * Whether the server compilers keep Rspack's persistent cache.
    *
-   * Next.js 16 turns on `experiments.cache = { type: 'persistent' }` for
-   * every `next-rspack` compiler. With a `proxy.ts`/`middleware.ts` entry
-   * that cache degrades catastrophically in the server compilers: the build
-   * spends its time in Rspack's native filesystem layer walking the whole
-   * workspace, and warm builds are slower than cold ones (measured on the
-   * example app: 1.6s -> 27s cold, 50s warm; unbounded in large monorepos).
+   * Next.js turns on the persistent cache for every `next-rspack` compiler
+   * since 16.1. In 16.1 and 16.2, a `proxy.ts`/`middleware.ts` entry makes
+   * that cache very slow in the server compilers: the build spends its time in
+   * Rspack's native filesystem layer walking the whole workspace, and warm
+   * builds are slower than cold ones (measured on the example app: 1.6s -> 27s
+   * cold, 50s warm; unbounded in large monorepos). Next.js 16.4.6 does not
+   * have this problem.
    *
-   * Left unset, the cache is disabled for the server compilers of a
-   * **production build** when a proxy/middleware entry is detected. `next dev`
-   * is left alone: it shows no such stall, and keeping its cache is worth
-   * ~200ms on the first compile of a route. Set `true` to keep Next.js'
-   * setting untouched, `false` to always disable it (dev included).
+   * Left unset, the cache is disabled only with Next.js 16.1 and 16.2, for the
+   * server compilers of a **production build** when a proxy/middleware entry
+   * is detected. `next dev` is left alone: it shows no such stall, and keeping
+   * its cache is worth ~200ms on the first compile of a route. Set `true` to
+   * keep Next.js' setting untouched, `false` to always disable it (dev
+   * included, in each version of Next.js).
    *
    * Auto-detection also stands down when your own `webpack()` hook configures
    * `experiments.cache` itself, so an explicit choice there always wins.
    *
-   * @default undefined (auto-detect, production builds only)
+   * @default undefined (auto-detect, production builds of Next.js 16.1 and 16.2 only)
    */
   rspackServerPersistentCache?: boolean;
 }
@@ -75,7 +79,7 @@ const toPosixPath = (value: string): string => value.split(path.sep).join('/');
  * `webpack()` hook configured it. Returns `undefined` when the field is absent,
  * which callers must treat as "no choice made" rather than as a change.
  */
-const snapshotPersistentCache = (cache: RspackPersistentCache | undefined): string | undefined => {
+const snapshotPersistentCache = (cache: RspackCache | undefined): string | undefined => {
   if (cache === undefined) {
     return undefined;
   }
@@ -124,6 +128,20 @@ const findNextjsProxyEntry = (dir: string, pageExtensions?: string[]): string | 
   }
 
   return undefined;
+};
+
+/** Turns off the persistent cache, in the field where this version of Next.js has it. */
+const disablePersistentCache = (
+  config: RspackConfiguration,
+  hasCacheInExperiments: boolean,
+  isDev: boolean
+): void => {
+  if (hasCacheInExperiments) {
+    config.experiments = { ...config.experiments, cache: false };
+  } else if (typeof config.cache === 'object' && config.cache.type === 'persistent') {
+    // The dev server still needs the memory cache for its rebuilds.
+    config.cache = isDev ? { type: 'memory' } : false;
+  }
 };
 
 type CssExtractPluginClass = {
@@ -265,6 +283,8 @@ const withStyleX =
           );
         }
 
+        const hasCacheInExperiments = config.experiments?.cache !== undefined;
+
         // Snapshotted around the user's hook so an `experiments.cache` they set
         // themselves wins over the auto-detected workaround below. Serialized
         // rather than compared by reference: hooks commonly mutate the existing
@@ -295,14 +315,18 @@ const withStyleX =
           );
         }
 
-        // Upstream workaround: Next.js 16 enables Rspack's persistent cache for
-        // every compiler, and a proxy/middleware entry makes it pathological in
-        // the server compilers (see `rspackServerPersistentCache`). Scoped to
+        // Upstream workaround: with Next.js 16.1 and 16.2, a proxy/middleware
+        // entry makes Rspack's persistent cache pathological in the server
+        // compilers (see `rspackServerPersistentCache`). Scoped to
         // the server compilers so the client keeps its cache, and to production
         // builds — `next dev` shows no such stall, and keeping its cache is
         // worth ~200ms on first compile of a route.
         if (isServer && rspackServerPersistentCache !== true) {
-          const autoDetect = !dev && rspackServerPersistentCache !== false && !userConfiguredCache;
+          const autoDetect =
+            hasCacheInExperiments &&
+            !dev &&
+            rspackServerPersistentCache !== false &&
+            !userConfiguredCache;
           const proxyEntry = autoDetect
             ? getNextjsProxyEntry(ctx.dir, ctx.config.pageExtensions)
             : undefined;
@@ -327,8 +351,7 @@ const withStyleX =
           }
 
           if (disableCache) {
-            config.experiments ??= {};
-            config.experiments.cache = false;
+            disablePersistentCache(config, hasCacheInExperiments, dev);
 
             if (!persistentCacheNoticeShown) {
               persistentCacheNoticeShown = true;
@@ -336,7 +359,7 @@ const withStyleX =
                 proxyEntry
                   ? [
                       "@stylexswc/nextjs-plugin/rspack: disabling Rspack's persistent cache for the",
-                      `server compilers — "${proxyEntry}" makes it pathologically slow on Next.js 16`,
+                      `server compilers — "${proxyEntry}" makes it pathologically slow on Next.js 16.1 and 16.2`,
                       '(builds can appear to hang). Set "rspackServerPersistentCache: true" to keep it.',
                     ].join(' ')
                   : [

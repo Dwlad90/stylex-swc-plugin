@@ -50,6 +50,13 @@ import * as stylex from '@stylexjs/stylex';
 export const labelStyles = stylex.create({ root: { color: '${color}' } });
 ${code}`;
 
+/** A file with one typed variable. `color` is the code of its value. */
+const tokens = (color: string): string => `
+import * as stylex from '@stylexjs/stylex';
+
+export const tokens = stylex.defineVars({ color: stylex.types.color(${color}) });
+`;
+
 const FILES = {
   'index.html': '<div id="root"></div><script type="module" src="/index.tsx"></script>',
   'global.css': MARKER,
@@ -96,6 +103,7 @@ document.getElementById('root')!.innerHTML =
   'slow.ts': 'export {};\n',
   'lazy.tsx': counter(RED),
   'counter.tsx': counter(RED),
+  'tokens.stylex.ts': tokens(`{ default: '${BLUE}', '@media (min-width: 1px)': '${RED}' }`),
 };
 
 type StylesheetKind = 'a standalone stylesheet' | 'a stylesheet with the marker';
@@ -111,11 +119,13 @@ const test = base.extend<{
   stylesheet: StylesheetKind;
   /** Vite compiles the modules of a page before the page asks for them. */
   preTransformRequests: boolean;
+  useCSSLayers: boolean;
   project: DevProject;
 }>({
   preTransformRequests: [true, { option: true }],
   stylesheet: ['a standalone stylesheet', { option: true }],
-  project: async ({ preTransformRequests, stylesheet }, use) => {
+  useCSSLayers: [false, { option: true }],
+  project: async ({ preTransformRequests, stylesheet, useCSSLayers }, use) => {
     // In the directory of the app, so that the packages resolve.
     const root = await mkdtemp(path.join(import.meta.dirname, '.project-'));
     const write = (file: string, text: string) => writeFile(path.join(root, file), text);
@@ -149,6 +159,7 @@ const test = base.extend<{
           },
           stylex({
             useCssPlaceholder: stylesheet === 'a stylesheet with the marker' ? MARKER : false,
+            useCSSLayers,
             rsOptions: { dev: true, unstable_moduleResolution: { type: 'commonJS' } },
           }),
         ],
@@ -258,6 +269,32 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
     }) => {
       await expectNoLostColor(page, project, { slow: /\/(global|stylex)\.css/, delay: 400 });
     });
+
+    // The page always uses the variables, so the rule of the old media query must not stay.
+    for (const useCSSLayers of [false, true]) {
+      test.describe(useCSSLayers ? 'in layers' : 'without layers', () => {
+        test.use({ useCSSLayers });
+
+        test('shows the new value of a typed variable immediately', async ({ page, project }) => {
+          await project.edit(
+            'counter.tsx',
+            `import { tokens } from './tokens.stylex';${counter(RED).replace(`'${RED}'`, 'tokens.color')}`
+          );
+          await page.goto(project.url);
+
+          const button = page.getByRole('button');
+
+          await expect(button).toHaveCSS('color', RED);
+
+          const newStylesheet = page.waitForResponse(/\/(global|stylex)\.css/);
+
+          await project.edit('tokens.stylex.ts', tokens(`'${BLUE}'`));
+          await newStylesheet;
+          // Less than the time for which the server keeps the old rules.
+          await expect(button).toHaveCSS('color', BLUE, { timeout: 900 });
+        });
+      });
+    }
 
     test('reloads the page when a styles file gets its first component', async ({
       page,

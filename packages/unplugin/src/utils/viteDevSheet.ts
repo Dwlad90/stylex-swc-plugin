@@ -379,12 +379,10 @@ export default function createViteDevSheet({
 
     if (!moduleGraph) return;
 
-    for (const [file, holdsMarker] of cssMarkerCache) {
-      if (!holdsMarker) continue;
+    for (const id of [...stylesheetRevisions.keys(), ...linkedStylesheets]) {
+      const module = moduleGraph.getModuleById(id);
 
-      for (const module of moduleGraph.getModulesByFile(file) ?? []) {
-        moduleGraph.invalidateModule(module);
-      }
+      if (module) moduleGraph.invalidateModule(module);
     }
   }
 

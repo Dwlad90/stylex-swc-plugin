@@ -645,6 +645,26 @@ ${ACCEPT_UPDATES}`,
       }
     });
 
+    test('drops the old rules also after an edit of the stylesheet', async () => {
+      const hot = await startHotServer({ 'main.js': styled('red') }, { options });
+
+      try {
+        await hot.open('/main.js');
+        await hot.edit('main.js', styled('blue'));
+        // The refresh for the edit reads the stylesheet, so it must end before the next edit.
+        await waitUntilSteady(() => hot.sent.length, 'sending messages');
+        await hot.edit('global.css', `body{margin:0}${placeholder}\n`);
+        // Vite keeps this answer, and it has the old rule.
+        expect(await hot.css()).toMatch(/margin:\s*0[^]*color:\s*red/);
+        await hot.get('/main.js');
+        await hot.quiet();
+
+        expect(await hot.css()).not.toMatch(/color:\s*red/);
+      } finally {
+        await hot.close();
+      }
+    });
+
     // The server keeps data in its modules, and a second run of them loses it.
     test('does not run the modules of the server again when it drops the old rules', async () => {
       const acceptInBrowser = 'import.meta.hot?.accept();\n';

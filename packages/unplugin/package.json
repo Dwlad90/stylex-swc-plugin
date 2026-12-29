@@ -137,8 +137,7 @@
   "dependencies": {
     "@stylexswc/plugin-shared": "catalog:internal",
     "@stylexswc/rs-compiler": "catalog:internal",
-    "unplugin": "catalog:bundlers",
-    "vite": "catalog:bundlers"
+    "unplugin": "catalog:bundlers"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "catalog:tooling",
@@ -156,6 +155,7 @@
     "rollup": "catalog:bundlers",
     "tsdown": "catalog:bundlers",
     "typescript": "catalog:types",
+    "vite": "catalog:bundlers",
     "vitest": "catalog:testing",
     "vue": "catalog:frameworks",
     "webpack": "catalog:bundlers"

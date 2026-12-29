@@ -13,7 +13,10 @@ import type { ResolvedImport } from './resolve-imports';
 import type { GraphLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
-type Context = Pick<LoaderContext<unknown>, 'addDependency' | 'getResolve' | 'sourceMap'>;
+type Context = Pick<
+  LoaderContext<unknown>,
+  'addDependency' | 'addMissingDependency' | 'getResolve' | 'sourceMap'
+>;
 
 /** Whether each file has styles. Many modules can import one file. */
 const hasStylesByFile = new Map<string, Promise<boolean>>();

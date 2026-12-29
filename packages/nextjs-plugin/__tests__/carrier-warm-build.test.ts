@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { expect, test } from 'vitest';
@@ -209,4 +209,57 @@ test(
     });
   },
   (STEPS.length + 3) * BUILD_TEST_TIMEOUT
+);
+
+// The name of a variable has the path of the token file that the compiler finds, and only
+// Turbopack decides which loaders run in a warm build.
+test(
+  'the code and the sheet agree after a second token file disappears, and after it is back',
+  async () => {
+    const tokens =
+      "import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: 'red' });";
+    const second = { 'modules/t.stylex.js': tokens };
+    const files: ProjectFiles = {
+      ...BASE,
+      ...second,
+      'modules/t.stylex.ts': tokens,
+      'app/page.js': [
+        "import * as stylex from '@stylexjs/stylex';",
+        "import { t } from '../modules/t.stylex';",
+        'const styles = stylex.create({ root: { color: t.ink } });',
+        'export default function P() { return <main {...stylex.props(styles.root)} />; }',
+      ].join('\n'),
+    };
+    const stateOf = (result: BuildResult) => {
+      const css = onlySheetOf(result);
+      const html = readFileSync(
+        path.join(result.projectDir, '.next/server/app/index.html'),
+        'utf8'
+      );
+      const [, className = 'no class'] = /<main class="([^"]+)"/.exec(html) ?? [];
+      const variable = new RegExp(`\\.${className}[^{]*\\{color:var\\((--[\\w-]+)\\)`).exec(
+        css
+      )?.[1];
+
+      return { variable, isSet: css.includes(`${variable}:red`) };
+    };
+
+    await buildWith('turbopack', files, {}, async first => {
+      const both = stateOf(first);
+
+      remove(first.projectDir, 'modules/t.stylex.js');
+
+      const one = stateOf(await first.rebuild());
+
+      writeFiles(first.projectDir, second);
+
+      const bothAgain = stateOf(await first.rebuild());
+
+      expect(both).toEqual({ variable: expect.any(String), isSet: true });
+      expect(one).toEqual({ variable: expect.any(String), isSet: true });
+      expect(one.variable).not.toBe(both.variable);
+      expect(bothAgain).toEqual(both);
+    });
+  },
+  3 * BUILD_TEST_TIMEOUT
 );

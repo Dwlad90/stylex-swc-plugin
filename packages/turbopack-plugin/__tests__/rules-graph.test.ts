@@ -462,6 +462,7 @@ describe('the compile memo of the rules graph', () => {
     const { code } = await compileOtherFile(
       {
         addDependency: () => undefined,
+        addMissingDependency: () => undefined,
         getResolve: () => () => Promise.reject(new Error('not found')),
         sourceMap: false,
       },

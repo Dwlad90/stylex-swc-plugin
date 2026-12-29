@@ -180,7 +180,11 @@ describe('stylexTurbopackLoader', () => {
         ? Promise.resolve('/project/src/a.stylex.js')
         : Promise.reject(new Error('no'))
     );
-    const context = { addDependency: () => undefined, getResolve: () => resolve };
+    const context = {
+      addDependency: () => undefined,
+      addMissingDependency: () => undefined,
+      getResolve: () => resolve,
+    };
 
     const code = await runLoader(ledgerOptions(), source, context);
 
@@ -243,6 +247,7 @@ describe('stylexTurbopackLoader', () => {
     const context: Partial<Context> = {
       sourceMap: true,
       addDependency: () => undefined,
+      addMissingDependency: () => undefined,
       getResolve: () => () => Promise.reject(new Error('no')),
     };
     const source = [

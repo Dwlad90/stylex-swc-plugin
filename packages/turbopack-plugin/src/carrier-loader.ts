@@ -29,6 +29,7 @@ export type CarrierLoaderOptions = LoaderVersions & {
 type Context = Pick<
   LoaderContext<CarrierLoaderOptions>,
   | 'addDependency'
+  | 'addMissingDependency'
   | 'emitWarning'
   | 'getOptions'
   | 'getResolve'

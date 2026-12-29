@@ -36,6 +36,7 @@ function runLoader(resourcePath = carrierPath): Promise<string> {
     mode: 'production' as const,
     sourceMap: false,
     addDependency: () => undefined,
+    addMissingDependency: () => undefined,
     emitWarning: () => undefined,
     getResolve: () => (directory: string, specifier: string) =>
       specifier.startsWith('.')

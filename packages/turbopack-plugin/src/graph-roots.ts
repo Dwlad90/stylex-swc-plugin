@@ -6,11 +6,13 @@
  * only. This file loads no compiler.
  */
 
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
 import type * as FastGlob from 'fast-glob';
+
+import { isFile } from './file-state';
 
 /**
  * The files of the App Router that can render an element, without extension.
@@ -48,15 +50,6 @@ export interface GraphRoots {
   readonly files: readonly string[];
   /** The globs of `extractionRoots` that match no file. */
   readonly unusedGlobs: readonly string[];
-}
-
-/** Tells whether a path is a file, or a link to one. A link that goes in a circle is not. */
-function isFile(file: string): boolean {
-  try {
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /** Lists the files of a route directory whose name matches the pattern. */

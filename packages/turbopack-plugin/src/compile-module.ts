@@ -8,7 +8,7 @@ import type { LoaderContext } from 'webpack';
 
 import { memoizeCompile, recordRules } from './compile-memo';
 import { nearestPackageOf, packageFingerprintOf } from './package-of';
-import { canRead, resolveTokenImports } from './resolve-imports';
+import { canRead, resolveTokenImports, watchTokenSearch } from './resolve-imports';
 import type { ResolvedImport } from './resolve-imports';
 import type {
   CarrierSetupLoaderOptions,
@@ -20,7 +20,7 @@ import { compilerOptionsOf } from './utils';
 
 type Context = Pick<
   LoaderContext<unknown>,
-  'addDependency' | 'context' | 'getResolve' | 'resourcePath' | 'sourceMap'
+  'addDependency' | 'addMissingDependency' | 'context' | 'getResolve' | 'resourcePath' | 'sourceMap'
 >;
 
 const filesOf = (imports: readonly ResolvedImport[]): string[] =>
@@ -66,7 +66,7 @@ export function isTokenImport(
  * The class name of a style can have the path of a token file in it, and the name
  * of the package of that file. The compiler finds the file, and Turbopack does not
  * see that. This call tells it, so it runs the loader again when a token file or one of
- * the packages gets a new name. Without this, the class names in the code and in the
+ * the packages gets a new name, or when the compiler would find a different file. Without this, the class names in the code and in the
  * stylesheet could be different.
  */
 async function resolveTokenFiles(
@@ -78,6 +78,12 @@ async function resolveTokenFiles(
     loader,
     imports.filter(specifier => isTokenImport(specifier, options))
   );
+
+  for (const { specifier, file } of found) {
+    if (file !== undefined) {
+      watchTokenSearch(loader, { specifier, file });
+    }
+  }
 
   await watchPackages(loader, filesOf(found));
 
@@ -180,6 +186,9 @@ export const compileOtherFile = (
     {
       addDependency: dependency => {
         loader.addDependency(dependency);
+      },
+      addMissingDependency: dependency => {
+        loader.addMissingDependency(dependency);
       },
       context: path.dirname(file),
       getResolve: loader.getResolve,

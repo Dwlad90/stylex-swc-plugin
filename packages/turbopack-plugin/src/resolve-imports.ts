@@ -1,10 +1,11 @@
 /** Finds the files that a module imports. */
 
-import { statSync } from 'node:fs';
 import path from 'node:path';
 
 import { memoized } from '@stylexswc/plugin-shared/memoized';
 import type { LoaderContext } from 'webpack';
+
+import { isFile } from './file-state';
 
 export interface ResolvedImport {
   readonly specifier: string;
@@ -125,6 +126,16 @@ export async function resolveImports(
   );
 }
 
+/** Gives the paths that the compiler tries for a token import, in its order. */
+function compilerCandidatesOf(specifier: string, file: string): string[] {
+  const extensionOf = (name: string) =>
+    COMPILER_EXTENSIONS.find(extension => name.endsWith(extension)) ?? '';
+  const stem = file.slice(0, file.length - extensionOf(file).length);
+  const extensions = [extensionOf(specifier), ...COMPILER_EXTENSIONS].filter(Boolean);
+
+  return Array.from(new Set(extensions), extension => stem + extension);
+}
+
 /**
  * Gives the files that can have the variables of a token import: the answer of Turbopack,
  * and the file beside it that the compiler takes, if that is a different one.
@@ -133,21 +144,35 @@ export async function resolveImports(
  * for `./t.stylex.js`. The compiler takes the first one, so the stylesheet would have no
  * value for the variables in the code. But if a package or an alias names the exact file,
  * the compiler takes that one too. Only the compiler knows which case it is, and the rules
- * of one more token file do no harm.
- *
- * Turbopack does not see this search. If a second file appears or disappears, the result
- * changes with the next edit of the module.
+ * of one more token file do no harm. Turbopack does not see this search. See
+ * `watchTokenSearch`.
  */
 export function tokenFilesOf(specifier: string, file: string): string[] {
-  const extensionOf = (name: string) =>
-    COMPILER_EXTENSIONS.find(extension => name.endsWith(extension)) ?? '';
-  const stem = file.slice(0, file.length - extensionOf(file).length);
-  const compilerFile = [extensionOf(specifier), ...COMPILER_EXTENSIONS]
-    .filter(Boolean)
-    .map(extension => stem + extension)
-    .find(name => statSync(name, { throwIfNoEntry: false })?.isFile());
+  const compilerFile = compilerCandidatesOf(specifier, file).find(isFile);
 
   return compilerFile === undefined || compilerFile === file ? [file] : [file, compilerFile];
+}
+
+/**
+ * Runs the loader again when a file appears or disappears that the compiler would take before
+ * a token file. The names of the variables have the path of the token file, so the code and
+ * the stylesheet would then have different names.
+ *
+ * An edit of such a second file also runs the loader again. Few projects have one.
+ */
+export function watchTokenSearch(
+  loader: Pick<LoaderContext<unknown>, 'addDependency' | 'addMissingDependency'>,
+  { specifier, file }: Required<ResolvedImport>
+): void {
+  const candidates = compilerCandidatesOf(specifier, file);
+
+  for (const candidate of candidates.slice(0, Math.max(0, candidates.indexOf(file)))) {
+    if (isFile(candidate)) {
+      loader.addDependency(candidate);
+    } else {
+      loader.addMissingDependency(candidate);
+    }
+  }
 }
 
 /** Finds the token files of each import. An import can have two, or one with no file. */

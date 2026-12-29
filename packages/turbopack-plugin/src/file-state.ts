@@ -11,6 +11,15 @@ export function readIfPresent(file: string): string | undefined {
   }
 }
 
+/** Tells whether a path is a file, or a link to one. A link that goes in a circle is not. */
+export function isFile(file: string): boolean {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export interface FileState {
   /** The time of the last change, as `mtimeMs`. */
   readonly changeTime: number;

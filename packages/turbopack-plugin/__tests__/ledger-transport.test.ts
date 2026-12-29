@@ -128,6 +128,9 @@ function load(
       addDependency: (dependency: string) => {
         watchedByLoaders.add(dependency);
       },
+      addMissingDependency: (dependency: string) => {
+        watchedByLoaders.add(dependency);
+      },
       getLogger: () =>
         loaderContext<ReturnType<LoaderContext<unknown>['getLogger']>>({ warn: () => undefined }),
       getOptions: () => loaderOptions(rsOptions),

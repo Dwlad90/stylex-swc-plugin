@@ -47,7 +47,7 @@ export interface RulesGraphOptions {
 
 type LoaderOfGraph = Pick<
   LoaderContext<unknown>,
-  'addDependency' | 'emitWarning' | 'getResolve' | 'mode' | 'sourceMap'
+  'addDependency' | 'addMissingDependency' | 'emitWarning' | 'getResolve' | 'mode' | 'sourceMap'
 >;
 
 /** What the graph needs to visit one module. */
@@ -289,6 +289,12 @@ export async function rulesOfGraph(
       if (!watched.has(file)) {
         watched.add(file);
         loader.addDependency(file);
+      }
+    },
+    addMissingDependency: file => {
+      if (!watched.has(file)) {
+        watched.add(file);
+        loader.addMissingDependency(file);
       }
     },
     emitWarning: warning => {

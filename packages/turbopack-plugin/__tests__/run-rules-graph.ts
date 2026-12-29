@@ -55,6 +55,8 @@ export interface CollectedGraph {
   warnings: string[];
   /** The files that run the loader again when they change. */
   dependencies: string[];
+  /** The files that run the loader again when they appear. */
+  missingDependencies: string[];
   /** The number of searches for an import that Turbopack did. */
   searches: number;
 }
@@ -73,12 +75,16 @@ export async function runRulesGraph({
 }: Run): Promise<CollectedGraph> {
   const warnings: string[] = [];
   const dependencies: string[] = [];
+  const missingDependencies: string[] = [];
   let searches = 0;
   const context = loaderContext<Parameters<typeof rulesOfGraph>[0]>({
     sourceMap: false,
     mode: 'production',
     addDependency: (file: string) => {
       dependencies.push(file);
+    },
+    addMissingDependency: (file: string) => {
+      missingDependencies.push(file);
     },
     emitWarning: warning => {
       warnings.push(warning instanceof Error ? warning.message : warning);
@@ -127,6 +133,7 @@ export async function runRulesGraph({
     modules: rules.length,
     warnings,
     dependencies,
+    missingDependencies,
     searches,
   };
 }

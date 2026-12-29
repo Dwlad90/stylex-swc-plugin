@@ -1,5 +1,6 @@
 /** What a user of the Vite dev server sees after an edit. */
 
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -16,6 +17,12 @@ const MARKER = '/* @stylex-placeholder */';
  * of the same file. On Linux, Vite then gets no other event for that change.
  */
 const WATCHER_PAUSE_MS = 100;
+
+/**
+ * The plugin can send a stylesheet 50 ms after an edit. The server runs in this process, so a
+ * longer timer that starts later always ends later, also on a slow machine.
+ */
+const STYLESHEET_PAUSE_MS = 100;
 
 const RED = 'rgb(255, 0, 0)';
 const BLUE = 'rgb(0, 0, 255)';
@@ -95,6 +102,8 @@ type StylesheetKind = 'a standalone stylesheet' | 'a stylesheet with the marker'
 interface DevProject {
   readonly url: string;
   edit(file: keyof typeof FILES, text: string): Promise<void>;
+  /** Makes an edit, and waits until the server sent all its messages about it. */
+  editAndSettle(file: keyof typeof FILES, text: string): Promise<void>;
 }
 
 const test = base.extend<{
@@ -109,6 +118,8 @@ const test = base.extend<{
     // In the directory of the app, so that the packages resolve.
     const root = await mkdtemp(path.join(import.meta.dirname, '.project-'));
     const write = (file: string, text: string) => writeFile(path.join(root, file), text);
+    /** Has an event with the name of each file whose edit the plugins handled. */
+    const handled = new EventEmitter();
 
     try {
       await Promise.all(Object.entries(FILES).map(([file, text]) => write(file, text)));
@@ -124,6 +135,15 @@ const test = base.extend<{
             name: 'slow-module',
             async transform(_code, id) {
               if (id.endsWith('/slow.ts')) await setTimeout(1500);
+            },
+          },
+          {
+            name: 'last-of-an-edit',
+            hotUpdate: {
+              order: 'post',
+              handler: ({ file }) => {
+                handled.emit(path.basename(file));
+              },
             },
           },
           stylex({
@@ -144,6 +164,13 @@ const test = base.extend<{
         await setTimeout(Math.max(0, changedAt + WATCHER_PAUSE_MS - performance.now()));
         await write(file, text);
       };
+      const editAndSettle = async (file: string, text: string) => {
+        const end = once(handled, file);
+
+        await edit(file, text);
+        await end;
+        await setTimeout(STYLESHEET_PAUSE_MS);
+      };
 
       try {
         await server.listen();
@@ -152,7 +179,7 @@ const test = base.extend<{
 
         if (!url) throw new Error('The dev server has no address.');
 
-        await use({ url, edit });
+        await use({ url, edit, editAndSettle });
       } finally {
         await server.close();
       }
@@ -241,9 +268,8 @@ for (const stylesheet of ['a standalone stylesheet', 'a stylesheet with the mark
 
       await expect(button).toHaveCSS('color', RED);
       await button.click();
-      await project.edit('lazy.tsx', `import './label.styles';${counter(BLUE)}`);
-      // A wrong page reload would come in this time.
-      await page.waitForTimeout(1000);
+      // A wrong page reload would come before the next edit.
+      await project.editAndSettle('lazy.tsx', `import './label.styles';${counter(BLUE)}`);
       await project.edit('counter.tsx', counter(BLUE));
       await expect(button).toHaveCSS('color', BLUE);
       await expect(button).toHaveText('1');

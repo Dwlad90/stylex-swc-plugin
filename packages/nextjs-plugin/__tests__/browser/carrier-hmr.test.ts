@@ -171,6 +171,41 @@ describe.each([chromium, firefox, webkit])('next dev in a browser', browserType 
     }
   );
 
+  // The update of the stylesheet is the same as above, so one browser is sufficient.
+  test.runIf(browserType === chromium)(
+    'shows an edit of a style and of the transformCss module',
+    { timeout: BUILD_TEST_TIMEOUT },
+    async ({ expect, onTestFinished }) => {
+      const times = (factor: number): string =>
+        `export default css => css.replace(/padding-left:(\\d+)px/g, (_, size) => \`padding-left:\${size * ${factor}}px\`);`;
+      const project = {
+        ...ROUTERS['App Router'],
+        'transform.mjs': times(2),
+        'settings.json': JSON.stringify({ transformCss: 'transform.mjs' } satisfies Settings),
+      };
+
+      await developProject('carrier', project, async ({ address, projectDir }) => {
+        const page = await openDevPage(browser, address, onTestFinished);
+
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '22px', text: '24px' });
+
+        const loads = page.loads();
+
+        await page.click('counter');
+        await expect.poll(() => page.text('counter'), UPDATE).toBe('1');
+
+        writeFiles(projectDir, { 'modules/counter.js': counter(21) });
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '42px', text: '24px' });
+
+        writeFiles(projectDir, { 'transform.mjs': times(3) });
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '63px', text: '36px' });
+
+        expect(await page.text('counter')).toBe('1');
+        expect(page.loads()).toBe(loads);
+      });
+    }
+  );
+
   test.concurrent.for(Object.entries(ROUTERS))(
     `shows an edit of a token file and keeps the state in the %s (${browserType.name()})`,
     { timeout: BUILD_TEST_TIMEOUT },

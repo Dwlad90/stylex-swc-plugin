@@ -1,9 +1,11 @@
 /** The checks of the options that the user gives to the Turbopack entry. */
 
+import { createRequire } from 'node:module';
 import { inspect } from 'node:util';
 
 import { writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
 import nextPackage from 'next/package.json';
+import type { ChildNode, Root } from 'postcss';
 
 import { PLUGIN_NAME } from './turbopack-options';
 import type { StyleXTurbopackOptions, WebpackOnlyOption } from './turbopack-options';
@@ -159,10 +161,9 @@ export function assertWritable(options: Partial<StyleXTurbopackOptions>): void {
 const REMEDIES: Readonly<Record<OfficialOption | RspackOption | WebpackOnlyOption, string>> = {
   nextjsMode: 'Remove it.',
   nextjsAppRouterMode: 'Remove it. The two routers need no option.',
-  transformCss: 'Move it to your PostCSS config.',
   extractCSS: "Remove it. To make the CSS with PostCSS, set cssExtraction: 'postcss'.",
   cacheGroup: 'Remove it.',
-  stylexPackages: 'Use extractionPackages, with the full name of each package.',
+  stylexPackages: "Use extractionPackages, with names such as '@my-org/*'.",
   rspackServerPersistentCache: 'Remove it.',
   importSources: 'Use stylexImports.',
   include: 'Use rsOptions.include.',
@@ -189,13 +190,15 @@ const CARRIER_ONLY_OPTIONS: Readonly<
   extractionRoots: true,
   missingStyles: true,
   cleanBeforeBuild: true,
+  carrierContent: true,
+  transformCss: true,
 };
 
 /**
  * Writes a warning for the options that the PostCSS setup does not read. A config of the webpack
  * plugin that gets only the new import path has such options, and then nothing makes the CSS.
  */
-export function warnAboutUnusedOptions(options: StyleXTurbopackOptions): void {
+export function warnAboutUnusedOptions(options: object): void {
   const unused = new Set(Object.keys({ ...REMEDIES, ...CARRIER_ONLY_OPTIONS }));
   const names = Object.entries(options)
     // `false` turns off what this setup does not do.
@@ -229,8 +232,12 @@ function assertKnownOptions(options: StyleXTurbopackOptions): void {
   }
 }
 
-/** The name of a package, with its scope and without a path in the package. */
-const PACKAGE_NAME = /^(?:@[^\\/@]+\/)?[^\\/@.][^\\/]*$/;
+/**
+ * The name of a package, without a path in the package. A `*` can be in the part after the scope,
+ * and a name with no scope needs one more character, or it would select each package. The other
+ * characters of a glob have no effect here, so they are an error.
+ */
+const PACKAGE_NAME = /^(?!\*+$)(?:@[^\\/@*{}?[\]!]+\/)?[^\\/@.{}?[\]!][^\\/{}?[\]!]*$/;
 
 /** The `stylexPackages` of webpack accept a part of a path, such as `@my-org/`. */
 function assertPackageNames(names: readonly unknown[]): void {
@@ -238,7 +245,68 @@ function assertPackageNames(names: readonly unknown[]): void {
 
   if (wrong !== -1) {
     throw new TypeError(
-      `${PLUGIN_NAME}: extractionPackages must have the full name of each package, such as '@my-org/ui', but it has ${inspect(names[wrong])}.`
+      `${PLUGIN_NAME}: extractionPackages must have the names of packages, such as '@my-org/ui' or '@my-org/*', but it has ${inspect(names[wrong])}.`
+    );
+  }
+}
+
+/** Follows the text of the user in the check, in the place of the first rule of StyleX. */
+const NEXT_RULE = '.next-rule';
+
+/**
+ * Parses CSS with the PostCSS of Next.js, which each version of it has as a dependency. Only a
+ * project with `carrierContent` loads it.
+ */
+function parseCss(css: string): Root {
+  const requireFromNext = createRequire(require.resolve('next/package.json'));
+  const { parse } = requireFromNext('postcss') as typeof import('postcss');
+
+  try {
+    return parse(css);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+
+    throw new Error(`${PLUGIN_NAME}: carrierContent is not correct CSS. ${reason}.`, {
+      cause: error,
+    });
+  }
+}
+
+/** Tells whether a part is a complete rule, at-rule or comment, with no extra `;` near it. */
+const isCompletePart = (node: ChildNode): boolean =>
+  node.type !== 'decl' &&
+  !node.raws.before?.includes(';') &&
+  !(node.type === 'rule' && node.raws.ownSemicolon);
+
+/** Refuses a text that would damage the stylesheet with no message. */
+function assertCarrierContent(content: unknown): void {
+  if (content === undefined) {
+    return;
+  }
+
+  if (typeof content !== 'string') {
+    throw new TypeError(
+      `${PLUGIN_NAME}: carrierContent must be a text, but it is ${inspect(content)}.`
+    );
+  }
+
+  const { nodes } = parseCss(`${content}\n${NEXT_RULE} {}`);
+  const startRule = nodes.find(
+    node => node.type === 'atrule' && /^(?:import|charset)$/i.test(node.name)
+  );
+
+  if (startRule?.type === 'atrule') {
+    throw new Error(
+      `${PLUGIN_NAME}: carrierContent cannot have @${startRule.name}, which must be at the start of a stylesheet. Put it into a file of your own, and name that file in carrierCss.`
+    );
+  }
+
+  const last = nodes.at(-1);
+
+  // A text with no end takes the rule after it into its last part.
+  if (last?.type !== 'rule' || last.selector !== NEXT_RULE || !nodes.every(isCompletePart)) {
+    throw new Error(
+      `${PLUGIN_NAME}: carrierContent must have only complete rules and at-rules, or the browser ignores some of the styles. Look for a ; that is absent or not necessary, and for a declaration that is not in a rule.`
     );
   }
 }
@@ -254,6 +322,7 @@ export function assertCarrierSetup(options: StyleXTurbopackOptions): void {
 
   assertPackageNames(extractionPackages);
   assertKnownOptions(options);
+  assertCarrierContent(options.carrierContent);
 
   if (!isSupportedNextVersion(nextPackage.version)) {
     throw new Error(

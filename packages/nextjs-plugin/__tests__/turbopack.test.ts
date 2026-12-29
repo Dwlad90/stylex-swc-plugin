@@ -8,7 +8,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import withStyleX from '../src/turbopack';
-import type { StyleXTurbopackOptions } from '../src/turbopack';
+import type { CSSTransformer, StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
 
@@ -715,6 +715,19 @@ describe('loader options that JSON cannot hold', () => {
       ]);
       expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
     });
+  });
+
+  // A project can share its options with the webpack plugin.
+  test('accepts the type of a shared transformCss function, and gives a warning', () => {
+    const transformCss: CSSTransformer = css => css;
+    const shared = { transformCss };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(withStyleX(shared)({})).toBeTypeOf('object');
+    expect(withStyleX({ ...shared, cssExtraction: 'postcss' })({})).toBeTypeOf('object');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('does not use these options: transformCss.')
+    );
   });
 
   test('reports a value that is too deep for JSON against this plugin', () => {

@@ -122,6 +122,49 @@ describe('the imports whose rules are in the stylesheet', () => {
   });
 
   test.each([
+    ['@my-org/*', '@my-org/ui', true],
+    ['@my-org/*', '@my-org/ui/button', true],
+    ['@my-org/ui-*', '@my-org/ui-kit', true],
+    ['@my-org/ui-*', '@my-org/ui', false],
+    ['@my-org/*', '@my-org-2/ui', false],
+    ['@my-org/*', 'my-org', false],
+    ['ui-*', 'ui-kit', true],
+    ['ui-*', '@my-org/ui-kit', false],
+    ['*-ui', 'my-ui', true],
+    // Only `*` is a pattern.
+    ['my.ui*', 'my-ui-kit', false],
+    ['a*b*c', 'a-b-c', true],
+  ])('with the glob %s in the list, follow %s: %s', async (glob, specifier, isFollowed) => {
+    const file = `node_modules/${specifier}/index.js`;
+
+    expect((await follow(specifier, file, { followedPackages: ['x', glob] })).files).toEqual(
+      isFollowed ? [file] : []
+    );
+  });
+
+  // A missing file of a package that the user names gives a warning.
+  test.each([
+    ['a path of a server, with no glob', '/vendor/w.js', ['ui']],
+    ['a path of a server, with a glob', '/vendor/w.js', ['ui-*']],
+    ['a module of Node.js', 'fs', ['f*']],
+    ['a file of a module of Node.js', 'fs/promises', ['f*']],
+    ['a module of Node.js with the prefix', 'node:fs', ['node*']],
+  ])('gives no warning for %s', async (_title, specifier, followedPackages) => {
+    expect(await follow(specifier, undefined, { followedPackages })).toEqual({
+      files: [],
+      warnings: [],
+    });
+  });
+
+  test('a glob does not follow the runtime of StyleX', async () => {
+    const file = 'node_modules/@stylexjs/stylex/index.js';
+
+    expect(
+      (await follow('@stylexjs/stylex', file, { followedPackages: ['@stylexjs/*'] })).files
+    ).toEqual([]);
+  });
+
+  test.each([
     ['a package', 'other', 'node_modules/other/index.js'],
     ['a file of a package', 'other/button', 'node_modules/other/button.js'],
     ['a package whose name starts with a name of the list', 'ui-kit', 'node_modules/ui-kit/i.js'],

@@ -274,21 +274,21 @@ If no CSS file of the build can get the styles, the build gives a warning.
 Change the import path in `next.config` to `@stylexswc/nextjs-plugin/turbopack`,
 and then each row that applies to you:
 
-| webpack or Rspack                                  | [Carrier setup](#carrier-setup)                                  | [PostCSS setup](#postcss-setup)                                    |
-| -------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
-| The flag `--webpack`                               | Remove it                                                        | Remove it                                                          |
-| `import '@stylexswc/webpack-plugin/stylex.css'`    | `import '@stylexswc/nextjs-plugin/stylex.css'`                   | Import your CSS file with `@stylex;`                               |
-| `rsOptions.dev` comes from Next.js                 | The same                                                         | Set it in both configs                                             |
-| `rsOptions.enableFontSizePxToRem` is on by default | The same                                                         | It is off by default. Set `true` in both configs to keep the names |
-| A function in `rsOptions.env` or `debugFilePath`   | An error. See [`rsOptions`](#rsoptions)                          | A warning, and the loader does not get the function                |
-| `useCSSLayers`                                     | The same                                                         | Move it to the PostCSS config                                      |
-| `carrierCss`                                       | The same                                                         | Put `@stylex;` in that file                                        |
-| `transformCss`                                     | Move its work to your PostCSS config                             | Move its work to your PostCSS config                               |
-| `stylexPackages`                                   | [`extractionPackages`](#extractionpackages), with the full names | `include` of the PostCSS plugin, if you use it                     |
-| `extractCSS: false`                                | Use the PostCSS setup                                            | Remove it                                                          |
-| `cacheGroup`, `nextjsMode`, `nextjsAppRouterMode`  | Remove it                                                        | Remove it                                                          |
-| `loaderOrder: 'last'`                              | Not possible. See [SWC plugins](#run-a-swc-plugin-before-stylex) | The same                                                           |
-| Your own `webpack()` function                      | Move its work to `turbopack.rules`                               | Move its work to `turbopack.rules`                                 |
+| webpack or Rspack                                  | [Carrier setup](#carrier-setup)                                             | [PostCSS setup](#postcss-setup)                                    |
+| -------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| The flag `--webpack`                               | Remove it                                                                   | Remove it                                                          |
+| `import '@stylexswc/webpack-plugin/stylex.css'`    | `import '@stylexswc/nextjs-plugin/stylex.css'`                              | Import your CSS file with `@stylex;`                               |
+| `rsOptions.dev` comes from Next.js                 | The same                                                                    | Set it in both configs                                             |
+| `rsOptions.enableFontSizePxToRem` is on by default | The same                                                                    | It is off by default. Set `true` in both configs to keep the names |
+| A function in `rsOptions.env` or `debugFilePath`   | An error. See [`rsOptions`](#rsoptions)                                     | A warning, and the loader does not get the function                |
+| `useCSSLayers`                                     | The same                                                                    | Move it to the PostCSS config                                      |
+| `carrierCss`                                       | The same                                                                    | Put `@stylex;` in that file                                        |
+| `transformCss`                                     | The path of a module with the function. See [`transformCss`](#transformcss) | Move its work to your PostCSS config                               |
+| `stylexPackages`                                   | [`extractionPackages`](#extractionpackages), with names such as `@my-org/*` | `include` of the PostCSS plugin, if you use it                     |
+| `extractCSS: false`                                | Use the PostCSS setup                                                       | Remove it                                                          |
+| `cacheGroup`, `nextjsMode`, `nextjsAppRouterMode`  | Remove it                                                                   | Remove it                                                          |
+| `loaderOrder: 'last'`                              | Not possible. See [SWC plugins](#run-a-swc-plugin-before-stylex)            | The same                                                           |
+| Your own `webpack()` function                      | Move its work to `turbopack.rules`                                          | Move its work to `turbopack.rules`                                 |
 
 The way back: use the import path `@stylexswc/nextjs-plugin`, the flag
 `--webpack` and the first column again.
@@ -465,16 +465,17 @@ has all numbers and the command.
 
 ## Plugin options
 
-| Option                                                                                                                                                                        | webpack | Rspack | Carrier setup | PostCSS setup          |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------ | ------------- | ---------------------- |
-| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                  | yes     | yes    | yes           | yes                    |
-| [`loaderOrder`](#loaderorder)                                                                                                                                                 | yes     | yes    | `'first'`     | yes                    |
-| [`useCSSLayers`](#usecsslayers)                                                                                                                                               | yes     | yes    | yes           | in your PostCSS config |
-| [`carrierCss`](#carriercss)                                                                                                                                                   | yes     | yes    | yes           | no                     |
-| [`cssExtraction`](#cssextraction)                                                                                                                                             | no      | no     | yes           | yes                    |
-| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild)                | no      | no     | yes           | no                     |
-| [`extractCSS`](#extractcss), [`transformCss`](#transformcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode) | yes     | yes    | no            | no                     |
-| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                 | no      | yes    | no            | no                     |
+| Option                                                                                                                                                                                              | webpack    | Rspack     | Carrier setup        | PostCSS setup          |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------- | -------------------- | ---------------------- |
+| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                                        | yes        | yes        | yes                  | yes                    |
+| [`loaderOrder`](#loaderorder)                                                                                                                                                                       | yes        | yes        | `'first'`            | yes                    |
+| [`useCSSLayers`](#usecsslayers)                                                                                                                                                                     | yes        | yes        | yes                  | in your PostCSS config |
+| [`carrierCss`](#carriercss)                                                                                                                                                                         | yes        | yes        | yes                  | no                     |
+| [`cssExtraction`](#cssextraction)                                                                                                                                                                   | no         | no         | yes                  | yes                    |
+| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`carrierContent`](#carriercontent), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild) | no         | no         | yes                  | no                     |
+| [`transformCss`](#transformcss)                                                                                                                                                                     | a function | a function | the path of a module | no                     |
+| [`extractCSS`](#extractcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode)                                                        | yes        | yes        | no                   | no                     |
+| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                                       | no         | yes        | no                   | no                     |
 
 The carrier setup stops with an error for an option that it does not have. The
 PostCSS setup gives one warning with the names of such options.
@@ -537,7 +538,12 @@ not get the value. Call the function in your config, and give its result to
 - Type: `UseLayersType`
 - Default: `false`
 - Description: Puts the generated CSS in cascade layers for better style
-  isolation.
+  isolation. `true` makes the layers `priority1`, `priority2` and so on. An
+  object can have these fields:
+  - `prefix`: a text before each name. With `prefix: 'stylex'`, the layers are
+    `stylex.priority1`, `stylex.priority2` and so on, all in the layer `stylex`.
+  - `before` and `after`: names of your own layers that come before and after the
+    layers of StyleX in the order.
 
 #### `carrierCss`
 
@@ -557,29 +563,70 @@ not get the value. Call the function in your config, and give its result to
   bundler can disagree about the path. If you then get the warning about a
   missing carrier, use a `carrierCss` file in your own source tree.
 
-### Options for webpack and Rspack
-
-#### `extractCSS`
-
-- Type: `boolean`
-- Default: `true`
-- Description: Whether the plugin puts the CSS into a file. Set it to `false` if
-  `@stylexswc/postcss-plugin` makes the CSS. Then set
-  `rsOptions.enableFontSizePxToRem` to the same value in both configs, because it
-  is on by default here and off there. In the PostCSS config, set `rsOptions.dev`
-  to `process.env.NODE_ENV === 'development'`. The class names are different if
-  these options differ.
-
 #### `transformCss`
 
-- Type:
+- Type for webpack and Rspack:
   `(css: string, filePath: string | undefined) => string | Buffer | Promise<string | Buffer>`
+- Type for the carrier setup: `string`, the path of a module whose default export
+  is such a function
 - Optional
-- Description: Changes the finished CSS, for example with PostCSS. The plugin
-  adds the CSS after all loaders, so a loader cannot do this. Your PostCSS
-  config already runs before this function. In `next dev`, the plugin calls this
-  function again only if the StyleX CSS changed, and not if a file that the
-  function reads changed.
+- Description: Changes the CSS of StyleX, for example with PostCSS. The function
+  gets only the CSS of StyleX.
+- Note for webpack and Rspack: the plugin adds the CSS after all loaders, so a
+  loader cannot do this. Your PostCSS config already runs before this function.
+  In `next dev`, the plugin calls this function again only if the StyleX CSS
+  changed, and not if a file that the function reads changed.
+
+Next.js cannot give a function to a Turbopack loader, so the carrier setup needs
+the path of a module. The path is absolute, or relative to the directory where
+you run Next.js. The module can be an ES module or CommonJS, and Node.js loads it
+with no compile step.
+
+Your PostCSS config also works in this setup, and it changes all stylesheets. Use
+`transformCss` for a change of only the StyleX rules. This example converts `px`
+to `rem` in these rules, and your other CSS keeps its units:
+
+```bash
+npm install --save-dev postcss postcss-pxtorem
+```
+
+```js
+// stylex-transform.mjs
+import postcss from 'postcss';
+import pxtorem from 'postcss-pxtorem';
+
+const processor = postcss([pxtorem({ propList: ['*'] })]);
+
+/** @type {import('@stylexswc/nextjs-plugin/turbopack').CSSTransformer} */
+const transformCss = async (css, filePath) =>
+  (await processor.process(css, { from: filePath })).css;
+
+export default transformCss;
+```
+
+```ts
+// next.config.ts
+import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
+
+export default withStylexTurbopack({
+  cssExtraction: 'carrier',
+  transformCss: './stylex-transform.mjs',
+})({
+  // Next.js config here
+});
+```
+
+- `filePath` is the path of the carrier stylesheet.
+- Your PostCSS config runs after this function, on the full stylesheet.
+- Do not change the class names. The scripts have the same names, and the
+  [check for missing styles](#missingstyles) looks for them.
+- After an edit of the module, the plugin makes the stylesheet again. In
+  `next dev`, a module that is outside the root of Turbopack needs a new start.
+- The plugin does not watch the files that the module imports, and Turbopack
+  keeps the old stylesheet on the disk. After a change of such a file or package,
+  also change the module itself. You can also stop `next dev`, delete
+  `.next/dev` and start it again. For a build that keeps the output directory,
+  delete that directory.
 
 #### `stylexPackages`
 
@@ -640,11 +687,13 @@ The options below are for the carrier setup only.
 
 - Type: `string[]`
 - Default: none
-- Description: The full names of packages whose StyleX goes into the stylesheet,
-  in addition to `transpilePackages`, for example `['@my-org/design-system']`. A
-  scope such as `@my-org/` gives an error. The packages that they import are not
-  included. The packages of the scope `@stylexjs/`, such as
-  `@stylexjs/open-props`, are always included.
+- Description: The names of packages whose StyleX goes into the stylesheet, in
+  addition to `transpilePackages`, for example `['@my-org/design-system']`. In a
+  name, `*` is any text without a `/`: `@my-org/*` is each package of that scope,
+  and `ui-*` is each package whose name starts with `ui-`. No other glob
+  characters are possible, the scope cannot have a `*`, and `@my-org/` gives an
+  error. The packages that they import are not included. The packages of the
+  scope `@stylexjs/`, such as `@stylexjs/open-props`, are always included.
 
 #### `extractionRoots`
 
@@ -655,6 +704,36 @@ The options below are for the carrier setup only.
   where you run Next.js. A `!` before a glob removes files. Use `/` as the
   separator on all systems, because `\` before a character such as `(` or `[`
   escapes it. The build gives a warning for a glob that matches no file.
+
+#### `carrierContent`
+
+- Type: `string`
+- Optional
+- Description: Text that the plugin puts after the content of the carrier
+  stylesheet and before the CSS of StyleX. [`transformCss`](#transformcss) does
+  not get it. The text can have only complete rules and at-rules, with the last
+  `;` or `}`.
+
+For example, StyleX wins over the layer `reset` here:
+
+```ts
+export default withStylexTurbopack({
+  cssExtraction: 'carrier',
+  useCSSLayers: { prefix: 'stylex' },
+  carrierContent: '@layer reset, stylex;',
+})({});
+```
+
+The names must be those of real layers, so this order has no effect without
+[`useCSSLayers`](#usecsslayers) and its `prefix`. The first stylesheet of the
+page that names a layer decides its position, so import the carrier stylesheet
+before the one with the layer `reset`.
+
+Use this option for a short text that belongs to the config, with the default
+carrier stylesheet. For all other text, a CSS file of your own in
+[`carrierCss`](#carriercss) is better. It can have the same text, and also
+`@import` and `@charset`, which must be at the start of a stylesheet and give an
+error here.
 
 #### `missingStyles`
 

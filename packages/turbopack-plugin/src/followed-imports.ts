@@ -1,9 +1,12 @@
 /** Selects the imports whose styles go into the stylesheet. */
 
 import { existsSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 
 import { DEFAULT_STYLEX_PACKAGES } from '@stylexswc/plugin-shared/constants';
+import { memoized } from '@stylexswc/plugin-shared/memoized';
+import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
 
 import { namedPackageOf, nearestPackageOf, packageNameIn } from './package-of';
 import type { PackageLookups } from './package-of';
@@ -11,7 +14,7 @@ import type { ResolvedImport } from './resolve-imports';
 
 /** What decides which imports the rules graph follows, for one loader run. */
 export interface FollowScope {
-  /** The names of the packages whose styles go into the stylesheet. */
+  /** The names of the packages whose styles go into the stylesheet. A `*` is a part of a name. */
   readonly followedPackages: ReadonlySet<string>;
   /** Most modules are in the same few directories, and each import needs some lookups. */
   readonly lookups: PackageLookups;
@@ -20,10 +23,25 @@ export interface FollowScope {
 /** The package of the runtime. It has no styles, and almost each module imports it. */
 const RUNTIME_PACKAGE = '@stylexjs/stylex';
 
+/** One pattern for the globs of each list. Each import asks for it. */
+const globPatterns = new WeakMap<ReadonlySet<string>, RegExp>();
+
+/** Makes the pattern for the globs in a list. With no glob, it agrees with no name. */
+const readGlobs = (names: ReadonlySet<string>): RegExp => {
+  const globs = Array.from(names)
+    .filter(name => name.includes('*'))
+    .map(glob => glob.split('*').map(escapeRegExp).join('[^/]*'));
+
+  return globs.length === 0 ? /(?!)/ : new RegExp(`^(?:${globs.join('|')})$`);
+};
+
 /** Tells whether the styles of a package go into the stylesheet, by a list or by default. */
 const isFollowedPackage = (name: string, { followedPackages }: FollowScope): boolean =>
   followedPackages.has(name) ||
-  (name !== RUNTIME_PACKAGE && DEFAULT_STYLEX_PACKAGES.some(prefix => name.startsWith(prefix)));
+  (name !== RUNTIME_PACKAGE &&
+    (DEFAULT_STYLEX_PACKAGES.some(prefix => name.startsWith(prefix)) ||
+      // A module of Node.js looks the same as a package, and has no styles.
+      (memoized(globPatterns, followedPackages, readGlobs).test(name) && !isBuiltin(name))));
 
 const isRelative = (specifier: string): boolean => /^\.{1,2}(?:\/|$)/.test(specifier);
 

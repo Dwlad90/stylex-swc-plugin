@@ -1,10 +1,12 @@
 /** The options of the Turbopack entry, and the loader options of the carrier setup. */
 
-import { realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { inspect } from 'node:util';
 
+import type { CSSTransformer } from '@stylexswc/plugin-shared';
 import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import type * as CarrierSetupModule from '@stylexswc/turbopack-plugin/carrier-setup';
@@ -12,6 +14,7 @@ import type {
   CarrierLoaderOptions,
   GraphLoaderOptions,
   LedgerLoaderOptions,
+  TransformModule,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
 import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
@@ -25,15 +28,13 @@ export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
  */
 export type WebpackOnlyOption = Extract<
   keyof StyleXPluginOption,
-  | 'cacheGroup'
-  | 'extractCSS'
-  | 'nextjsAppRouterMode'
-  | 'nextjsMode'
-  | 'stylexPackages'
-  | 'transformCss'
+  'cacheGroup' | 'extractCSS' | 'nextjsAppRouterMode' | 'nextjsMode' | 'stylexPackages'
 >;
 
-export type StyleXTurbopackOptions = Omit<StyleXPluginOption, WebpackOnlyOption> & {
+export type StyleXTurbopackOptions = Omit<
+  StyleXPluginOption,
+  WebpackOnlyOption | 'transformCss'
+> & {
   /**
    * What makes the stylesheet under Turbopack.
    *
@@ -57,10 +58,32 @@ export type StyleXTurbopackOptions = Omit<StyleXPluginOption, WebpackOnlyOption>
    */
   cssExtraction?: 'postcss' | 'carrier';
   /**
+   * Text between the content of the carrier stylesheet and the rules of StyleX. For example,
+   * `'@layer reset, stylex;'` with `useCSSLayers: { prefix: 'stylex' }` gives the order of these
+   * layers. `transformCss` does not get the text.
+   *
+   * It must be complete: the last statement needs its `;` or `}`. It cannot have `@import` or
+   * `@charset`, which must be at the start of a stylesheet. Put these into the file of `carrierCss`.
+   */
+  carrierContent?: string;
+  /**
+   * The path of a module that changes the rules of StyleX, for example with PostCSS. It is
+   * absolute, or relative to the directory where you run Next.js. The default export is a
+   * {@link CSSTransformer}. It gets only the rules, and the path of the carrier stylesheet.
+   *
+   * The module can be an ES module or CommonJS. After an edit of this file, the stylesheet is made
+   * again. The plugin does not watch the files that the module imports.
+   *
+   * Do not change the class names. The scripts have the same names, and the check for missing
+   * styles looks for them.
+   */
+  transformCss?: string;
+  /**
    * The names of packages whose StyleX goes into the sheet, in addition to
-   * `transpilePackages`. The packages that they import are not included. The build
-   * gives a warning if an imported file of a different package has styles. If a page uses
-   * these styles, `missingStyles` selects an error or a warning.
+   * `transpilePackages`. In a name, `*` is any text without a `/`, for example `@my-org/*`.
+   * The packages that they import are not included. The build gives a warning if an imported
+   * file of a different package has styles. If a page uses these styles, `missingStyles`
+   * selects an error or a warning.
    */
   extractionPackages?: string[];
   /**
@@ -101,7 +124,14 @@ export type StyleXTurbopackOptions = Omit<StyleXPluginOption, WebpackOnlyOption>
 };
 
 /** The options of the PostCSS setup, for which the plugin gives the config as an object. */
-export type StyleXPostcssSetupOptions = StyleXTurbopackOptions & { cssExtraction?: 'postcss' };
+export type StyleXPostcssSetupOptions = Omit<StyleXTurbopackOptions, 'transformCss'> & {
+  cssExtraction?: 'postcss';
+  /**
+   * This setup does not use it, and gives a warning. The type also accepts the function of the
+   * webpack plugin, so that a project can share its options.
+   */
+  transformCss?: string | CSSTransformer;
+};
 
 /**
  * Loads the part of the Turbopack plugin that the carrier setup and the SWC plugins need. A
@@ -189,6 +219,33 @@ function resolveCarrier(carrierCss: string): string {
   return realPath;
 }
 
+/** Finds the module that changes the rules, and reads its text for the options of the loader. */
+function resolveTransformModule(transformCss: string | undefined): TransformModule | undefined {
+  if (transformCss === undefined) {
+    return undefined;
+  }
+
+  // A config of the webpack plugin has a function here, and a JavaScript config has no type check.
+  if (typeof transformCss !== 'string') {
+    throw new TypeError(
+      `${PLUGIN_NAME}: transformCss must be the path of a module that exports the function, because Next.js cannot give a function to a Turbopack loader. It is ${inspect(transformCss)}.`
+    );
+  }
+
+  const file = path.resolve(transformCss);
+
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(
+      `${PLUGIN_NAME}: the transformCss module ${file} does not exist. A relative path starts at the directory where you run Next.js.`
+    );
+  }
+
+  return {
+    file: realpathSync(file),
+    hash: createHash('sha256').update(readFileSync(file)).digest('hex'),
+  };
+}
+
 /** The files that can be the carrier stylesheet. All of them have one name. */
 interface Carriers {
   readonly fileName: string;
@@ -263,6 +320,8 @@ export function resolveCarrierSetup(
     carrierCss,
     useCSSLayers = false,
     cleanBeforeBuild = false,
+    carrierContent,
+    transformCss,
     extractionPackages = [],
     extractionRoots,
   } = options;
@@ -293,6 +352,9 @@ export function resolveCarrierSetup(
   const sheetLoader = {
     carrierPaths,
     sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
+    // A byte order mark is only correct at the start of a file.
+    carrierContent: carrierContent?.replace(/^\uFEFF/, ''),
+    transformCss: resolveTransformModule(transformCss),
     ...versions,
   };
 

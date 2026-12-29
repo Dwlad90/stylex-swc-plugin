@@ -16,6 +16,7 @@ export interface Settings {
   assetPrefix?: string;
   basePath?: string;
   cacheComponents?: boolean;
+  carrierContent?: string;
   cleanBeforeBuild?: boolean;
   cleanDistDir?: boolean;
   deploymentId?: string;
@@ -30,6 +31,7 @@ export interface Settings {
   propertyValidationMode?: 'silent' | 'warn';
   resolveAlias?: Record<string, string>;
   rsOptions?: StyleXTurbopackOptions['rsOptions'];
+  transformCss?: string;
   transpilePackages?: string[];
   turbopackCache?: boolean;
   useCSSLayers?: StyleXTurbopackOptions['useCSSLayers'];
@@ -109,6 +111,8 @@ export default settings.bundler === 'webpack'
   : withStyleX({
       ...sharedOptions,
       cssExtraction: 'carrier',
+      carrierContent: settings.carrierContent,
+      transformCss: settings.transformCss,
       cleanBeforeBuild: settings.cleanBeforeBuild,
       extractionPackages: settings.extractionPackages,
       extractionRoots: settings.extractionRoots,

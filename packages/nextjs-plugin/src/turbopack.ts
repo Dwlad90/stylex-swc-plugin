@@ -43,6 +43,7 @@ import {
 } from './turbopack-rules';
 import { noteTurbopackEntry } from './used-entries';
 
+export type { CSSTransformer } from '@stylexswc/plugin-shared';
 export type { StyleXPostcssSetupOptions, StyleXTurbopackOptions } from './turbopack-options';
 
 /**
@@ -107,7 +108,11 @@ function watchSwcPlugins(plugins: StyleXOptions['swcPlugins']): string[] | undef
 
 /** The setup in which `@stylexswc/postcss-plugin` makes the stylesheet. */
 function withPostcssSetup(
-  { rsOptions, stylexImports, loaderOrder = 'first' }: StyleXTurbopackOptions,
+  {
+    rsOptions,
+    stylexImports,
+    loaderOrder = 'first',
+  }: Pick<StyleXTurbopackOptions, 'rsOptions' | 'stylexImports' | 'loaderOrder'>,
   nextConfig: NextConfig
 ): NextConfig {
   warnAboutWebpackFunction(nextConfig);
@@ -257,7 +262,7 @@ function withStyleX(
   pluginOptions?: StyleXPostcssSetupOptions
 ): (nextConfig?: NextConfig) => NextConfig;
 function withStyleX(
-  pluginOptions?: StyleXTurbopackOptions
+  pluginOptions?: StyleXTurbopackOptions | StyleXPostcssSetupOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {
   noteTurbopackEntry();
 
@@ -274,7 +279,7 @@ function withStyleX(
   assertOneOf('cssExtraction', cssExtraction, ['postcss', 'carrier']);
   assertOneOf('loaderOrder', loaderOrder, ['first', 'last']);
 
-  if (cssExtraction === 'postcss') {
+  if (options.cssExtraction !== 'carrier') {
     warnAboutLostValues({ rsOptions, stylexImports });
     assertWritable({ rsOptions, stylexImports });
     warnAboutUnusedOptions(options);

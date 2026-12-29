@@ -60,6 +60,10 @@ module two times. The carrier setup exists to remove that.
 - The build must agree with Turbopack about the file of each import, so it asks
   Turbopack for each one.
 - In dev, the CSS arrives after the JavaScript, in a second pass.
+- Turbopack does not say when it uses its cache and runs no loader. The ledger
+  can then have rules from a different text or from different options. Each entry
+  thus has a hash of its source text, and the id of the ledger has a hash of the
+  options. The carrier loader compiles a file itself if the text is different.
 - The sheet has the rules of each module that a route reaches, also if no page
   uses them. It can thus have more rules than the sheet of the webpack plugin.
 - A module that the graph does not reach has no styles in a build. A check after

@@ -181,17 +181,15 @@ function checkOutput({ stateDir, outputDir }: BuildDirectories): MissingStyles {
   const suspectKeys = new Set(suspects.flatMap(({ keys }) => keys));
   const keysIn = keySearch([...suspectKeys, ...(sheet?.keys ?? [])]);
 
-  /** Many builds have no suspect, and do not search the scripts. */
-  const findFiles = (): string[] => {
-    const allEntries = [...pages.flatMap(({ entries }) => entries), ...SHARED_ENTRIES];
-
-    return suspects.length === 0
+  const allEntries = [...pages.flatMap(({ entries }) => entries), ...SHARED_ENTRIES];
+  // Many builds have no suspect, and do not search the scripts.
+  const files =
+    suspects.length === 0
       ? []
       : filesWith(suspects, missingKeysOf(filesFrom(read, allEntries), keysIn));
-  };
 
   if (sheet === undefined) {
-    return { kind: 'no-sheet', files: findFiles() };
+    return { kind: 'no-sheet', files };
   }
 
   const hasSheetKey = (keys: ReadonlySet<string>): boolean =>
@@ -199,7 +197,7 @@ function checkOutput({ stateDir, outputDir }: BuildDirectories): MissingStyles {
 
   return {
     kind: 'checked',
-    files: findFiles(),
+    files,
     pages: pagesToCheck
       .filter(({ entries }) => hasSheetKey(missingKeysOf(filesFrom(read, entries), keysIn)))
       .map(({ name }) => name)

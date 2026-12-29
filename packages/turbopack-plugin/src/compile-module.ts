@@ -107,45 +107,67 @@ export interface CompiledModule extends StyleXTransformResult {
   readonly tokenFiles: readonly string[];
 }
 
-/**
- * Compiles a module. In the carrier setup, all loaders share one result.
- *
- * @param loaderOptions - Each loader must give the same options, because a saved
- *   result is only for the options that made it.
- */
-export async function compileModule(
-  loader: Context,
+/** What one compile needs. */
+interface CompileRequest {
+  readonly loader: Context;
+  readonly loaderOptions: CarrierSetupLoaderOptions;
+  readonly source: string;
+  readonly inputSourceMap?: SourceMap;
+}
+
+const compileOnce = (
+  { resourcePath, sourceMap }: Context,
   loaderOptions: StyleXTurbopackLoaderOptions,
   source: string,
   inputSourceMap?: SourceMap
-): Promise<CompiledModule> {
+): StyleXTransformResult =>
+  generateStyleXOutput(
+    resourcePath,
+    source,
+    compilerOptionsOf(loaderOptions),
+    inputSourceMap,
+    sourceMap
+  );
+
+/** Compiles a module whose result no other loader can use. */
+async function compileWithoutMemo({
+  loader,
+  loaderOptions,
+  source,
+  inputSourceMap,
+}: CompileRequest): Promise<CompiledModule> {
+  const result = compileOnce(loader, loaderOptions, source, inputSourceMap);
+
+  if (loaderOptions.transport === 'graph') {
+    recordRules(loaderOptions.stateDir, {
+      file: loader.resourcePath,
+      rules: result.metadata.stylex,
+    });
+  }
+
+  const tokenImports = await resolveTokenFiles(
+    loader,
+    compilerOptionsOf(loaderOptions),
+    result.imports
+  );
+
+  return { ...result, tokenFiles: filesOf(tokenImports) };
+}
+
+/**
+ * Gives the result that all loaders share.
+ *
+ * In one run of Next.js, the server can ask for a source map and the client not. The map
+ * changes no other field, so the shared result always has it.
+ */
+async function compileWithMemo({
+  loader,
+  loaderOptions,
+  source,
+  inputSourceMap,
+}: CompileRequest): Promise<CompiledModule> {
   const { resourcePath, sourceMap } = loader;
   const options = compilerOptionsOf(loaderOptions);
-  const compile = (withSourceMap?: boolean): StyleXTransformResult =>
-    generateStyleXOutput(resourcePath, source, options, inputSourceMap, withSourceMap);
-
-  if (loaderOptions.transport === undefined) {
-    return { ...compile(sourceMap), tokenFiles: [] };
-  }
-
-  // Before the compile, which fails if the `package.json` is not correct. The loader must
-  // run again after the correction.
-  await watchPackages(loader, [resourcePath]);
-
-  if (!canBeSaved(loaderOptions)) {
-    const result = compile(sourceMap);
-
-    if (loaderOptions.transport === 'graph') {
-      recordRules(loaderOptions.stateDir, { file: resourcePath, rules: result.metadata.stylex });
-    }
-
-    const tokenImports = await resolveTokenFiles(loader, options, result.imports);
-
-    return { ...result, tokenFiles: filesOf(tokenImports) };
-  }
-
-  // In one run of Next.js, the server can ask for a source map and the client not. The map
-  // changes no other field, so all contexts share one result that has it.
   const {
     result: { map, ...result },
     files: tokenFiles,
@@ -168,11 +190,36 @@ export async function compileModule(
         files: filesOf(tokenImports),
       };
     },
-    compile,
+    compile: () => generateStyleXOutput(resourcePath, source, options, inputSourceMap),
   });
   const isMapWanted = sourceMap !== false || options.sourceMap !== undefined;
 
   return isMapWanted ? { ...result, tokenFiles, map } : { ...result, tokenFiles };
+}
+
+/**
+ * Compiles a module. In the carrier setup, all loaders share one result.
+ *
+ * @param loaderOptions - Each loader must give the same options, because a saved
+ *   result is only for the options that made it.
+ */
+export async function compileModule(
+  loader: Context,
+  loaderOptions: StyleXTurbopackLoaderOptions,
+  source: string,
+  inputSourceMap?: SourceMap
+): Promise<CompiledModule> {
+  if (loaderOptions.transport === undefined) {
+    return { ...compileOnce(loader, loaderOptions, source, inputSourceMap), tokenFiles: [] };
+  }
+
+  // Before the compile, which fails if the `package.json` is not correct. The loader must
+  // run again after the correction.
+  await watchPackages(loader, [loader.resourcePath]);
+
+  const request = { loader, loaderOptions, source, inputSourceMap };
+
+  return canBeSaved(loaderOptions) ? compileWithMemo(request) : compileWithoutMemo(request);
 }
 
 /** Compiles a file that is not the file of the loader. */

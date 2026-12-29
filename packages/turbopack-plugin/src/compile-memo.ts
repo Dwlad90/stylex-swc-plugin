@@ -196,21 +196,36 @@ function entryVersionOf(file: string): string | undefined {
   }
 }
 
-/** Gives the saved result of a compile, or compiles and saves the result. */
-export async function memoizeCompile<Files>(
-  request: MemoRequest<Files>
-): Promise<MemoizedResult<Files>> {
-  const { dependenciesOf } = request;
-  const directory = memoDirectory(request.stateDir);
-  const file = path.join(directory, entryNameOf(request.file));
-  const lock = `${file}.lock`;
-  const inputs = hashOf(request.inputs);
+/**
+ * Compiles the module, and finds the files that the result needs.
+ *
+ * @returns `dependencies` is the key of the files.
+ */
+async function compileWithDependencies<Files>({
+  compile,
+  dependenciesOf,
+}: MemoRequest<Files>): Promise<MemoizedResult<Files> & { readonly dependencies: string }> {
+  const result = compile();
+  const { key, files } = await dependenciesOf(result);
 
-  // The version of an entry that is not for this request. A loader that waits for the lock
-  // compares such an entry one time, and not again at each poll.
+  return { result, files, dependencies: key };
+}
+
+/**
+ * Makes a function that reads the saved result, or gives `undefined` if there is none for this
+ * request.
+ *
+ * A loader that waits for the lock reads many times. The function compares an entry that is not
+ * for this request one time, and not again at each read.
+ */
+function savedResultReader<Files>(
+  { dependenciesOf }: MemoRequest<Files>,
+  file: string,
+  inputs: string
+): () => Promise<MemoizedResult<Files> | undefined> {
   let staleVersion: string | undefined;
 
-  const readResult = async (): Promise<MemoizedResult<Files> | undefined> => {
+  return async () => {
     const version = entryVersionOf(file);
 
     if (version === undefined || version === staleVersion) {
@@ -231,9 +246,20 @@ export async function memoizeCompile<Files>(
 
     return undefined;
   };
+}
+
+/** Gives the saved result of a compile, or compiles and saves the result. */
+export async function memoizeCompile<Files>(
+  request: MemoRequest<Files>
+): Promise<MemoizedResult<Files>> {
+  const directory = memoDirectory(request.stateDir);
+  const file = path.join(directory, entryNameOf(request.file));
+  const lock = `${file}.lock`;
+  const inputs = hashOf(request.inputs);
+  const readSavedResult = savedResultReader(request, file, inputs);
 
   for (;;) {
-    const saved = await readResult();
+    const saved = await readSavedResult();
 
     if (saved !== undefined) {
       return saved;
@@ -248,21 +274,20 @@ export async function memoizeCompile<Files>(
         continue;
       }
     } catch {
-      const result = request.compile();
+      const { result, files } = await compileWithDependencies(request);
 
-      return { result, files: (await dependenciesOf(result)).files };
+      return { result, files };
     }
 
     try {
       // A different loader can write the entry before this one takes the lock.
-      const written = await readResult();
+      const written = await readSavedResult();
 
       if (written !== undefined) {
         return written;
       }
 
-      const result = request.compile();
-      const { key: dependencies, files } = await dependenciesOf(result);
+      const { result, files, dependencies } = await compileWithDependencies(request);
 
       ignoreDiskError(() => {
         writeMemoEntry(file, { file: request.file, inputs, dependencies, result });

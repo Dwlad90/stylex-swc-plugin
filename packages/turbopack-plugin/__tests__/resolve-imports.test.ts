@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { transform } from '@stylexswc/rs-compiler';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import {
@@ -65,7 +66,7 @@ describe('the token files of an import', () => {
   let directory: string;
 
   beforeEach(() => {
-    directory = mkdtempSync(path.join(tmpdir(), 'stylex-token-files-'));
+    directory = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'stylex-token-files-')));
   });
 
   afterEach(() => {
@@ -110,6 +111,51 @@ describe('the token files of an import', () => {
 
     expect(await resolveTokenImports(loader, [specifier])).toEqual(
       expected.map(file => ({ specifier, file: path.join(directory, file) }))
+    );
+  });
+
+  /** The name that the compiler gives to a variable of the import, from the path of its file. */
+  function variableOf(specifier: string, aliases: Record<string, string>): string {
+    const { metadata } = transform(
+      path.join(directory, 'page.js'),
+      `import * as stylex from '@stylexjs/stylex';
+import { tokens } from '${specifier}';
+export const styles = stylex.create({ root: { color: tokens.color } });`,
+      { aliases, unstable_moduleResolution: { type: 'commonJS', rootDir: directory } }
+    );
+    const [, variable = ''] = /var\((--\w+)\)/.exec(metadata.stylex[0]?.[1].ltr ?? '') ?? [];
+
+    return variable;
+  }
+
+  // `answer` is the file that Turbopack finds. The compiler alone decides which file gives
+  // the variables their names, so the answer must have that file.
+  test.each<{ specifier: string; answer: string; files: string[] }>([
+    { specifier: './t.stylex', answer: 't.stylex.ts', files: ['t.stylex.js', 't.stylex.ts'] },
+    { specifier: './t.stylex.js', answer: 't.stylex.ts', files: ['t.stylex.js', 't.stylex.ts'] },
+    { specifier: './t.stylex.js', answer: 't.stylex.ts', files: ['t.stylex.cjs', 't.stylex.ts'] },
+    { specifier: './t.stylex.ts', answer: 't.stylex.ts', files: ['t.stylex.js', 't.stylex.ts'] },
+    {
+      specifier: './t.stylex.mjs',
+      answer: 't.stylex.tsx',
+      files: ['t.stylex.jsx', 't.stylex.tsx'],
+    },
+    { specifier: '@/t.stylex', answer: 't.stylex.tsx', files: ['t.stylex.tsx', 't.stylex.ts'] },
+    { specifier: '@/t.stylex.js', answer: 't.stylex.ts', files: ['t.stylex.mjs', 't.stylex.ts'] },
+    { specifier: 'exact.stylex', answer: 't.stylex.ts', files: ['t.stylex.js', 't.stylex.ts'] },
+  ])('has the file of the compiler for $specifier with $files', ({ specifier, answer, files }) => {
+    for (const file of files) writeFileSync(path.join(directory, file), '');
+
+    const aliases = {
+      '@/*': path.join(directory, '*'),
+      'exact.stylex': path.join(directory, 't.stylex.ts'),
+    };
+    const variable = variableOf(specifier, aliases);
+    const compilerFile = files.find(file => variableOf(`./${file}`, {}) === variable);
+
+    expect(variable).not.toBe('');
+    expect(tokenFilesOf(specifier, path.join(directory, answer))).toContain(
+      path.join(directory, compilerFile ?? 'no file')
     );
   });
 

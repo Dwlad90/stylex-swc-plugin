@@ -1,0 +1,10 @@
+/*
+ * StyleX carrier stylesheet - @stylexswc/nextjs-plugin
+ *
+ * Import this file once in each root layout, or in `pages/_app`:
+ *
+ *   import '@stylexswc/nextjs-plugin/stylex.css';
+ *
+ * With `cssExtraction: 'carrier'` in @stylexswc/nextjs-plugin/turbopack, the
+ * extracted StyleX CSS comes after the content of this file.
+ */

@@ -154,16 +154,20 @@ function withCarrierSetup(
   assertCarrierSetup(pluginOptions);
   warnAboutWebpackFunction(nextConfig);
 
-  const { moduleLoader, carrierLoader } = resolveCarrierSetup(pluginOptions, nextConfig, phase);
-  const { base, ext } = path.parse(carrierLoader.carrierPath);
+  const { moduleLoader, carrierFileName, carrierLoaders } = resolveCarrierSetup(
+    pluginOptions,
+    nextConfig,
+    phase
+  );
   const stylexRules: Array<[glob: string, rule: TurbopackRuleConfigItem]> = [
     [
-      `*.{${ext.slice(1)}}`,
+      `*.{${path.extname(carrierFileName).slice(1)}}`,
       {
-        condition: { path: new RegExp(`(?:^|/)${escapeRegExp(base)}$`) },
-        loaders: [
-          createStyleXLoader(serializeLoaderOptions(carrierLoader), CARRIER_SETUP_LOADERS.carrier),
-        ],
+        condition: { path: new RegExp(`(?:^|/)${escapeRegExp(carrierFileName)}$`) },
+        // Each loader changes only its own file, and returns a different one as it is.
+        loaders: carrierLoaders.map(options =>
+          createStyleXLoader(serializeLoaderOptions(options), CARRIER_SETUP_LOADERS.carrier)
+        ),
       },
     ],
     [
@@ -185,7 +189,7 @@ function withCarrierSetup(
 
   if (phase === PHASE_DEVELOPMENT_SERVER) {
     // A new version runs the loader again, also if the package has the same path.
-    const { pluginVersion } = carrierLoader;
+    const { pluginVersion } = moduleLoader;
 
     // This rule only adds code to the end of the file, and it is before the StyleX rule
     // because Turbopack does not join the source maps of two rules.

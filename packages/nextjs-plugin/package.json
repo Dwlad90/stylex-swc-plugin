@@ -4,7 +4,9 @@
   "version": "0.20.4-rc.2",
   "private": false,
   "license": "MIT",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     "./turbopack": {
       "types": "./dist/turbopack.d.ts",
@@ -21,6 +23,7 @@
       "import": "./dist/index.js",
       "require": "./dist/index.js"
     },
+    "./stylex.css": "./dist/stylex.css",
     "./package.json": "./package.json"
   },
   "files": [

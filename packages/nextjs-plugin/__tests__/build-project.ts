@@ -12,6 +12,8 @@ const FIXTURES = path.join(__dirname, '__fixtures__');
 /** The `turbopack.root` of the fixtures. The standalone output has the paths from here. */
 const WORKSPACE = path.join(__dirname, '../../..');
 
+const PACKAGE = path.join(__dirname, '..');
+
 const NEXT_CLI = require.resolve('next/dist/bin/next');
 
 /** Longer than the time limit of the build, so that no build stays behind. */
@@ -68,6 +70,18 @@ export function writeFiles(projectDir: string, files: ProjectFiles): void {
   }
 }
 
+/**
+ * Puts this package into the `node_modules` of a project, as an installation does. The other
+ * packages are in the `node_modules` of this package, which Next.js also searches.
+ */
+function linkThisPackage(projectDir: string): void {
+  const link = path.join(projectDir, 'node_modules', '@stylexswc', 'nextjs-plugin');
+
+  mkdirSync(path.dirname(link), { recursive: true });
+  // Windows permits a junction without more rights.
+  symlinkSync(PACKAGE, link, 'junction');
+}
+
 /** Makes a new project from a fixture and more files, and always deletes it. */
 async function withProject<T>(
   fixture: string,
@@ -79,7 +93,7 @@ async function withProject<T>(
 
   try {
     cpSync(path.join(FIXTURES, fixture), projectDir, { recursive: true });
-
+    linkThisPackage(projectDir);
     writeFiles(projectDir, files);
 
     return await use(projectDir);

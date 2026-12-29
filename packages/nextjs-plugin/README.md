@@ -159,15 +159,16 @@ for the Pages Router:
 
 ```tsx
 // app/layout.tsx
-import '@stylexswc/turbopack-plugin/stylex.css';
+import '@stylexswc/nextjs-plugin/stylex.css';
 ```
 
 The plugin adds the StyleX CSS to this file. You do not need a PostCSS config or
 `@stylexswc/postcss-plugin`. If you have a PostCSS config, it processes the
 finished stylesheet, so `autoprefixer` still works.
 
-Add `@stylexswc/turbopack-plugin` to your `devDependencies` if the import does
-not resolve. You can also use a stylesheet of your own with
+The import `@stylexswc/turbopack-plugin/stylex.css` still works. Do not use it in
+a new project: a strict package manager, such as pnpm, finds that file only if
+you also install its package. You can also use a stylesheet of your own with
 [`carrierCss`](#carriercss).
 
 Make this plugin the outermost one. In this setup, it returns a function,
@@ -455,7 +456,7 @@ With a different glob, the build stops with an error.
 - Type: `string`
 - Optional
 - Default: the packaged `<plugin package>/stylex.css`. The `/turbopack` export
-  uses the one of `@stylexswc/turbopack-plugin`.
+  uses `@stylexswc/nextjs-plugin/stylex.css`.
 - Description: Path to a custom carrier stylesheet (the file imported in your
   root layout / `_app`) that receives the extracted StyleX CSS. Absolute, or
   relative to the project directory. Replaces the default packaged carrier. When

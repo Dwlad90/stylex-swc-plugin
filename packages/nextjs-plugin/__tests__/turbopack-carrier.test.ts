@@ -323,8 +323,7 @@ describe('the checks of the carrier setup', () => {
   test.each([GLOB, CARRIER_GLOB])('adds its rule to the glob %s that has the value false', glob => {
     const config = carrierConfig({}, { turbopack: { rules: { [glob]: JSON.parse('false') } } });
 
-    expect(itemsAt(config, glob)).toHaveLength(1);
-    expect(itemsAt(config, glob)[0]?.loaders).toHaveLength(1);
+    expect(itemsAt(config, glob)).toEqual(itemsAt(carrierConfig(), glob));
   });
 
   test('keeps the rules of the user that are next to a false value', () => {
@@ -674,20 +673,47 @@ describe('the rules that make the stylesheet in a build', () => {
     });
   });
 
-  test('use the stylesheet of the plugin when the options name no other one', () => {
-    expect(carrierOptions().carrierPath).toBe(
-      realpathSync(require.resolve('@stylexswc/turbopack-plugin/stylex.css'))
+  /** The stylesheets that get the CSS, one for each loader of the carrier rule. */
+  const carrierPaths = (options?: CarrierOptions): unknown[] =>
+    (itemsAt(carrierConfig(options), CARRIER_GLOB)[0]?.loaders ?? []).map(
+      loader => typeof loader !== 'string' && loader.options?.carrierPath
     );
+  /** The documented import, and the one that needs a package of its own. */
+  const DEFAULT_CARRIERS = [
+    '@stylexswc/nextjs-plugin/stylex.css',
+    '@stylexswc/turbopack-plugin/stylex.css',
+  ];
+
+  test('use the two default stylesheets when the options name no other one', () => {
+    expect(carrierPaths()).toEqual(
+      DEFAULT_CARRIERS.map(name => realpathSync(require.resolve(name)))
+    );
+    expect(carrierPaths({ carrierCss: 'carrier.css' })).toEqual([
+      path.join(projectDir, 'carrier.css'),
+    ]);
   });
 
   // The import of the application gives this copy and not the one of the plugin.
-  test('prefer the copy of the default stylesheet that the project has', () => {
-    const copy = path.join(projectDir, 'node_modules', '@stylexswc', 'turbopack-plugin');
+  test.each(DEFAULT_CARRIERS)('prefer the copy of %s that the project has', name => {
+    const copy = path.join(projectDir, 'node_modules', name);
+
+    mkdirSync(path.dirname(copy), { recursive: true });
+    writeFileSync(copy, '');
+
+    expect(carrierPaths()).toEqual(
+      DEFAULT_CARRIERS.map(other => (other === name ? copy : realpathSync(require.resolve(other))))
+    );
+  });
+
+  // An old copy does not have this file, so the application cannot import it from there.
+  test('use the stylesheet of the plugin if the copy of the project has none', () => {
+    const copy = path.join(projectDir, 'node_modules', '@stylexswc', 'nextjs-plugin');
+    const expected = carrierPaths();
 
     mkdirSync(copy, { recursive: true });
-    writeFileSync(path.join(copy, 'stylex.css'), '');
+    writeFileSync(path.join(copy, 'package.json'), '{ "exports": { ".": "./index.js" } }');
 
-    expect(carrierOptions().carrierPath).toBe(path.join(copy, 'stylex.css'));
+    expect(carrierPaths()).toEqual(expected);
   });
 
   test('use the real path of a carrier that is a link', () => {
@@ -883,7 +909,7 @@ describe('the check for missing styles', () => {
   });
 
   test.each([
-    [{}, "Import '@stylexswc/turbopack-plugin/stylex.css'"],
+    [{}, "Import '@stylexswc/nextjs-plugin/stylex.css'"],
     [{ carrierCss: './carrier.css' }, 'Import the carrierCss file ./carrier.css'],
   ])('names the stylesheet that no module imports', async (options, text) => {
     await expect(check(options, {}, { kind: 'no-sheet', files: ['card.js'] })).rejects.toThrow(

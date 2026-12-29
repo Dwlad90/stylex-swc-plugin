@@ -128,7 +128,7 @@ describe('a build in which no module imports the carrier stylesheet', () => {
       await buildProject('carrier', files, async cold => {
         for (const result of [cold, await cold.rebuild()]) {
           expect(result.output).toContain(NO_SHEET);
-          expect(result.output).toContain('@stylexswc/turbopack-plugin/stylex.css');
+          expect(result.output).toContain('@stylexswc/nextjs-plugin/stylex.css');
           expect(result.succeeded).toBe(false);
         }
 

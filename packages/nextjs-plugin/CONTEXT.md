@@ -31,8 +31,9 @@ The `carrierCss` option, naming which stylesheet the extracted CSS is appended
 to — the Next.js-side selection of
 [plugin-shared's carrier stylesheet](../plugin-shared/CONTEXT.md). Resolved to
 an absolute path once and shared by the CSS rule's `test` and the plugin, so the
-two cannot disagree. It defaults to the webpack plugin's copy, and on the
-Turbopack entry to the copy of the turbopack plugin.
+two cannot disagree. It defaults to the webpack plugin's copy. On the Turbopack
+entry it defaults to the copy of this package, and the copy of the turbopack
+plugin also gets the CSS if an application imports it.
 _Avoid_: output path, css entry
 
 **Turbopack entry**:

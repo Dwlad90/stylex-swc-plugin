@@ -1,6 +1,7 @@
 /** The options of the Turbopack entry, and the loader options of the carrier setup. */
 
 import { realpathSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { inspect } from 'node:util';
 
@@ -113,25 +114,40 @@ export const loadCarrierSetup = (): typeof CarrierSetupModule =>
   require('@stylexswc/turbopack-plugin/carrier-setup') as typeof CarrierSetupModule;
 
 /** The stylesheet that gets the CSS if the user names no other one. */
-export const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
+export const DEFAULT_CARRIER = '@stylexswc/nextjs-plugin/stylex.css';
+
+/**
+ * The two stylesheets of our packages that an application can import. The second one was the only
+ * one before. A strict package manager finds it only if the application installs its package.
+ */
+const DEFAULT_CARRIERS = [DEFAULT_CARRIER, '@stylexswc/turbopack-plugin/stylex.css'];
 
 const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
 
-/** The real path of the carrier stylesheet, which is the path that a loader gets. */
-function resolveCarrier(carrierCss: string | undefined): string {
+/**
+ * The real path of a default carrier stylesheet, which is the path that a loader gets.
+ *
+ * The application can have its own copy of the package. Its import then gives that copy, so the
+ * search starts in the project.
+ */
+function resolveDefaultCarrier(name: string): string {
+  try {
+    return realpathSync(createRequire(path.resolve('package.json')).resolve(name));
+  } catch {
+    return realpathSync(require.resolve(name));
+  }
+}
+
+/** The real path of the stylesheet that the user names. */
+function resolveCarrier(carrierCss: string): string {
   // A JavaScript config can have `null` here.
-  if (carrierCss !== undefined && typeof carrierCss !== 'string') {
+  if (typeof carrierCss !== 'string') {
     throw new TypeError(
       `${PLUGIN_NAME}: carrierCss must be the path of a stylesheet, but it is ${inspect(carrierCss)}.`
     );
   }
 
-  // The application can have its own copy of the package. Its import then gives
-  // that copy, so the search starts in the project.
-  const carrierPath =
-    carrierCss === undefined
-      ? require.resolve(DEFAULT_CARRIER, { paths: [process.cwd(), __dirname] })
-      : path.resolve(carrierCss);
+  const carrierPath = path.resolve(carrierCss);
 
   if (!statSync(carrierPath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(
@@ -150,6 +166,22 @@ function resolveCarrier(carrierCss: string | undefined): string {
   }
 
   return realPath;
+}
+
+/** The files that can be the carrier stylesheet. All of them have one name. */
+interface Carriers {
+  readonly fileName: string;
+  /** The real path of each file. */
+  readonly paths: readonly string[];
+}
+
+function resolveCarriers(carrierCss: string | undefined): Carriers {
+  const paths =
+    carrierCss === undefined
+      ? DEFAULT_CARRIERS.map(resolveDefaultCarrier)
+      : [resolveCarrier(carrierCss)];
+
+  return { fileName: path.basename(paths[0] ?? DEFAULT_CARRIER), paths };
 }
 
 /**
@@ -186,8 +218,10 @@ function hasCacheComponents({ cacheComponents, experimental }: NextConfig): bool
 export interface CarrierSetup {
   /** For the loader that compiles each module. */
   readonly moduleLoader: GraphLoaderOptions | LedgerLoaderOptions;
-  /** For the loader of the carrier stylesheet. */
-  readonly carrierLoader: CarrierLoaderOptions;
+  /** The name of the file that a rule for the carrier stylesheet selects. */
+  readonly carrierFileName: string;
+  /** For the loader of the carrier stylesheet, one for each file that can be the carrier. */
+  readonly carrierLoaders: readonly CarrierLoaderOptions[];
 }
 
 /**
@@ -234,8 +268,8 @@ export function resolveCarrierSetup(
     swcPluginHashes: hashSwcPlugins(rsOptions.swcPlugins, projectDir),
     ...versions,
   };
-  const carrier = {
-    carrierPath: resolveCarrier(carrierCss),
+  const { fileName: carrierFileName, paths } = resolveCarriers(carrierCss);
+  const sheetLoader = {
     sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
     ...versions,
   };
@@ -250,7 +284,11 @@ export function resolveCarrierSetup(
       ...generate([projectDir, stateDir], () => openLedger(projectDir, stateDir)),
     };
 
-    return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };
+    return {
+      moduleLoader,
+      carrierFileName,
+      carrierLoaders: paths.map(carrierPath => ({ carrierPath, ...sheetLoader, moduleLoader })),
+    };
   }
 
   const stateDir = buildDirectoryOf(nextConfig);
@@ -270,18 +308,22 @@ export function resolveCarrierSetup(
     pageExtensions: nextConfig.pageExtensions,
     extractionRoots,
   });
+  const graph = {
+    roots,
+    followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
+    unusedGlobs,
+    extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
+  };
+  const carrierLoaderFor = (carrierPath: string): CarrierLoaderOptions => ({
+    carrierPath,
+    ...sheetLoader,
+    moduleLoader,
+    graph,
+  });
 
   return {
     moduleLoader,
-    carrierLoader: {
-      ...carrier,
-      moduleLoader,
-      graph: {
-        roots,
-        followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
-        unusedGlobs,
-        extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
-      },
-    },
+    carrierFileName,
+    carrierLoaders: paths.map(carrierLoaderFor),
   };
 }

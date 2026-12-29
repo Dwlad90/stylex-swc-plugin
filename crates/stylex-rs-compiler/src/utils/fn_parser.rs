@@ -488,5 +488,5 @@ impl Drop for EnvFnRef {
 }
 
 #[cfg(test)]
-#[path = "../tests/fn_parser_tests.rs"]
+#[path = "tests/fn_parser_tests.rs"]
 mod tests;

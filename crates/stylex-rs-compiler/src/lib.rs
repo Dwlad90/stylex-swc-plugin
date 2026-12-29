@@ -108,41 +108,17 @@ const JAVASCRIPT_EXTENSIONS: [&str; 4] = ["js", "jsx", "mjs", "cjs"];
 
 /// Whether `path` names a JavaScript module rather than a TypeScript one.
 ///
-/// The extension is the only thing that can say. Every input is parsed as
-/// TypeScript regardless — the parser cannot be chosen per file without already
-/// knowing the answer, and TypeScript is the superset — so nothing later in the
-/// pipeline can tell the two apart. Whether that TypeScript admits JSX is the
-/// extension's other answer, and `stylex_utils::swc::syntax_for_file` gives it.
+/// Each module is parsed as TypeScript, so only the extension can tell. The answer
+/// decides whether the type strip can remove an import specifier that no value uses.
 ///
-/// It decides one thing: whether the type-stripping pass may elide an import
-/// specifier nothing in the module references as a value. That elision is
-/// TypeScript's rule and only TypeScript's — a binding with no value reference
-/// may name a type, and a type has no module to import at runtime. JavaScript
-/// has no type-only imports, so in a `.js` module the same specifier is a value
-/// import the author wrote, and removing it changes what the module means.
+/// In TypeScript, such a specifier can be the name of a type, and a type has no
+/// module at runtime. In JavaScript it is always a value that the author imported.
+/// The StyleX pass must also see it: the reference compiler refuses a dynamic style
+/// whose parameter has the name of an import.
 ///
-/// It cost a refusal, which is how it was found. A dynamic style's parameter
-/// shadowing an imported name is not a *reference* to it, so when the parameter
-/// is the specifier's only occurrence the specifier was elided before the
-/// StyleX transform ran, nothing registered the name, and a module the
-/// reference implementation refuses compiled to a runtime value instead.
-///
-/// A TypeScript input keeps the elision, because there the hazard runs the
-/// other way: preserving a specifier that names a type makes the emitted module
-/// import a file that may hold nothing at runtime. So the two answer
-/// differently on purpose, and only for a TypeScript input does this compiler
-/// still read a shadowed StyleX import as an ordinary parameter.
-///
-/// An extension this does not recognise — none at all, or one no toolchain
-/// agrees on — is answered as TypeScript, which is the conservative half: it
-/// keeps the elision, and an elision only ever removes something.
-///
-/// Out of scope: TypeScript *syntax* inside a file named as JavaScript. With
-/// the elision off, `type A = number; export { A };` in a `.js` file drops the
-/// alias and keeps the export, leaving a module that cannot link. That input is
-/// already malformed — this pipeline happens to parse it — and the spelling a
-/// real toolchain produces, `export type { A }`, is stripped unconditionally by
-/// the specifier walk regardless of this answer.
+/// An unknown extension is TypeScript. If a JavaScript file has the syntax
+/// of TypeScript, an export of a type stays, and the module does not link. Such a file
+/// is not correct.
 fn is_javascript_input(path: &Path) -> bool {
   path
     .extension()
@@ -287,29 +263,17 @@ fn backfill_source_contents(
   path: &Path,
   src: &str,
 ) {
-  let mut candidate = None;
-
-  for idx in 0..input_source_map.get_source_count() {
-    let names_this_file = input_source_map
+  let mut own_entries = (0..input_source_map.get_source_count()).filter(|&idx| {
+    input_source_map
       .get_source(idx)
-      .is_some_and(|source| source_names_file(source, path));
+      .is_some_and(|source| source_names_file(source, path))
+  });
 
-    if !names_this_file {
-      continue;
-    }
-
-    if candidate.is_some() {
-      return;
-    }
-
-    candidate = Some(idx);
-  }
-
-  match candidate {
-    Some(idx) if input_source_map.get_source_contents(idx).is_none() => {
-      input_source_map.set_source_contents(idx, Some(src.to_owned().into()));
-    },
-    _ => {},
+  // Exactly one entry, and it has no text.
+  if let (Some(idx), None) = (own_entries.next(), own_entries.next())
+    && input_source_map.get_source_contents(idx).is_none()
+  {
+    input_source_map.set_source_contents(idx, Some(src.to_owned().into()));
   }
 }
 

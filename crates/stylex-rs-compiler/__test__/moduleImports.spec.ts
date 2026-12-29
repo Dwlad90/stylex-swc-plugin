@@ -1,6 +1,6 @@
 // `moduleImports` promises the list that `transform` gives, for less work. So each case
 // compares the two functions. Which specifiers are in the list is pinned in Rust, in
-// `src/tests/imports_tests.rs`.
+// `src/utils/tests/imports_tests.rs`.
 import { describe, expect, test } from 'vitest';
 
 import { moduleImports, transform } from '../dist/index.js';

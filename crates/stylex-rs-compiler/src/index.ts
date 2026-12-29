@@ -185,18 +185,17 @@ function matchPattern(filePath: string, pattern: string | RegExp): boolean {
   return picomatch.isMatch(filePath, pattern, { dot: true });
 }
 
-/**
- * Whether an angle bracket in `filename` may open a JSX element: in every
- * module but a `.ts`, `.mts` or `.cts` one, where it opens a type parameter
- * list or a type assertion instead. The same answer the native transform gives
- * (`stylex_utils::swc::syntax_for_file`), so a plugin pre-pass parses exactly
- * what the native pass then parses: the extension is read without regard to
- * case, and a name that is nothing but the extension (`.ts`, `/dir/.ts`) has
- * no extension, as `Path::extension` reads it, so it keeps JSX. Exported for
- * the test that holds the two rules together.
- */
+/** A name that is only the extension, such as `.ts`, has no extension, as in Rust. */
 const TYPESCRIPT_WITHOUT_JSX = /[^/\\]\.[mc]?ts$/i;
 
+/**
+ * Whether an angle bracket in `filename` can open a JSX element. In a `.ts`, `.mts` or
+ * `.cts` module it opens a type parameter list or a type assertion.
+ *
+ * The native transform has the same rule (`stylex_utils::swc::syntax_for_file`), so the pass
+ * for the SWC plugins and the native pass parse the same syntax. The export is for the test
+ * that compares the two rules.
+ */
 export function admitsJsx(filename: string): boolean {
   return !TYPESCRIPT_WITHOUT_JSX.test(filename);
 }

@@ -1,4 +1,4 @@
-use rustc_hash::FxBuildHasher;
+use stylex_utils::collections::FxIndexSet;
 use swc_core::{
   atoms::Wtf8Atom,
   ecma::{
@@ -35,7 +35,7 @@ pub(crate) fn collect_imports(program: &Program) -> Vec<String> {
 /// Holds atoms and not strings, so that a repeated specifier costs no copy.
 #[derive(Default)]
 struct ImportCollector {
-  specifiers: indexmap::IndexSet<Wtf8Atom, FxBuildHasher>,
+  specifiers: FxIndexSet<Wtf8Atom>,
 }
 
 impl ImportCollector {
@@ -89,5 +89,5 @@ fn literal_specifier(specifier: &Expr) -> Option<Wtf8Atom> {
 }
 
 #[cfg(test)]
-#[path = "../tests/imports_tests.rs"]
+#[path = "tests/imports_tests.rs"]
 mod tests;

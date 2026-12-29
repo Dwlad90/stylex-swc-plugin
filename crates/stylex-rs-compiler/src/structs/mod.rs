@@ -317,5 +317,5 @@ fn as_javascript_writes_it(value: f64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/structs_tests.rs"]
+#[path = "tests/structs_tests.rs"]
 mod tests;

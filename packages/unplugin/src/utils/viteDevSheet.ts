@@ -318,6 +318,8 @@ export default function createViteDevSheet({
   let rulesRevision = 0;
   let refreshedRulesRevision = 0;
   let cssRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // The refresh that runs at this moment, and the revision that it covers.
+  let runningRefresh: { readonly revision: number; readonly end: Promise<void> } | null = null;
   // A refresh whose update never reached the browser leaves the stylesheet
   // stale, and no further transform is guaranteed to come along and re-arm it,
   // so the failure has to retry itself. Counted so a permanently broken socket
@@ -402,11 +404,28 @@ export default function createViteDevSheet({
     cssRefreshTimer = null;
   }
 
-  // Tells the browser to get the new rules, at this moment. `currentServer` is read here
-  // rather than passed: it is mutable and the server can be torn down during a wait.
-  async function refreshCss(): Promise<void> {
+  // Tells the browser to get the new rules, at this moment. Callers that need the same rules
+  // share one refresh.
+  function refreshCss(): Promise<void> {
     cancelCssRefresh();
 
+    if (runningRefresh?.revision === rulesRevision) return runningRefresh.end;
+
+    const current = {
+      revision: rulesRevision,
+      end: sendCss().finally(() => {
+        if (runningRefresh === current) runningRefresh = null;
+      }),
+    };
+
+    runningRefresh = current;
+
+    return current.end;
+  }
+
+  // `currentServer` is read here rather than passed: it is mutable and the server can be
+  // torn down during a wait.
+  async function sendCss(): Promise<void> {
     const server = currentServer;
     if (!server) return;
 
@@ -668,6 +687,7 @@ export default function createViteDevSheet({
     cancelCssRefresh();
 
     currentServer = server;
+    runningRefresh = null;
     refreshedRulesRevision = rulesRevision;
     cssRefreshFailures = 0;
     cssMarkerCache.clear();

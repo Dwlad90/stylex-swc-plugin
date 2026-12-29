@@ -100,6 +100,24 @@ describe('the dev stylesheet', () => {
     expect(send.mock.calls).toEqual([[[STYLESHEET]]]);
   });
 
+  test('sends one message for two edits at the same time', async () => {
+    const send = vi.fn<(paths: string[]) => void>();
+    const sheet = createSheet();
+    const server = await startServer(send);
+    // The plugin of the framework compiles such a file, so the hook only sends the rules.
+    const edit = (file: string) =>
+      sheet.handleHotUpdate({ file, server, modules: [], read: () => '', timestamp: 0 });
+
+    sheet.configureServer(server);
+    sheet.recordRules('a', rulesOf('a'));
+    await Promise.all([edit('/a.vue'), edit('/b.vue')]);
+    expect(send.mock.calls).toEqual([[[STYLESHEET]]]);
+
+    sheet.recordRules('b', rulesOf('b'));
+    await edit('/b.vue');
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   test('sends the message again after a failure', async () => {
     const send = vi.fn<(paths: string[]) => void>().mockImplementationOnce(() => {
       throw new Error('The socket is closed.');

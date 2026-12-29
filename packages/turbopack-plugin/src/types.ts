@@ -30,8 +30,8 @@ export interface CompileOptions extends LoaderVersions {
   readonly stylexImports?: StyleXOptions['importSources'];
   readonly rsOptions?: LoaderCompilerOptions;
   /**
-   * A hash of the file of each SWC plugin in `rsOptions`. The file can change and keep its
-   * path, and the results of the old one are then not correct. Absent if a file was not found.
+   * A hash of the file of each SWC plugin in `rsOptions`, and of the version of SWC. The file
+   * can change and keep its path, and the results of the old one are then not correct. Absent if a file was not found.
    */
   readonly swcPluginHashes?: readonly string[];
 }

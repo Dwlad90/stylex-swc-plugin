@@ -58,22 +58,30 @@ function readLists(file: string, options: string): Map<string, ImportList> {
 }
 
 /** Makes a function that finds the imports of a module that has no rules for the stylesheet. */
-function importFinder(loaderOptions: GraphLoaderOptions): ImportLists['importsOf'] {
-  const { swcPlugins } = compilerOptionsOf(loaderOptions);
+function importFinder(
+  loaderOptions: GraphLoaderOptions,
+  swcPluginsKeepImports: boolean
+): ImportLists['importsOf'] {
+  // A SWC plugin can change the imports, but to run it takes most of the time.
+  const swcPlugins = swcPluginsKeepImports
+    ? undefined
+    : compilerOptionsOf(loaderOptions).swcPlugins;
 
-  // A SWC plugin can change the imports.
   return (file, source) => moduleImports(file, source, { swcPlugins });
 }
 
-export function openImportLists(loaderOptions: GraphLoaderOptions): ImportLists {
-  const findImports = importFinder(loaderOptions);
+export function openImportLists(
+  loaderOptions: GraphLoaderOptions,
+  swcPluginsKeepImports: boolean
+): ImportLists {
+  const findImports = importFinder(loaderOptions, swcPluginsKeepImports);
 
   if (!hasKnownPlugins(loaderOptions)) {
     return { importsOf: findImports, save: () => undefined };
   }
 
   const savedFile = path.join(memoDirectory(loaderOptions.stateDir), 'imports.json');
-  const optionsHash = hashOf(loaderOptions);
+  const optionsHash = hashOf([loaderOptions, swcPluginsKeepImports]);
   const known = readLists(savedFile, optionsHash);
   const used = new Map<string, ImportList>();
 

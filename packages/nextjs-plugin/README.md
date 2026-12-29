@@ -434,6 +434,10 @@ the plugin gets code that it already changed, and it must accept this code. The
 plugin runs with the `@swc/core` of your project, so add that package to your
 `devDependencies`.
 
+If the plugin adds no imports, also set
+[`swcPluginsKeepImports`](#swcpluginskeepimports). A build with no cache is then
+faster.
+
 In the PostCSS setup, set the same `rsOptions.swcPlugins` in the PostCSS config
 too, because `@stylexswc/postcss-plugin` reads the source files itself. This
 setup then also writes files into the directory `.stylexswc` of your project.
@@ -481,17 +485,17 @@ has all numbers and the command.
 
 ## Plugin options
 
-| Option                                                                                                                                                                                              | webpack    | Rspack     | Carrier setup        | PostCSS setup          |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------- | -------------------- | ---------------------- |
-| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                                        | yes        | yes        | yes                  | yes                    |
-| [`loaderOrder`](#loaderorder)                                                                                                                                                                       | yes        | yes        | `'first'`            | yes                    |
-| [`useCSSLayers`](#usecsslayers)                                                                                                                                                                     | yes        | yes        | yes                  | in your PostCSS config |
-| [`carrierCss`](#carriercss)                                                                                                                                                                         | yes        | yes        | yes                  | no                     |
-| [`cssExtraction`](#cssextraction)                                                                                                                                                                   | no         | no         | yes                  | yes                    |
-| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`carrierContent`](#carriercontent), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild) | no         | no         | yes                  | no                     |
-| [`transformCss`](#transformcss)                                                                                                                                                                     | a function | a function | the path of a module | no                     |
-| [`extractCSS`](#extractcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode)                                                        | yes        | yes        | no                   | no                     |
-| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                                       | no         | yes        | no                   | no                     |
+| Option                                                                                                                                                                                                                                                 | webpack    | Rspack     | Carrier setup        | PostCSS setup          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ---------- | -------------------- | ---------------------- |
+| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                                                                                           | yes        | yes        | yes                  | yes                    |
+| [`loaderOrder`](#loaderorder)                                                                                                                                                                                                                          | yes        | yes        | `'first'`            | yes                    |
+| [`useCSSLayers`](#usecsslayers)                                                                                                                                                                                                                        | yes        | yes        | yes                  | in your PostCSS config |
+| [`carrierCss`](#carriercss)                                                                                                                                                                                                                            | yes        | yes        | yes                  | no                     |
+| [`cssExtraction`](#cssextraction)                                                                                                                                                                                                                      | no         | no         | yes                  | yes                    |
+| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`carrierContent`](#carriercontent), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild), [`swcPluginsKeepImports`](#swcpluginskeepimports) | no         | no         | yes                  | no                     |
+| [`transformCss`](#transformcss)                                                                                                                                                                                                                        | a function | a function | the path of a module | no                     |
+| [`extractCSS`](#extractcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode)                                                                                                           | yes        | yes        | no                   | no                     |
+| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                                                                                          | no         | yes        | no                   | no                     |
 
 The carrier setup stops with an error for an option that it does not have. The
 PostCSS setup gives one warning with the names of such options.
@@ -767,6 +771,16 @@ error here.
   then compiles each module again. The state of `next dev` stays, because a dev
   server can run at the same time. `next typegen` reads the config as a build
   does, so it also deletes this state. Do not run it while a build runs.
+
+#### `swcPluginsKeepImports`
+
+- Type: `boolean`
+- Default: `false`
+- Description: Set it to `true` if no plugin in `rsOptions.swcPlugins` adds an
+  import or changes the path of one. A build must find the imports of each
+  module without StyleX, and with this option it does not run the plugins for
+  that. This makes a build with no cache faster. If a plugin does add an import,
+  do not set it, or the stylesheet does not have the styles of that module.
 
 ## Examples
 

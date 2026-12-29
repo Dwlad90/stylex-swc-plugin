@@ -552,43 +552,47 @@ describe('a file that include or exclude skips', () => {
 
   // The plugin removes the only use of `unused`. No StyleX transform runs, so the style, which is
   // not correct, gives no message.
-  test('gives the imports that remain after the SWC plugins', async () => {
+  test('gives the imports that remain after the SWC plugins, or those of the source', async () => {
     const plugin = createRequire(require.resolve('@stylexswc/rs-compiler')).resolve(
       '@swc/plugin-remove-console'
     );
-    const { marks, warnings } = await collect(
-      {
-        'package.json': '{ "name": "app" }',
-        'page.js': "import './skipped';",
-        'skipped.ts': [
-          "import * as stylex from '@stylexjs/stylex';",
-          "import { unused } from './unused';",
-          "import './a';",
-          'console.log(unused);',
-          'export const s = stylex.create(globalThis.unknown);',
-        ].join('\n'),
-        'a.js': styled(2),
-        'unused.js': styled(3),
-      },
-      {
-        resolve: (from, specifier) => {
-          const extension = specifier === './skipped' ? '.ts' : '.js';
-
-          return specifier.startsWith('.') ? path.join(from, specifier + extension) : undefined;
+    const collectWith = (swcPluginsKeepImports?: boolean): Promise<CollectedGraph> =>
+      collect(
+        {
+          'package.json': '{ "name": "app" }',
+          'page.js': "import './skipped';",
+          'skipped.ts': [
+            "import * as stylex from '@stylexjs/stylex';",
+            "import { unused } from './unused';",
+            "import './a';",
+            'console.log(unused);',
+            'export const s = stylex.create(globalThis.unknown);',
+          ].join('\n'),
+          'a.js': styled(2),
+          'unused.js': styled(3),
         },
-        options: {
-          swcPluginHashes: ['hash'],
-          rsOptions: {
-            ...options.rsOptions,
-            exclude: [/skipped\.ts$/],
-            swcPlugins: [[plugin, {}]],
+        {
+          swcPluginsKeepImports,
+          resolve: (from, specifier) => {
+            const extension = specifier === './skipped' ? '.ts' : '.js';
+
+            return specifier.startsWith('.') ? path.join(from, specifier + extension) : undefined;
           },
-        },
-      }
-    );
+          options: {
+            swcPluginHashes: ['hash'],
+            rsOptions: {
+              ...options.rsOptions,
+              exclude: [/skipped\.ts$/],
+              swcPlugins: [[plugin, {}]],
+            },
+          },
+        }
+      );
 
-    expect(warnings).toEqual([]);
-    expect(marks).toEqual([2]);
+    // The runs share the saved lists, and a change of the option must not use the old ones.
+    expect(await collectWith()).toMatchObject({ marks: [2], warnings: [] });
+    expect(await collectWith(true)).toMatchObject({ marks: [2, 3], warnings: [] });
+    expect(await collectWith(false)).toMatchObject({ marks: [2], warnings: [] });
   });
 
   test('gives a warning when the compiler cannot read its imports', async () => {

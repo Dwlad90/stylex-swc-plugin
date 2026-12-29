@@ -60,7 +60,13 @@ function runLoader(
         memoId: 'id',
         rsOptions: { dev: false },
       },
-      graph: { roots: [page], followedPackages: [], unusedGlobs: [], extraConditions: [] },
+      graph: {
+        roots: [page],
+        followedPackages: [],
+        unusedGlobs: [],
+        extraConditions: [],
+        swcPluginsKeepImports: false,
+      },
     }),
   });
 

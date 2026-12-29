@@ -54,6 +54,8 @@ export interface RulesGraphOptions {
   readonly unusedGlobs: readonly string[];
   /** The export conditions that the Next.js config adds to the usual ones. */
   readonly extraConditions: readonly string[];
+  /** Tells that the SWC plugins of the user do not change the imports of a module. */
+  readonly swcPluginsKeepImports: boolean;
 }
 
 type LoaderOfGraph = Pick<
@@ -445,7 +447,13 @@ function withoutRepeats(loader: LoaderOfGraph, counts: RunCounts): LoaderOfGraph
 export async function rulesOfGraph(
   loader: LoaderOfGraph,
   loaderOptions: GraphLoaderOptions,
-  { roots, followedPackages, unusedGlobs, extraConditions }: RulesGraphOptions
+  {
+    roots,
+    followedPackages,
+    unusedGlobs,
+    extraConditions,
+    swcPluginsKeepImports,
+  }: RulesGraphOptions
 ): Promise<Array<readonly StyleXRule[]>> {
   if (roots.length === 0) {
     throw new Error(
@@ -461,7 +469,7 @@ export async function rulesOfGraph(
     followedPackages: new Set(followedPackages),
     counts,
     lookups: new Map(),
-    importLists: openImportLists(loaderOptions),
+    importLists: openImportLists(loaderOptions, swcPluginsKeepImports),
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
     versions: new Map(),
     hasStylesByFile: new Map(),

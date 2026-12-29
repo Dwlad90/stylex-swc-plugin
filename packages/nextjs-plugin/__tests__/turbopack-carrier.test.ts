@@ -150,6 +150,7 @@ describe('the PostCSS setup', () => {
       missingStyles: 'warn' as const,
       cleanBeforeBuild: true,
       carrierContent: '@layer reset;',
+      swcPluginsKeepImports: true,
     };
     const config = withStyleX({ ...options, ...webpackOptions, ...carrierOptions })(nextConfig);
 
@@ -796,8 +797,8 @@ describe('the rules that make the stylesheet in a build', () => {
     (carrierOptions(options, nextConfig) as { graph?: unknown }).graph;
 
   // A change of these options must not compile each module again.
-  test('give the packages to the loader of the carrier only', () => {
-    const options = { extractionPackages: ['extra', '@scope/extra'] };
+  test('give the packages and swcPluginsKeepImports to the loader of the carrier only', () => {
+    const options = { extractionPackages: ['extra', '@scope/extra'], swcPluginsKeepImports: true };
     const nextConfig = { transpilePackages: ['ui'] };
 
     expect(graphOf(options, nextConfig)).toEqual({
@@ -805,6 +806,7 @@ describe('the rules that make the stylesheet in a build', () => {
       followedPackages: ['ui', 'extra', '@scope/extra'],
       unusedGlobs: [],
       extraConditions: [],
+      swcPluginsKeepImports: true,
     });
     expect(loaderOptions(carrierConfig(options, nextConfig))).toEqual(
       loaderOptions(carrierConfig())
@@ -827,6 +829,7 @@ describe('the rules that make the stylesheet in a build', () => {
       followedPackages: [],
       unusedGlobs: ['none/*.js'],
       extraConditions: [],
+      swcPluginsKeepImports: false,
     });
   });
 
@@ -894,7 +897,13 @@ describe('the rules that make the stylesheet in a build', () => {
 
     expect(carrierOptions(config)).toEqual({
       carrierPaths: [path.join(projectDir, 'carrier.css')],
-      graph: { roots: [], followedPackages: [], unusedGlobs: [], extraConditions: [] },
+      graph: {
+        roots: [],
+        followedPackages: [],
+        unusedGlobs: [],
+        extraConditions: [],
+        swcPluginsKeepImports: false,
+      },
       moduleLoader: loaderOptions(carrierConfig(config)),
       sheetOptions: {
         useLayers: { prefix: 'app' },

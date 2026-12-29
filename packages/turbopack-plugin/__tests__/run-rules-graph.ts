@@ -74,6 +74,7 @@ export async function runRulesGraph({
   followedPackages = [],
   unusedGlobs = [],
   extraConditions = [],
+  swcPluginsKeepImports = false,
   resolve = resolveRelative,
   isInRoot = () => true,
 }: Run): Promise<CollectedGraph> {
@@ -126,7 +127,7 @@ export async function runRulesGraph({
       ...options,
       stateDir,
     },
-    { roots, followedPackages, unusedGlobs, extraConditions }
+    { roots, followedPackages, unusedGlobs, extraConditions, swcPluginsKeepImports }
   );
 
   return {

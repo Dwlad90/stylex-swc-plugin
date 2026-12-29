@@ -120,6 +120,17 @@ export type StyleXTurbopackOptions = Omit<
    * @default false
    */
   cleanBeforeBuild?: boolean;
+  /**
+   * Tells that the plugins of `rsOptions.swcPlugins` do not add an import and do not change
+   * the path of one. A build then finds the imports of a module without StyleX in its source
+   * text, and does not run the plugins for that.
+   *
+   * If the value is not correct, the stylesheet does not have the styles of the modules that
+   * only a plugin imports.
+   *
+   * @default false
+   */
+  swcPluginsKeepImports?: boolean;
 };
 
 /** The options of the PostCSS setup, for which the plugin gives the config as an object. */
@@ -328,6 +339,7 @@ export function resolveCarrierSetup(
     transformCss,
     extractionPackages = [],
     extractionRoots,
+    swcPluginsKeepImports = false,
   } = options;
   // The same values as with the webpack plugin.
   const rsOptions = {
@@ -401,6 +413,7 @@ export function resolveCarrierSetup(
     followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
     unusedGlobs,
     extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
+    swcPluginsKeepImports,
   };
 
   return {

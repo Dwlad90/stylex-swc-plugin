@@ -190,6 +190,7 @@ const CARRIER_ONLY_OPTIONS: Readonly<
   extractionRoots: true,
   missingStyles: true,
   cleanBeforeBuild: true,
+  swcPluginsKeepImports: true,
   carrierContent: true,
   transformCss: true,
 };

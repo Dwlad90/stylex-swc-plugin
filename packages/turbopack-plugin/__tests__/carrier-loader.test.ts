@@ -28,7 +28,7 @@ let watched: string[];
 /** Runs the loader with a stand-in for the loader context of Turbopack. */
 function runLoader(
   resourcePath = carrierPath,
-  options: Pick<CarrierLoaderOptions, 'carrierContent' | 'transformCss'> = {}
+  options: Pick<CarrierLoaderOptions, 'transformCss'> = {}
 ): Promise<string> {
   watched = [];
 
@@ -101,12 +101,6 @@ describe('the loader of the carrier stylesheet', () => {
   );
 });
 
-test('puts carrierContent after the content of the carrier and before the rules', async () => {
-  const css = await runLoader(carrierPath, { carrierContent: '@layer reset, stylex;' });
-
-  expect(css).toMatch(/^\.own \{ color: red; \}\n@layer reset, stylex;\n.*z-index:1/s);
-});
-
 describe('the module of transformCss', () => {
   /** Writes the module, and runs the loader with it. */
   const transformWith = (name: string, text: string): Promise<string> => {
@@ -115,7 +109,6 @@ describe('the module of transformCss', () => {
     writeFileSync(file, text);
 
     return runLoader(carrierPath, {
-      carrierContent: '@layer stylex;',
       transformCss: { file, hash: 'of the config' },
     });
   };
@@ -146,9 +139,9 @@ describe('the module of transformCss', () => {
       'args.mjs',
       'export default (css, filePath, ...others) => JSON.stringify({ css, filePath, others });'
     );
-    const [own, content, args = ''] = css.split('\n');
+    const [own, args = ''] = css.split('\n');
 
-    expect([own, content]).toEqual([OWN_CONTENT, '@layer stylex;']);
+    expect(own).toBe(OWN_CONTENT);
     expect(JSON.parse(args)).toEqual({
       css: expect.stringMatching(/^\.\w+\{z-index:1\}$/) as string,
       filePath: carrierPath,
@@ -200,9 +193,7 @@ describe('the module of transformCss', () => {
   });
 
   test('can give an empty sheet', async () => {
-    expect(await transformWith('empty.mjs', "export default () => '';")).toBe(
-      `${OWN_CONTENT}\n@layer stylex;\n`
-    );
+    expect(await transformWith('empty.mjs', "export default () => '';")).toBe(`${OWN_CONTENT}\n`);
   });
 
   // A dev server stays, and runs the loader again for the next edit of a style.

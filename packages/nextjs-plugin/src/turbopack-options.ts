@@ -57,15 +57,6 @@ export type StyleXTurbopackOptions = Omit<
    */
   cssExtraction?: 'postcss' | 'carrier';
   /**
-   * Text between the content of the carrier stylesheet and the rules of StyleX. For example,
-   * `'@layer reset, stylex;'` with `useCSSLayers: { prefix: 'stylex' }` gives the order of these
-   * layers. `transformCss` does not get the text.
-   *
-   * It must be complete: the last statement needs its `;` or `}`. It cannot have `@import` or
-   * `@charset`, which must be at the start of a stylesheet. Put these into the file of `carrierCss`.
-   */
-  carrierContent?: string;
-  /**
    * The path of a module that changes the rules of StyleX, for example with PostCSS. It is
    * absolute, or relative to the directory where you run Next.js. The default export is a
    * {@link CSSTransformer}. It gets only the rules, and the path of the carrier stylesheet.
@@ -249,16 +240,17 @@ function resolveTransformModule(transformCss: string | undefined): TransformModu
 
   const file = path.resolve(transformCss);
 
-  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) {
+  try {
+    return {
+      file: realpathSync(file),
+      hash: createHash('sha256').update(readFileSync(file)).digest('hex'),
+    };
+  } catch (error) {
     throw new Error(
-      `${PLUGIN_NAME}: the transformCss module ${file} does not exist. A relative path starts at the directory where you run Next.js.`
+      `${PLUGIN_NAME}: the transformCss module ${file} does not exist, or is not a file. A relative path starts at the directory where you run Next.js.`,
+      { cause: error }
     );
   }
-
-  return {
-    file: realpathSync(file),
-    hash: createHash('sha256').update(readFileSync(file)).digest('hex'),
-  };
 }
 
 /** The files that can be the carrier stylesheet. All of them have one name. */
@@ -335,7 +327,6 @@ export function resolveCarrierSetup(
     carrierCss,
     useCSSLayers = false,
     cleanBeforeBuild = false,
-    carrierContent,
     transformCss,
     extractionPackages = [],
     extractionRoots,
@@ -368,8 +359,6 @@ export function resolveCarrierSetup(
   const sheetLoader = {
     carrierPaths,
     sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
-    // A byte order mark is only correct at the start of a file.
-    carrierContent: carrierContent?.replace(/^\uFEFF/, ''),
     transformCss: resolveTransformModule(transformCss),
     ...versions,
   };

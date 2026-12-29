@@ -43,7 +43,7 @@ There are two ways to make the stylesheet:
   module one time. Only
   [`@stylexswc/nextjs-plugin`](https://www.npmjs.com/package/@stylexswc/nextjs-plugin)
   can configure it, with `cssExtraction: 'carrier'`. Its options are
-  `carrierCss`, `carrierContent`, `transformCss`, `extractionPackages`,
+  `carrierCss`, `transformCss`, `extractionPackages`,
   `extractionRoots`, `missingStyles`, `cleanBeforeBuild` and `useCSSLayers`. The [README of that
   package](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#carrier-setup)
   describes them, their defaults, the migration and the limits. The entry points

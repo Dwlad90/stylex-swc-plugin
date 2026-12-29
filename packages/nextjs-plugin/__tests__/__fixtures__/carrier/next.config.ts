@@ -16,7 +16,6 @@ export interface Settings {
   assetPrefix?: string;
   basePath?: string;
   cacheComponents?: boolean;
-  carrierContent?: string;
   cleanBeforeBuild?: boolean;
   cleanDistDir?: boolean;
   deploymentId?: string;
@@ -111,7 +110,6 @@ export default settings.bundler === 'webpack'
   : withStyleX({
       ...sharedOptions,
       cssExtraction: 'carrier',
-      carrierContent: settings.carrierContent,
       transformCss: settings.transformCss,
       cleanBeforeBuild: settings.cleanBeforeBuild,
       extractionPackages: settings.extractionPackages,

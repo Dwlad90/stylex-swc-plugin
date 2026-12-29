@@ -35,8 +35,8 @@ two cannot disagree. It defaults to the webpack plugin's copy. On the Turbopack
 entry it defaults to the copy of this package. The copies of the turbopack,
 webpack and rspack plugins also get the CSS there if they are installed and an
 application imports one.
-In the carrier setup, the sheet has the content of the file, then
-`carrierContent`, then the rules after `transformCss`.
+In the carrier setup, the sheet has the content of the file, then the rules
+after `transformCss`.
 _Avoid_: output path, css entry
 
 **Turbopack entry**:

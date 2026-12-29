@@ -149,7 +149,6 @@ describe('the PostCSS setup', () => {
       extractionRoots: ['src/**/*.mdx'],
       missingStyles: 'warn' as const,
       cleanBeforeBuild: true,
-      carrierContent: '@layer reset;',
       swcPluginsKeepImports: true,
     };
     const config = withStyleX({ ...options, ...webpackOptions, ...carrierOptions })(nextConfig);
@@ -469,72 +468,6 @@ describe('the checks of the carrier setup', () => {
     );
   });
 
-  test.each([
-    '@layer reset, stylex;',
-    ' @layer reset, stylex;\n',
-    ':root { --a: 1px; } /* the end */',
-    '/* @import "a.css"; { */',
-    '.a::before { content: "{ /*"; }',
-    '.w-\\[2px\\] { width: calc(1px + (2px * 2)); }',
-    '.a\\{ { color: red; }',
-    '.a { content: "\\"}"; }',
-    '.a{background:url(https://x/*.png)}',
-    '.a { .b { color: red; } &:hover { color: blue; } }',
-    '@media print { .a { color: red; } }\n@layer reset;',
-    '\uFEFF@layer reset;',
-    '',
-  ])('accepts %j for carrierContent', carrierContent => {
-    expect(() => carrierConfig({ carrierContent })).not.toThrow();
-  });
-
-  // The browser would lose the first rules of StyleX, or a part of this text.
-  test.each([
-    '@layer reset, stylex',
-    '@layer reset, stylex /* the end */',
-    '.a { color: red; } .b',
-    '.a { color: red; }\\',
-    '.a{color:red};',
-    '.a{color:red}/* the end */;',
-    '@layer a;;',
-    '@layer a;; .b { color: red; }',
-    '--x: 1;',
-    '@layer a; "x"',
-    '@layer a(;',
-  ])('refuses %j for carrierContent, which is not complete', carrierContent => {
-    expect(() => carrierConfig({ carrierContent })).toThrow(
-      /carrierContent must have only complete rules/
-    );
-  });
-
-  test.each([
-    ['.a { color: red;', 'Unclosed block'],
-    ['.a { color: red; } }', 'Unexpected }'],
-    ['/* the start', 'Unclosed comment'],
-    ['.a { content: "x }', 'Unclosed string'],
-    ['.a { width: calc(1px; }', 'Unclosed bracket'],
-    ['.a[b { color: red; }', 'Unclosed bracket'],
-    ['.a { color: red; ) }', 'Unknown word'],
-  ])('refuses %j for carrierContent with the message of the parser', (carrierContent, reason) => {
-    expect(() => carrierConfig({ carrierContent })).toThrow(
-      new RegExp(`carrierContent is not correct CSS.*${reason}`)
-    );
-  });
-
-  test.each(['@import "a.css";', '@layer a;\n@IMPORT url(b.css);', '@charset "utf-8";'])(
-    'refuses %j for carrierContent, which must be at the start of a stylesheet',
-    carrierContent => {
-      expect(() => carrierConfig({ carrierContent })).toThrow(
-        /carrierContent cannot have @(?:import|charset).*carrierCss/i
-      );
-    }
-  );
-
-  test.each([null, 5, ['@layer a;'], {}])('refuses the value %o for carrierContent', value => {
-    expect(() => carrierConfig({ carrierContent: value as string })).toThrow(
-      /carrierContent must be a text, but it is /
-    );
-  });
-
   test('refuses a function for transformCss, and tells to use a module', () => {
     // @ts-expect-error -- the option of the webpack plugin is a function.
     expect(() => carrierConfig({ transformCss: () => '' })).toThrow(
@@ -646,7 +579,6 @@ describe('the loader options of the carrier setup', () => {
       extractionPackages: ['ui'],
       extractionRoots: ['src/**/*.mdx'],
       cleanBeforeBuild: true,
-      carrierContent: '@layer reset;',
       transformCss: 'carrier.css',
     });
 
@@ -858,17 +790,16 @@ describe('the rules that make the stylesheet in a build', () => {
     expect(condition.path.test('app/myx(app)+.css')).toBe(false);
   });
 
-  test('give the text and the module of the user to the loader of the carrier', () => {
+  test('give the module of the user to the loader of the carrier', () => {
     const file = path.join(projectDir, 'transform.mjs');
     const given = (): Record<string, unknown> =>
-      carrierOptions({ carrierContent: '@layer reset;', transformCss: './transform.mjs' });
+      carrierOptions({ transformCss: './transform.mjs' });
 
     writeFileSync(file, 'export default css => css;');
 
     const first = given();
 
     expect(first).toMatchObject({
-      carrierContent: '@layer reset;',
       transformCss: { file, hash: expect.stringMatching(/^[0-9a-f]{64}$/) as string },
     });
     expect(given()).toEqual(first);
@@ -876,12 +807,6 @@ describe('the rules that make the stylesheet in a build', () => {
     // The options have the text of the module, so Turbopack does not use its old stylesheet.
     writeFileSync(file, 'export default css => css.trim();');
     expect(given()).not.toEqual(first);
-  });
-
-  test('give carrierContent with no byte order mark to the loader', () => {
-    expect(carrierOptions({ carrierContent: '\uFEFF@layer reset;' })).toMatchObject({
-      carrierContent: '@layer reset;',
-    });
   });
 
   test('give the options of the sheet to the loader of the carrier only', () => {

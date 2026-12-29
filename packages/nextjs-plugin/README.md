@@ -485,17 +485,17 @@ has all numbers and the command.
 
 ## Plugin options
 
-| Option                                                                                                                                                                                                                                                 | webpack    | Rspack     | Carrier setup        | PostCSS setup          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ---------- | -------------------- | ---------------------- |
-| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                                                                                           | yes        | yes        | yes                  | yes                    |
-| [`loaderOrder`](#loaderorder)                                                                                                                                                                                                                          | yes        | yes        | `'first'`            | yes                    |
-| [`useCSSLayers`](#usecsslayers)                                                                                                                                                                                                                        | yes        | yes        | yes                  | in your PostCSS config |
-| [`carrierCss`](#carriercss)                                                                                                                                                                                                                            | yes        | yes        | yes                  | no                     |
-| [`cssExtraction`](#cssextraction)                                                                                                                                                                                                                      | no         | no         | yes                  | yes                    |
-| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`carrierContent`](#carriercontent), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild), [`swcPluginsKeepImports`](#swcpluginskeepimports) | no         | no         | yes                  | no                     |
-| [`transformCss`](#transformcss)                                                                                                                                                                                                                        | a function | a function | the path of a module | no                     |
-| [`extractCSS`](#extractcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode)                                                                                                           | yes        | yes        | no                   | no                     |
-| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                                                                                          | no         | yes        | no                   | no                     |
+| Option                                                                                                                                                                                                            | webpack    | Rspack     | Carrier setup        | PostCSS setup          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------- | -------------------- | ---------------------- |
+| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                                                      | yes        | yes        | yes                  | yes                    |
+| [`loaderOrder`](#loaderorder)                                                                                                                                                                                     | yes        | yes        | `'first'`            | yes                    |
+| [`useCSSLayers`](#usecsslayers)                                                                                                                                                                                   | yes        | yes        | yes                  | in your PostCSS config |
+| [`carrierCss`](#carriercss)                                                                                                                                                                                       | yes        | yes        | yes                  | no                     |
+| [`cssExtraction`](#cssextraction)                                                                                                                                                                                 | no         | no         | yes                  | yes                    |
+| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild), [`swcPluginsKeepImports`](#swcpluginskeepimports) | no         | no         | yes                  | no                     |
+| [`transformCss`](#transformcss)                                                                                                                                                                                   | a function | a function | the path of a module | no                     |
+| [`extractCSS`](#extractcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode)                                                                      | yes        | yes        | no                   | no                     |
+| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                                                     | no         | yes        | no                   | no                     |
 
 The carrier setup stops with an error for an option that it does not have. The
 PostCSS setup gives one warning with the names of such options.
@@ -582,6 +582,17 @@ not get the value. Call the function in your config, and give its result to
   `resolve.symlinks: false` or `node --preserve-symlinks`, Node.js and the
   bundler can disagree about the path. If you then get the warning about a
   missing carrier, use a `carrierCss` file in your own source tree.
+
+Your own text in this file comes before the CSS of StyleX. For example, with
+[`useCSSLayers: { prefix: 'stylex' }`](#usecsslayers), this file makes StyleX win
+over the layer `reset`:
+
+```css
+@layer reset, stylex;
+```
+
+The first stylesheet of the page that names a layer decides its position, so
+import this file before the one with the layer `reset`.
 
 #### `transformCss`
 
@@ -724,36 +735,6 @@ The options below are for the carrier setup only.
   where you run Next.js. A `!` before a glob removes files. Use `/` as the
   separator on all systems, because `\` before a character such as `(` or `[`
   escapes it. The build gives a warning for a glob that matches no file.
-
-#### `carrierContent`
-
-- Type: `string`
-- Optional
-- Description: Text that the plugin puts after the content of the carrier
-  stylesheet and before the CSS of StyleX. [`transformCss`](#transformcss) does
-  not get it. The text can have only complete rules and at-rules, with the last
-  `;` or `}`.
-
-For example, StyleX wins over the layer `reset` here:
-
-```ts
-export default withStylexTurbopack({
-  cssExtraction: 'carrier',
-  useCSSLayers: { prefix: 'stylex' },
-  carrierContent: '@layer reset, stylex;',
-})({});
-```
-
-The names must be those of real layers, so this order has no effect without
-[`useCSSLayers`](#usecsslayers) and its `prefix`. The first stylesheet of the
-page that names a layer decides its position, so import the carrier stylesheet
-before the one with the layer `reset`.
-
-Use this option for a short text that belongs to the config, with the default
-carrier stylesheet. For all other text, a CSS file of your own in
-[`carrierCss`](#carriercss) is better. It can have the same text, and also
-`@import` and `@charset`, which must be at the start of a stylesheet and give an
-error here.
 
 #### `missingStyles`
 

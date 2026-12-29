@@ -1,4 +1,4 @@
-/** The options `carrierContent` and `transformCss` in a real build and in `next dev`. */
+/** The option `transformCss` in a real build and in `next dev`. */
 
 import { describe, expect, test } from 'vitest';
 
@@ -27,24 +27,20 @@ const FILES: ProjectFiles = {
 };
 
 const SETTINGS: Settings = {
-  carrierContent: '@layer reset, stylex;',
   extractionPackages: ['@my-org/*'],
   transformCss: './transform.mjs',
 };
 
-describe.concurrent('carrierContent and transformCss', () => {
+describe.concurrent('the module of transformCss', () => {
   // The build also has the check for missing styles, which must accept a changed sheet.
   test(
-    'change the sheet of a build, also after an edit of the module with a warm cache',
+    'changes the sheet of a build, also after an edit of the module with a warm cache',
     () =>
       buildWith('turbopack', FILES, SETTINGS, async first => {
         const css = onlySheetOf(first);
-        const places = ['.own-content', '@layer', 'z-index'].map(text => css.indexOf(text));
 
         expect(marksIn(css)).toEqual([101, 102, 103, 104]);
-        expect(css).toMatch(/@layer reset,\s*stylex/);
-        expect(places).not.toContain(-1);
-        expect(places).toEqual([...places].sort((a, b) => a - b));
+        expect(css).toMatch(/\.own-content.*z-index/s);
 
         writeFiles(first.projectDir, {
           'transform.mjs': `export default css => Buffer.from(${addToMarks(200)});`,
@@ -55,7 +51,7 @@ describe.concurrent('carrierContent and transformCss', () => {
   );
 
   test(
-    'an error of the module stops the build, and the message names the module',
+    'stops the build if it fails, and the message names the module',
     () =>
       buildWith(
         'turbopack',
@@ -71,7 +67,7 @@ describe.concurrent('carrierContent and transformCss', () => {
   );
 
   test(
-    'a module that changes the class names stops the build, and the message tells it',
+    'stops the build if it changes the class names, and the message tells it',
     () =>
       buildWith(
         'turbopack',
@@ -86,7 +82,7 @@ describe.concurrent('carrierContent and transformCss', () => {
   );
 
   test.each(['transform.mjs', 'transform.cjs'])(
-    'follow an edit of a style and of %s in dev',
+    'follows an edit of a style and of %s in dev',
     async transformCss => {
       const moduleOf = (number: number): string =>
         `${transformCss.endsWith('.cjs') ? 'module.exports =' : 'export default'} css => ${addToMarks(number)};`;
@@ -102,7 +98,6 @@ describe.concurrent('carrierContent and transformCss', () => {
         },
         async server => {
           await waitForMarks(server, [101, 102]);
-          expect(await cssOf(server)).toMatch(/@layer reset,\s*stylex/);
 
           writeFiles(server.projectDir, { 'modules/shared.js': styled(3) });
           await waitForMarks(server, [101, 103]);

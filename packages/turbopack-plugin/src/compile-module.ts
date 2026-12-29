@@ -65,9 +65,9 @@ export function isTokenImport(
  *
  * The class name of a style can have the path of a token file in it, and the name
  * of the package of that file. The compiler finds the file, and Turbopack does not
- * see that. This call tells it, so it runs the loader again when a token file or one of
- * the packages gets a new name, or when the compiler would find a different file. Without this, the class names in the code and in the
- * stylesheet could be different.
+ * see that. This call tells Turbopack, which then runs the loader again when a token file or a
+ * package gets a new name, or when the compiler would find a different file. If not, the code
+ * and the stylesheet could have different class names.
  */
 async function resolveTokenFiles(
   loader: Context,

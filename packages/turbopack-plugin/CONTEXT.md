@@ -19,16 +19,16 @@ an error, because Turbopack runs no webpack plugin.
 _Avoid_: plugin, transformer, hook
 
 **Import bail-out**:
-The substring check that returns the module untouched before the compiler is
-called. In the
+The text check that returns the module untouched before the compiler is called:
+the text names no import source and has no `sx` prop. In the
 [carrier setup](../nextjs-plugin/CONTEXT.md) Turbopack drops most of these
 modules before, with the
 [selection pattern](../plugin-shared/CONTEXT.md), and the check stays for other
-configs. It reads the compiler options, with `stylexImports` folded into
-`rsOptions.importSources`, so the check and the compiler agree on the import
-sources. It runs after the empty-input check, tests both fields of a
-`{ from, as }` object, and is a plain `includes` rather than a parse, because it
-is paid on every file.
+configs. The carrier loader uses the same check. It reads the compiler options,
+with `stylexImports` folded into `rsOptions.importSources`, so the check and the
+compiler agree on the import sources. It runs after the empty-input check, tests both fields of a
+`{ from, as }` object, and is a search of the text rather than a parse, because
+it is paid on every file.
 _Avoid_: filter, include check, guard
 
 **Module that is empty on purpose**:
@@ -117,11 +117,14 @@ _Avoid_: build directory, output directory, cache directory
 **Missing styles**:
 The styles that a page uses and that no stylesheet of a build has. The check
 runs after the compile. It takes the modules of the compile memo that are not in
-the sheet record, and searches the scripts of each page for the keys of their
-rules. It finds these scripts through the names in the manifests of Next.js,
-because a directory of the output can have files of an older build. The memo
-alone is not enough: it can have a module that is not in the application now,
-and Turbopack can remove a style that nobody uses. If the stylesheets do not
+the sheet record, and those whose rules changed after it or are different from
+the rules of the text before. The user can edit a module between the read of
+Turbopack and the one of the carrier loader, and the memo thus keeps the rules
+of the replaced text. The check searches the scripts of each page for the keys
+of these rules. It finds these scripts through the names in the manifests of
+Next.js, because a directory of the output can have files of an older build. The
+memo alone is not enough: it can have a module that is not in the application
+now, and Turbopack can remove a style that nobody uses. If the stylesheets do not
 have the content of the sheet record, no module imports the carrier stylesheet.
 If only some pages have it, the other pages that use its rules are named. If the
 output has the stylesheet and no page seems to have it, the check gives only a
@@ -165,9 +168,9 @@ _Avoid_: version, session id, hash
 The generated file `.stylexswc/stamp` in the root of the project, for dev. The
 loader gives it a new text when an entry of the rule ledger changes. Turbopack
 watches this file and not the ledger, so a new text makes the stylesheet again.
-An edit that changes no rule writes no stamp. The start of the dev server writes
-a new one if the ledger is newer, because the last process then stopped between
-the two writes.
+An edit that changes no rule writes no stamp, and it does not make the ledger
+newer. The start of the dev server writes a new stamp if the ledger is newer,
+because the last process then stopped between the two writes.
 _Avoid_: version file, timestamp, trigger
 
 **Token file**:

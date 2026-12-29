@@ -73,10 +73,11 @@ _Avoid_: internal import, tracked import
 
 **Graph roots**:
 The files where the rules graph starts: the route files of both routers, and the
-files of `extractionRoots`. The Next.js config lists them and gives them to the
-carrier loader as an option. A new or deleted route thus changes the options,
-and Turbopack makes the stylesheet again. A glob of `extractionRoots` that
-matches no file gives a warning.
+files of `extractionRoots`. `mdx-components` is also one, because Next.js adds it
+to each MDX file and no import of the user names it. The Next.js config lists
+the roots and gives them to the carrier loader as an option. A new or deleted
+route thus changes the options, and Turbopack makes the stylesheet again. A glob
+of `extractionRoots` that matches no file gives a warning.
 _Avoid_: entry files, gather module, manifest
 
 **Carrier loader**:

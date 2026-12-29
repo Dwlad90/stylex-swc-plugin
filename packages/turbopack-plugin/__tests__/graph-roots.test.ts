@@ -96,6 +96,29 @@ describe('the route files', () => {
     ]);
   });
 
+  // Next.js adds this module to each MDX file, and no import of the user names it.
+  test('have the components for MDX, which Next.js finds in the project before src', () => {
+    write('src/mdx-components.js', 'app/mdx-components.js', 'mdx-components.css');
+    expect(list()).toEqual(['src/mdx-components.js']);
+
+    write('mdx-components.js');
+    expect(list()).toEqual(['mdx-components.js']);
+
+    // As for each module, a file is before a directory.
+    write('mdx-components/index.jsx');
+    expect(list()).toEqual(['mdx-components.js']);
+
+    // This is a search for a module, so `pageExtensions` has no effect.
+    write('mdx-components.tsx', 'mdx-components.page.tsx');
+    expect(list({ pageExtensions: ['page.tsx'] })).toEqual(['mdx-components.tsx']);
+  });
+
+  test('have the components for MDX from a directory', () => {
+    write('mdx-components/index.jsx', 'src/mdx-components.js');
+
+    expect(list()).toEqual(['mdx-components/index.jsx']);
+  });
+
   test('have the extensions of the config', () => {
     write('app/page.page.tsx', 'app/page.tsx', 'app/layout.mdx', 'pages/a.page.tsx', 'pages/b.tsx');
 

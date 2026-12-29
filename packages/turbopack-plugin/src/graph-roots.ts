@@ -79,6 +79,21 @@ function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: Reg
   );
 }
 
+/** The extensions that Turbopack tries for an import, in its order, if the config has no others. */
+const MODULE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.mjs'];
+
+/**
+ * Finds the components that Next.js uses for each MDX file. The compiled MDX file imports
+ * them, and the user does not write this import. As for each import, a file is before a
+ * directory with an `index` file.
+ */
+const listMdxComponents = (projectDir: string): string[] =>
+  ['mdx-components', path.join('src', 'mdx-components')]
+    .flatMap(name => [name, path.join(name, 'index')])
+    .flatMap(name => MODULE_EXTENSIONS.map(extension => path.join(projectDir, name + extension)))
+    .filter(isFile)
+    .slice(0, 1);
+
 /**
  * The directory where the search of a glob starts: the part before its first pattern. An
  * escaped character, such as `\(`, is not a pattern.
@@ -162,7 +177,7 @@ function realPathOf(file: string): string {
   return native.toLowerCase() === real.toLowerCase() ? native : real;
 }
 
-/** Lists the route files of both routers, and the files of `extractionRoots`. */
+/** Lists the route files of both routers, the MDX components, and the files of `extractionRoots`. */
 export function listGraphRoots({
   projectDir,
   pageExtensions = DEFAULT_PAGE_EXTENSIONS,
@@ -177,6 +192,7 @@ export function listGraphRoots({
     ),
     // Each file in this directory is a route, or a file such as `_app`.
     ...listRouteFiles(projectDir, 'pages', new RegExp(extension)),
+    ...listMdxComponents(projectDir),
   ];
   const extra = listExtractionRoots(projectDir, extractionRoots);
 

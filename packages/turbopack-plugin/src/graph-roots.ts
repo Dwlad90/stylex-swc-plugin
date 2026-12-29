@@ -52,6 +52,10 @@ export interface GraphRoots {
   readonly unusedGlobs: readonly string[];
 }
 
+/** Tells whether a file is in a private folder, such as `_drafts`, which has no routes. */
+const isPrivate = (file: string): boolean =>
+  file.split(path.sep).some(part => part.startsWith('_'));
+
 /** Lists the files of a route directory whose name matches the pattern. */
 function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: RegExp): string[] {
   // Next.js uses `src/app` only if there is no `app`, and the same for `pages`.
@@ -66,6 +70,8 @@ function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: Reg
   return (
     readdirSync(directory, { recursive: true, encoding: 'utf8' })
       .filter(file => fileName.test(path.basename(file)))
+      // The Pages Router has no private folders.
+      .filter(file => name === 'pages' || !isPrivate(file))
       .map(file => path.join(directory, file))
       // A directory can have such a name, for the route `/docs/next.js`. A link can go to a file
       // that is absent, and Next.js skips it too.

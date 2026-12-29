@@ -58,6 +58,51 @@ describe('the route files', () => {
     ]);
   });
 
+  // The files that Next.js reads in a route directory and that can have a component or a handler.
+  // Other special files, such as `icon` and `sitemap`, are not in the page.
+  test('are each special file of the App Router that can have styles', () => {
+    const special = [
+      'default',
+      'error',
+      'forbidden',
+      'global-error',
+      'global-not-found',
+      'layout',
+      'loading',
+      'not-found',
+      'page',
+      'route',
+      'template',
+      'unauthorized',
+    ].map(name => `app/${name}.js`);
+
+    write(...special, 'app/icon.js', 'app/sitemap.js', 'app/Page.js', 'app/page.test.js');
+
+    expect(list()).toEqual(special);
+  });
+
+  // Next.js makes no route from such a directory, so its files are in no page.
+  test('are not in a private folder of the App Router', () => {
+    write(
+      'app/_drafts/page.js',
+      'app/blog/_parts/deep/page.js',
+      // `%5F` is how a route can start with this character.
+      'app/%5Fshown/page.js',
+      'app/my_part/page.js',
+      'app/@slot/page.js',
+      'pages/_error.js',
+      'pages/_private/a.js'
+    );
+
+    expect(list()).toEqual([
+      'app/%5Fshown/page.js',
+      'app/@slot/page.js',
+      'app/my_part/page.js',
+      'pages/_error.js',
+      'pages/_private/a.js',
+    ]);
+  });
+
   test('have the extensions of the config', () => {
     write('app/page.page.tsx', 'app/page.tsx', 'app/layout.mdx', 'pages/a.page.tsx', 'pages/b.tsx');
 

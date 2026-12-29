@@ -91,6 +91,19 @@ module.exports = stylexPlugin({
 });
 ```
 
+This configuration is for webpack. Next.js 16 uses Turbopack by default, so add
+the flag `--webpack` to the commands. Next.js 15 uses webpack by default and does
+not know this flag.
+
+```json
+{
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack"
+  }
+}
+```
+
 Using Turbopack? Import from `@stylexswc/nextjs-plugin/turbopack` instead, and
 set `cssExtraction: 'carrier'` or add `@stylexswc/postcss-plugin` for CSS
 extraction — see the

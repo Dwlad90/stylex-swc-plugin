@@ -90,6 +90,18 @@ module.exports = stylexPlugin({
 });
 ```
 
+Next.js 16 uses Turbopack by default, so add the flag `--webpack` to the
+commands. Next.js 15 uses webpack by default and does not know this flag.
+
+```json
+{
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack"
+  }
+}
+```
+
 ### Using with Rspack
 
 For Next.js with [Rspack](https://rspack.rs), use the `/rspack` export. It

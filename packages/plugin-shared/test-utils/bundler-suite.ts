@@ -1,10 +1,11 @@
+import { existsSync } from 'fs';
 import path from 'path';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
 import type { StyleXPluginOption } from '../src/types';
 import { BundlerProject } from './bundler-project';
-import type { Bundler, ProjectPlugin } from './bundler-project';
+import type { BuildResult, Bundler, ProjectPlugin } from './bundler-project';
 
 /** Makes a module with one style, and with a function that uses it. */
 function styledModule(name: string, declaration: string): string {
@@ -72,10 +73,8 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
     return project;
   };
 
-  afterEach(() => {
-    for (const project of projects.splice(0)) {
-      project.remove();
-    }
+  afterEach(async () => {
+    await Promise.all(projects.splice(0).map(project => project.remove()));
   });
 
   describe(`${name}: rules of the modules`, () => {
@@ -378,4 +377,141 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
       expect(css).toContain('color:red');
     }
   );
+
+  describe(`${name}: a watch build`, () => {
+    const COLORS = ['red', 'blue', 'green', 'teal'];
+    const FILES = {
+      'entry.js': entryOf(...COLORS),
+      ...Object.fromEntries(
+        COLORS.map(color => [`${color}.js`, styledModule(color, `color: '${color}'`)])
+      ),
+    };
+    const has = (color: string) => (result: BuildResult) =>
+      result.css?.includes(`color:${color}`) ?? false;
+    const lacks = (color: string) => (result: BuildResult) => !has(color)(result);
+
+    test('has the new style after an edit, and runs the loader for no other module', async () => {
+      const project = createProject(FILES);
+
+      await project.watch({ plugin: bundler.createPlugin({}) }, async edit => {
+        await edit({}, has('red'));
+        // The files are new, so webpack does not trust its cache in the first rebuild.
+        await edit({ 'teal.js': styledModule('teal', "color: 'pink'") }, has('pink'));
+
+        const builds = await edit({ 'red.js': styledModule('red', "color: 'gold'") }, has('gold'));
+        const marks = new Set(
+          builds
+            .flatMap(build => build.builtModules)
+            // The extracted CSS is a second module, which runs no loader.
+            .filter(id => !id.startsWith('css|'))
+            .flatMap(id => /stylex-virtual\.css\?from=(\w+)\.js/.exec(id)?.[1] ?? [])
+        );
+
+        expect(builds.at(-1)).toSatisfy(lacks('red'));
+        expect(Array.from(marks)).toEqual(['red']);
+      });
+    });
+
+    test('drops the rules of a deleted module', async () => {
+      const project = createProject(FILES);
+
+      await project.watch({ plugin: bundler.createPlugin({}) }, async edit => {
+        await edit({}, has('red'));
+
+        const withoutRed = { 'entry.js': entryOf('blue', 'green', 'teal') };
+
+        // One step, because an import of a deleted file is an error.
+        project.write(withoutRed);
+        project.deleteFile('red.js');
+
+        const builds = await edit(withoutRed, lacks('red'));
+
+        expect(builds.at(-1)).toSatisfy(has('blue'));
+      });
+    });
+
+    test('drops the last rule', async () => {
+      const project = createProject({
+        'entry.js': entryOf('red'),
+        'red.js': styledModule('red', "color: 'red'"),
+      });
+
+      await project.watch({ plugin: bundler.createPlugin({}) }, async edit => {
+        await edit({}, has('red'));
+
+        const builds = await edit({ 'red.js': "export const red = () => 'none';" }, lacks('red'));
+
+        expect(withoutComments(builds.at(-1)?.css ?? null)).toBe('');
+        expect(builds.at(-1)?.warnings).toEqual([]);
+
+        await edit({ 'red.js': styledModule('red', "color: 'red'") }, has('red'));
+      });
+    });
+  });
+
+  // Without this, a test that times out leaves a timer that writes the project again.
+  test(`${name}: a removed project ends its watch build`, async () => {
+    const project = createProject({ 'entry.js': entryOf() });
+    let watch: Promise<void> | undefined;
+
+    await new Promise<void>(resolve => {
+      watch = project.watch({ plugin: bundler.createPlugin({}) }, async edit => {
+        await edit({}, () => true);
+
+        const pending = edit({}, () => false);
+
+        resolve();
+        await pending;
+      });
+    });
+
+    await Promise.all([
+      expect(watch).rejects.toThrow('The project was removed.'),
+      project.remove(),
+    ]);
+    expect(existsSync(project.root)).toBe(false);
+  });
+
+  // A loader such as `style-loader` gives a module that imports the other loaders again.
+  test(`${name}: compiles a module that a pitch loader imports again`, async () => {
+    const project = createProject({
+      'entry.js': entryOf('red'),
+      'red.js': styledModule('red', "color: 'red'"),
+      'again-loader.cjs': `
+        module.exports.pitch = function (remaining) {
+          const request = this.utils.contextify(this.context, '!!' + remaining);
+
+          return 'export * from ' + JSON.stringify(request) + ';';
+        };
+      `,
+    });
+    const { css } = await project.build({
+      plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS }),
+      otherRules: [{ test: /red\.js$/, use: [path.join(project.root, 'again-loader.cjs')] }],
+    });
+
+    expect(css).toContain('color:red');
+  });
+
+  test(`${name}: a new rule changes the content hash of the stylesheet`, async () => {
+    const project = createProject({
+      'entry.js': entryOf('box'),
+      'box.js': styledModule('box', "color: 'red'"),
+    });
+    const sheetName = async () => {
+      const { files } = await project.build({
+        filename: '[name].[contenthash].js',
+        plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS }),
+      });
+
+      return Object.keys(files).find(file => file.endsWith('.css'));
+    };
+    const first = await sheetName();
+
+    expect(await sheetName()).toBe(first);
+
+    project.write({ 'box.js': styledModule('box', "color: 'blue'") });
+
+    expect(await sheetName()).not.toBe(first);
+  });
 }

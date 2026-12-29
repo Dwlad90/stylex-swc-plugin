@@ -212,11 +212,16 @@ describe('stylex-loader', () => {
   });
 });
 
-function createVirtualCssLoaderContext(mode: 'development' | 'production', resourceQuery: string) {
+function createVirtualCssLoaderContext(
+  mode: 'development' | 'production',
+  resourceQuery: string,
+  hot = false
+) {
   const result: LoaderResult = { error: undefined, code: undefined, map: undefined };
   const cacheable = vi.fn();
 
   const context = {
+    hot,
     resourceQuery,
     cacheable,
     async: () => (error: Error | null | undefined, code?: string | Buffer, map?: unknown) => {
@@ -244,8 +249,16 @@ describe('stylex-virtual-css-loader', () => {
 
     await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
 
-    expect(cacheable).toHaveBeenCalledWith(false);
+    expect(cacheable).not.toHaveBeenCalled();
     expect(String(result.code)).toMatch(/\.stylex-hashed-[A-Za-z0-9]+ \{\}/);
+  });
+
+  test('is not in the cache with hot updates, so each build loads the stylesheet again', async () => {
+    const { context, cacheable } = createVirtualCssLoaderContext('development', stylexQuery, true);
+
+    await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
+
+    expect(cacheable).toHaveBeenCalledWith(false);
   });
 
   test('passes through in production and stays cacheable', async () => {

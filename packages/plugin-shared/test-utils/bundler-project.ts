@@ -55,6 +55,7 @@ interface ProjectStats {
   hasErrors(): boolean;
   toString(options: { all: false; errors: true }): string;
   toJson(options: typeof STATS_OPTIONS): {
+    assets?: Array<{ name: string }>;
     modules?: StatsModule[];
     warnings?: Array<{ message: string }>;
   };
@@ -63,6 +64,9 @@ interface ProjectStats {
 const STATS_OPTIONS = {
   all: false,
   warnings: true,
+  assets: true,
+  cachedAssets: true,
+  assetsSpace: Infinity,
   modules: true,
   nestedModules: true,
   cachedModules: true,
@@ -74,6 +78,10 @@ const STATS_OPTIONS = {
 interface ProjectWatching {
   close(callback: () => void): void;
 }
+
+/** The name of a stylesheet, with the same hash form as the name of a script. */
+export const toCssName = ({ output }: ProjectConfig): string =>
+  output.filename.replace(/\.js$/, '.css');
 
 type BuildCallback = (error: Error | null, stats?: ProjectStats) => void;
 
@@ -125,23 +133,15 @@ function builtModulesOf(modules: StatsModule[]): string[] {
   );
 }
 
-function readFiles(directory: string): Record<string, string> {
-  if (!fs.existsSync(directory)) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    fs
-      .readdirSync(directory, { recursive: true, encoding: 'utf8' })
-      .filter(name => fs.statSync(path.join(directory, name)).isFile())
-      .map(name => [name, fs.readFileSync(path.join(directory, name), 'utf8')])
-  );
-}
+/** Longer than a build of a test project on a busy system. */
+const EDIT_REPEAT_MS = 5000;
 
 /** A project in a temporary directory, which a test can write, build and watch. */
 export class BundlerProject<Plugin> {
   readonly root: string;
   private outputs = 0;
+  /** Ends the watch build that runs now, with the edit that waits in it. */
+  private stopWatch: (() => Promise<void>) | undefined;
 
   constructor(
     private readonly bundler: Bundler<Plugin>,
@@ -177,7 +177,107 @@ export class BundlerProject<Plugin> {
     }
   }
 
-  remove(): void {
+  /**
+   * Watches the project while `use` runs. `edit` writes files, waits for a build that has the
+   * condition, and gives all builds since the call before it. A bundler can build two times
+   * after one edit, so a test must not count the builds.
+   */
+  async watch(
+    options: BuildOptions<Plugin>,
+    use: (
+      edit: (
+        files: Record<string, string>,
+        condition: (result: BuildResult) => boolean
+      ) => Promise<BuildResult[]>
+    ) => Promise<void>
+  ): Promise<void> {
+    const { compiler, output } = this.createCompiler({ mode: 'development', ...options });
+    let results: BuildResult[] = [];
+    let check = (): void => undefined;
+    let stop: (error: Error) => void;
+    const failure = new Promise<never>((_resolve, reject) => {
+      stop = reject;
+    });
+
+    // The error can come when no call of `edit` waits for it.
+    failure.catch(() => undefined);
+
+    const watching = compiler.watch(
+      { aggregateTimeout: 20 },
+      this.toCallback(
+        output,
+        result => {
+          results.push(result);
+          check();
+        },
+        error => stop(error)
+      )
+    );
+
+    const edit = async (
+      files: Record<string, string>,
+      condition: (result: BuildResult) => boolean
+    ): Promise<BuildResult[]> => {
+      const found = new Promise<BuildResult[]>(resolve => {
+        check = () => {
+          const last = results.at(-1);
+
+          if (last && condition(last)) {
+            resolve(results);
+            results = [];
+          }
+        };
+      });
+
+      this.write(files);
+      check();
+
+      // webpack can miss a change that comes before it watches the files again.
+      const repeat = setInterval(() => this.write(files), EDIT_REPEAT_MS);
+
+      try {
+        return await Promise.race([found, failure]);
+      } finally {
+        clearInterval(repeat);
+      }
+    };
+
+    let closed: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      closed ??= new Promise(resolve => {
+        if (watching) {
+          watching.close(resolve);
+        } else {
+          resolve();
+        }
+      });
+
+      return closed;
+    };
+
+    this.stopWatch = () => {
+      stop(new Error('The project was removed.'));
+
+      return close();
+    };
+
+    try {
+      await use(edit);
+    } finally {
+      await close();
+    }
+  }
+
+  deleteFile(name: string): void {
+    fs.rmSync(path.join(this.root, name));
+  }
+
+  /**
+   * Deletes the project. After a timeout, the watch build of the test still runs, and would
+   * write into the deleted directory.
+   */
+  async remove(): Promise<void> {
+    await this.stopWatch?.();
     fs.rmSync(this.root, { recursive: true, force: true });
   }
 
@@ -195,8 +295,11 @@ export class BundlerProject<Plugin> {
         return reject(new Error(stats.toString({ all: false, errors: true })));
       }
 
-      const files = readFiles(output);
-      const { modules = [], warnings = [] } = stats.toJson(STATS_OPTIONS);
+      const { assets = [], modules = [], warnings = [] } = stats.toJson(STATS_OPTIONS);
+      // A watch build leaves the files that it does not emit any more on the disk.
+      const files = Object.fromEntries(
+        assets.map(({ name }) => [name, fs.readFileSync(path.join(output, name), 'utf8')])
+      );
 
       resolve({
         files,

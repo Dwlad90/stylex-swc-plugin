@@ -147,7 +147,7 @@ async function runBuild(
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
-      [NEXT_CLI, command, ...(bundler === 'no-flag' ? [] : [`--${bundler}`])],
+      [NEXT_CLI, command, ...flagOf(bundler)],
       {
         cwd,
         timeout: BUILD_TEST_TIMEOUT - 10_000,
@@ -168,6 +168,9 @@ async function runBuild(
     return { succeeded: false, output: `${stdout}${stderr}\n${String(error)}` };
   }
 }
+
+/** Rspack has no flag, and neither has the default of Next.js. */
+const flagOf = (bundler: Bundler): string[] => (bundler === 'no-flag' ? [] : [`--${bundler}`]);
 
 /** Runs a server in a directory, and gives the address that it prints to `inspect`. */
 async function withServer<T>(
@@ -273,7 +276,8 @@ export const withDevProject = <T>(
   fixture: string,
   files: ProjectFiles,
   use: (projectDir: string, develop: Develop, build: Build) => Promise<T>,
-  environment: BuildEnvironment = {}
+  environment: BuildEnvironment = {},
+  bundler: Bundler = 'turbopack'
 ): Promise<T> =>
   withProject(fixture, files, projectDir =>
     use(
@@ -281,7 +285,7 @@ export const withDevProject = <T>(
       inspect =>
         withServer(
           projectDir,
-          nextServer('dev', '--turbopack'),
+          nextServer('dev', ...flagOf(bundler)),
           // Vitest sets the value `test`, which Next.js does not expect.
           { NODE_ENV: 'development', ...environment },
           address => inspect({ projectDir, address })
@@ -294,8 +298,10 @@ export const withDevProject = <T>(
 export const developProject = <T>(
   fixture: string,
   files: ProjectFiles,
-  inspect: (server: DevServer) => Promise<T>
-): Promise<T> => withDevProject(fixture, files, (_projectDir, develop) => develop(inspect));
+  inspect: (server: DevServer) => Promise<T>,
+  bundler?: Bundler
+): Promise<T> =>
+  withDevProject(fixture, files, (_projectDir, develop) => develop(inspect), {}, bundler);
 
 export interface LoaderRun {
   loader: string;

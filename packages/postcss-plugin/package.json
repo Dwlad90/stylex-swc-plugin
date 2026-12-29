@@ -36,7 +36,6 @@
   },
   "devDependencies": {
     "@stylexswc/typescript-config": "catalog:internal",
-    "@types/glob-parent": "catalog:types",
     "@types/is-glob": "catalog:types",
     "@types/node": "catalog:types",
     "vitest": "catalog:testing"

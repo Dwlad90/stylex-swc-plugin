@@ -324,7 +324,6 @@ catalogs:
 
   types:
     '@types/babel__core': '^7.20.5'
-    '@types/glob-parent': '^5.1.3'
     '@types/is-glob': '^4.0.4'
     '@types/loader-utils': '^3.0.0'
     '@types/node': '^26.6.6'

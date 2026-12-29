@@ -42,7 +42,7 @@
     },
     "apps/nextjs-rspack-example": {
       "next": { "config": [] },
-      "ignoreDependencies": ["react-refresh", "@swc/jest"]
+      "ignoreDependencies": ["react-refresh", "@swc/jest", "next-rspack"]
     },
     "apps/nextjs-turbopack-carrier-example": {
       "next": { "config": [] },
@@ -53,11 +53,14 @@
       "ignoreDependencies": ["react-refresh", "@swc/jest"]
     },
     "packages/*": {},
+    "packages/nextjs-plugin": {
+      "ignoreDependencies": ["@stylexjs/stylex", "autoprefixer"]
+    },
     "crates/*": {},
     "crates/stylex-rs-compiler": {
       "entry": ["benchmark/bench-worker.ts"]
     }
   },
   "ignoreBinaries": ["lint-prepush", "cargo", "rustup", "scripty", "python3"],
-  "ignoreDependencies": ["@stylexswc/.*"]
+  "ignoreDependencies": ["@stylexswc/.*", "@babel/core"]
 }

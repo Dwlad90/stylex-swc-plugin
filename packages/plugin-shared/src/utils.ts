@@ -56,6 +56,11 @@ export function shouldProcessFile(
     }
   }
 
+  // Each module comes here, and most projects have no filter.
+  if (!options.include?.length && !options.exclude?.length) {
+    return true;
+  }
+
   return shouldTransformFile(resourcePath, options.include, options.exclude);
 }
 
@@ -70,19 +75,19 @@ export function shouldProcessFile(
  * identifiers survive caching and carry the rules across compilations.
  */
 export function parseStylexRulesFromIdentifier(identifier: string): StyleXRule[] | null {
-  if (!VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN.test(identifier)) {
-    return null;
-  }
+  const query = dummyImportQueryOf(identifier);
 
-  const queryMatch = identifier.match(/stylex-virtual\.css\?([^|]*)/);
-  const query = queryMatch?.[1];
+  return query === undefined ? null : parseStylexRulesFromQuery(query);
+}
 
-  if (!query) {
-    return null;
-  }
+/** Gives the query of the dummy import in a module identifier, which has the rules. */
+export function dummyImportQueryOf(identifier: string): string | undefined {
+  return /stylex-virtual\.css\?([^|]+)/.exec(identifier)?.[1];
+}
 
-  const params = new URLSearchParams(query);
-  const stylex = params.get('stylex');
+/** Reads the rules from the query of a dummy import. */
+export function parseStylexRulesFromQuery(query: string): StyleXRule[] | null {
+  const stylex = new URLSearchParams(query).get('stylex');
 
   if (stylex == null) {
     return null;

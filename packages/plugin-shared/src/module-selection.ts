@@ -312,7 +312,7 @@ export function shouldProcessSource(sourceCode: string, options: ModuleSelection
 /**
  * The answer of {@link shouldProcessSource} as one pattern, for a bundler that
  * selects modules in its own process. Turbopack does this with the `content`
- * condition of a rule.
+ * condition of a rule, and Rspack 2.3 and later with the `codeFilter` of a loader.
  *
  * The regular expressions of Rust have no lookbehind, and Turbopack reads a
  * pattern that needs one with a much slower engine. So a word start is written

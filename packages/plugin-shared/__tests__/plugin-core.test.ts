@@ -1,8 +1,8 @@
 import path from 'path';
 
 import { processStylexRules } from '@stylexswc/rs-compiler';
-import type { TransformedOptions } from '@stylexswc/rs-compiler';
-import { describe, expect, test } from 'vitest';
+import type { StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
+import { describe, expect, test, vi } from 'vitest';
 
 import { StyleXPluginCore, VIRTUAL_ENTRYPOINT_CSS_PATTERN } from '../src';
 import type { CacheGroupOptions, StyleXPluginOption } from '../src';
@@ -254,6 +254,75 @@ describe('StyleXPluginCore.getChunkName', () => {
     expect(createCore({ cacheGroup: false }).getChunkName(DEFAULT_CHUNK_NAME)).toBe(
       DEFAULT_CHUNK_NAME
     );
+  });
+});
+
+describe('StyleXPluginCore work for each rebuild', () => {
+  const RULES: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
+  const query = new URLSearchParams({ from: 'a.js', stylex: JSON.stringify(RULES) }).toString();
+  const modules = [
+    { identifier: () => `css|/dist/stylex-virtual.css?${query}|0` },
+    { identifier: () => `/css-loader.js!/dist/stylex-virtual.css?${query}` },
+    { identifier: () => '/project/plain.js' },
+  ];
+
+  /** Runs the last step of a build, and gives the CSS that the asset gets. */
+  async function finalize(core: StyleXPluginCore, asset = 'stylex.css') {
+    const added: string[] = [];
+
+    await core.finalizeStylexAsset({
+      assets: { [asset]: {} },
+      chunkName: DEFAULT_CHUNK_NAME,
+      getNamedChunk: () => ({ files: [asset] }),
+      appendCssToAsset: (_name, css) => added.push(css.toString()),
+    });
+
+    return added.join('');
+  }
+
+  test('parses the rules of a module one time', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    const core = createCore();
+
+    core.replaceFromChunkModuleIdentifiers(modules);
+    core.replaceFromChunkModuleIdentifiers(modules);
+
+    expect(parse).toHaveBeenCalledOnce();
+    expect(core.getStyleXCSS()).toBe('.x1abcd{color:red}');
+    parse.mockRestore();
+  });
+
+  test('calls transformCss again only for a new sheet or a new asset name', async () => {
+    const transformCss = vi.fn(async (css: string) => `${css}/* done */`);
+    const core = createCore({ transformCss });
+
+    core.replaceFromChunkModuleIdentifiers(modules);
+
+    expect(await finalize(core)).toBe('.x1abcd{color:red}/* done */');
+    expect(await finalize(core)).toBe('.x1abcd{color:red}/* done */');
+    expect(transformCss).toHaveBeenCalledTimes(1);
+
+    await finalize(core, 'other.css');
+    expect(transformCss).toHaveBeenCalledTimes(2);
+
+    core.stylexRules.set('b.js', [['x2', { ltr: '.x2{color:blue}', rtl: null }, 3000]]);
+    expect(await finalize(core, 'other.css')).toContain('color:blue');
+    expect(transformCss).toHaveBeenCalledTimes(3);
+  });
+
+  test('calls transformCss again after an error', async () => {
+    const transformCss = vi
+      .fn<(css: string) => string>()
+      .mockImplementationOnce(() => {
+        throw new Error('from PostCSS');
+      })
+      .mockImplementation(css => css);
+    const core = createCore({ transformCss });
+
+    core.replaceFromChunkModuleIdentifiers(modules);
+
+    await expect(finalize(core)).rejects.toThrow('from PostCSS');
+    expect(await finalize(core)).toBe('.x1abcd{color:red}');
   });
 });
 

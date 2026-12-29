@@ -378,6 +378,40 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
     }
   );
 
+  // A bundler can select the modules itself, and must give the same answer as the loader.
+  test(`${name}: compiles each module that can use StyleX`, async () => {
+    const selected: Record<string, string> = {
+      'named.js': "export const v = '@acme/ui';",
+      'attribute.jsx': 'export const v = props => ({ sx : props });',
+      'quoted.js': "export const v = { 'sx': 1 };",
+      // The white space of Rust does not have this character.
+      'bom.js': 'export const v = { sx\uFEFF: 1 };',
+      'emoji.js': "export const v = '🎨 stylex';",
+    };
+    const ignored: Record<string, string> = {
+      'plain.js': 'export const v = 1;',
+      'word.js': 'const ésx = 1;\nexport const v = { ésx };',
+    };
+    const names = Object.keys({ ...selected, ...ignored });
+    const project = createProject({
+      ...selected,
+      ...ignored,
+      'entry.js': [
+        ...names.map((file, index) => `import { v as v${index} } from './${file}';`),
+        `console.log(${names.map((_file, index) => `v${index}`).join(', ')});`,
+      ].join('\n'),
+    });
+    const { files } = await project.build({
+      concatenateModules: false,
+      plugin: bundler.createPlugin({
+        rsOptions: { ...RS_OPTIONS, importSources: ['@acme/ui'] },
+      }),
+    });
+    const marks = files['main.js']?.match(/stylex-loader transformed/g);
+
+    expect(marks).toHaveLength(Object.keys(selected).length);
+  });
+
   describe(`${name}: a watch build`, () => {
     const COLORS = ['red', 'blue', 'green', 'teal'];
     const FILES = {

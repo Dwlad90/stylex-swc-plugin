@@ -76,6 +76,8 @@ export interface StyleXPluginOption {
    *
    * Since the StyleX plugin only injects CSS after all loaders, you can not
    * use postcss-loader. With this you can invoke `postcss()` here.
+   *
+   * In a watch build, the plugin calls it again only if the StyleX CSS changed.
    */
   transformCss?: CSSTransformer;
 

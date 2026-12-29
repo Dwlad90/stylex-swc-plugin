@@ -12,11 +12,19 @@ import {
 } from '@stylexswc/plugin-shared';
 import type { StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
+import { selectionPattern } from '@stylexswc/plugin-shared/module-selection';
 
 export const STYLEX_CHUNK_NAME = '_stylex-rspack-generated';
 
 const PACKAGE_NAME = '@stylexswc/rspack-plugin';
 const DEFAULT_CARRIER_PATH = require.resolve('./stylex.css');
+
+/** Rspack has `codeFilter` since version 2.3. An older one does not know the field. */
+function hasCodeFilter(rspackVersion: string): boolean {
+  const [major = 0, minor = 0] = rspackVersion.split('.').map(Number);
+
+  return major > 2 || (major === 2 && minor >= 3);
+}
 
 export default class StyleXPlugin {
   constructor(private readonly options: StyleXPluginOption = {}) {}
@@ -50,6 +58,11 @@ export default class StyleXPlugin {
           // module, and not the options. With the hash as the name, the disk
           // cache does not give a module of other options.
           ident: `stylex-${core.buildLoaderHash()}`,
+          ...(hasCodeFilter(compiler.rspack.rspackVersion) && {
+            // The loader makes the same check. Here Rspack makes it, and most
+            // modules of a project then never come to the loader.
+            codeFilter: selectionPattern(core.loaderOption.rsOptions),
+          }),
         },
       ],
     };

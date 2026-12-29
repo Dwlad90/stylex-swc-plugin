@@ -26,7 +26,12 @@ import type {
   StyleXLoaderOptions,
   StyleXPluginOption,
 } from './types';
-import { buildVirtualCssPattern, parseStylexRulesFromIdentifier, shouldProcessFile } from './utils';
+import {
+  buildVirtualCssPattern,
+  dummyImportQueryOf,
+  parseStylexRulesFromQuery,
+  shouldProcessFile,
+} from './utils';
 
 export type RegisterStyleXRules = (_resourcePath: string, _stylexRules: StyleXRule[]) => void;
 
@@ -81,6 +86,7 @@ export class StyleXPluginCore {
   carrierCss?: string;
   /** absolute path of the configured or packaged carrier, set by resolveCarrier() */
   carrierPath?: string;
+  private lastTransform?: { css: string; asset: string; result: string | Buffer };
 
   constructor({
     stylexImports = DEFAULT_STYLEX_IMPORTS,
@@ -349,16 +355,25 @@ export class StyleXPluginCore {
    * queries embedded in module identifiers. Identifiers survive caching and
    * carry the rules across compilations, and rebuilding (instead of merging)
    * drops rules of files that were deleted or stopped importing stylex.
+   *
+   * The key is the query, which has the name of the file and the rules. The rules
+   * of a query never change, so only a new query is parsed. Two modules have the
+   * same query: the one of the loaders, and the one of the extracted CSS.
    */
   replaceFromChunkModuleIdentifiers(modules: Iterable<ModuleWithIdentifier>): void {
     const recollected: StyleXRulesMap = new Map();
 
     for (const mod of modules) {
-      const identifier = mod.identifier();
-      const rules = parseStylexRulesFromIdentifier(identifier);
+      const query = dummyImportQueryOf(mod.identifier());
+
+      if (query === undefined || recollected.has(query)) {
+        continue;
+      }
+
+      const rules = this.stylexRules.get(query) ?? parseStylexRulesFromQuery(query);
 
       if (rules != null) {
-        recollected.set(identifier, rules);
+        recollected.set(query, rules);
       }
     }
 
@@ -418,6 +433,18 @@ export class StyleXPluginCore {
       `StyleX rules were extracted from ${this.stylexRules.size} module(s), but no "${chunkName}" CSS asset was emitted to receive them — the styles will be MISSING from the output.`,
       `Make sure the carrier stylesheet is imported once at your app entrypoint${carrierHint ? ` (${carrierHint})` : ''} and that a css rule (css-loader + extract plugin) covers it.`,
     ].join(' ');
+  }
+
+  /**
+   * Calls `transformCss`, or gives its last result if the sheet and the asset name are the
+   * same. Most edits in a watch build change no style, and PostCSS is slow on a full sheet.
+   */
+  private async transformSheet(css: string, asset: string): Promise<string | Buffer> {
+    if (this.lastTransform?.css !== css || this.lastTransform.asset !== asset) {
+      this.lastTransform = { css, asset, result: await this.transformCss(css, asset) };
+    }
+
+    return this.lastTransform.result;
   }
 
   /**
@@ -490,7 +517,7 @@ export class StyleXPluginCore {
       return;
     }
 
-    const finalCss = await this.transformCss(stylexCSS, cssAsset);
+    const finalCss = await this.transformSheet(stylexCSS, cssAsset);
 
     // `transformCss` runs on the generated StyleX CSS only (0.17.x parity);
     // foreign CSS already in the asset is preserved untouched below it, so

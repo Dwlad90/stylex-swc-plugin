@@ -102,6 +102,16 @@ describe('stylex-loader', () => {
     expect(buildInfo[BUILD_INFO_STYLEX_KEY]).toMatchObject({ resourcePath: FIXTURE_PATH });
   });
 
+  test('writes no buildInfo on Rspack, where nothing reads it', async () => {
+    const { context, result, buildInfo } = createStylexLoaderContext();
+
+    Object.assign(context._compiler ?? {}, { rspack: {} });
+    await stylexLoader.call(context, fixtureSource, undefined);
+
+    expect(buildInfo).toEqual({});
+    expect(String(result.code)).toContain('stylex-virtual.css');
+  });
+
   // The query is JSON, which has no `Infinity`.
   test('keeps the value of a constant in the dummy import', async () => {
     const { context, result } = createStylexLoaderContext();

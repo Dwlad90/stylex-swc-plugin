@@ -1,10 +1,13 @@
 import { CssExtractRspackPlugin, rspack } from '@rspack/core';
+import type { Compiler, RuleSetLoaderWithOptions, RuleSetRule } from '@rspack/core';
+import { expect, test } from 'vitest';
 
-import { toCssName } from '../../plugin-shared/test-utils/bundler-project';
+import { BundlerProject, toCssName } from '../../plugin-shared/test-utils/bundler-project';
+import type { Bundler } from '../../plugin-shared/test-utils/bundler-project';
 import { describeBundler } from '../../plugin-shared/test-utils/bundler-suite';
 import StyleXPlugin, { STYLEX_CHUNK_NAME } from '../src';
 
-describeBundler('Rspack', {
+const RSPACK: Bundler<StyleXPlugin> = {
   chunkName: STYLEX_CHUNK_NAME,
   carrierPath: require.resolve('../src/stylex.css'),
   stylexPath: require.resolve('@stylexjs/stylex'),
@@ -27,4 +30,48 @@ describeBundler('Rspack', {
         new CssExtractRspackPlugin({ filename: toCssName(config) }),
       ],
     }),
+};
+
+describeBundler('Rspack', RSPACK);
+
+/** Counts the runs of the StyleX loader, which reads `rsOptions` one time in each run. */
+class CountingPlugin extends StyleXPlugin {
+  runs = 0;
+
+  override apply(compiler: Compiler): void {
+    super.apply(compiler);
+
+    const rules = compiler.options.module.rules as RuleSetRule[];
+    const rule = rules.find(({ enforce }) => enforce === 'pre');
+    const [loader] = (rule?.use ?? []) as RuleSetLoaderWithOptions[];
+    const options = loader?.options as { rsOptions: unknown };
+    const { rsOptions } = options;
+
+    Object.defineProperty(options, 'rsOptions', {
+      get: () => {
+        this.runs += 1;
+
+        return rsOptions;
+      },
+    });
+  }
+}
+
+test('Rspack does not run the loader for a module that cannot use StyleX', async () => {
+  const project = new BundlerProject(RSPACK, {
+    'entry.js':
+      "import { v } from './plain';\nimport { w } from './stylex-user';\nconsole.log(v, w);",
+    'plain.js': 'export const v = 1;',
+    'stylex-user.js': 'export const w = props => ({ sx: props });',
+  });
+  const plugin = new CountingPlugin();
+
+  try {
+    await project.build({ plugin });
+  } finally {
+    await project.remove();
+  }
+
+  // The entry has the word `stylex`.
+  expect(plugin.runs).toBe(2);
 });

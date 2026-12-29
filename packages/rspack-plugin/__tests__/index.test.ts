@@ -1,7 +1,7 @@
 import path from 'path';
 
 import { sources } from '@rspack/core';
-import type { Compiler, RuleSetRule } from '@rspack/core';
+import type { Compiler, RuleSetLoaderWithOptions, RuleSetRule } from '@rspack/core';
 import { parseStylexRulesFromIdentifier } from '@stylexswc/plugin-shared';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 import { describe, expect, test, vi } from 'vitest';
@@ -79,6 +79,7 @@ function createMockCompiler() {
         rules,
       },
     },
+    rspack: { rspackVersion: '2.3.1' },
     webpack: {
       Compilation: {
         PROCESS_ASSETS_STAGE_PRE_PROCESS: 0,
@@ -243,6 +244,23 @@ describe('@stylexswc/rspack-plugin', () => {
     const { compiler: lastCompiler, rules: lastRules } = createMockCompiler();
     lastPlugin.apply(lastCompiler as unknown as Compiler);
     expect(lastRules[0]?.enforce).toBe('post');
+  });
+
+  test.each([
+    ['2.0.4', false],
+    ['2.2.9', false],
+    ['2.3.0', true],
+    ['2.10.0-beta.1', true],
+    ['3.0.0', true],
+  ])('Rspack %s selects the modules itself: %s', (rspackVersion, isSelecting) => {
+    const { compiler, rules } = createMockCompiler();
+
+    compiler.rspack.rspackVersion = rspackVersion;
+    new StyleXPlugin().apply(compiler as unknown as Compiler);
+
+    const [loader] = (rules[0]?.use ?? []) as RuleSetLoaderWithOptions[];
+
+    expect(loader?.codeFilter instanceof RegExp).toBe(isSelecting);
   });
 
   test('carrierCss retargets the cacheGroup pattern and adds a sideEffects rule', () => {

@@ -88,8 +88,10 @@ function transform(
   // rebuilds. The Rspack plugin does not read it, because Rspack before 1.4.0
   // does not persist it and no version keeps an `Infinity` in it. There, the
   // identifier query below is the transport.
-  const buildInfo = (loader._module as { buildInfo?: Record<string, unknown> } | undefined)
-    ?.buildInfo;
+  const isRspack = loader._compiler !== undefined && 'rspack' in loader._compiler;
+  const buildInfo = isRspack
+    ? undefined
+    : (loader._module as { buildInfo?: Record<string, unknown> } | undefined)?.buildInfo;
 
   if (buildInfo) {
     buildInfo[BUILD_INFO_STYLEX_KEY] = {

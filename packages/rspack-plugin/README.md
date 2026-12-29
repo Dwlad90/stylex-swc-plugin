@@ -111,9 +111,10 @@ rule with its StyleX loader. User-visible consequences:
 - A child compiler, which some plugins start for a separate file, does not add its
   styles to the stylesheet. The webpack plugin does not compile StyleX there at
   all.
-- `node_modules` is excluded by default. Rspack invokes JS loaders across a
-  native boundary, so touching every module just to bail out is not free.
-  Packages that ship untransformed StyleX source must be allowlisted via the
+- Rspack 2.3 and later gives the loader only the modules that can use StyleX. An
+  older version gives it each source module, and the loader skips the others.
+- `node_modules` is excluded by default, because a call of a JavaScript loader is
+  not free in Rspack. Packages that ship untransformed StyleX source must be allowlisted via the
   `stylexPackages` option (path fragments, default `['@stylexjs/']`):
 
 ```js
@@ -184,6 +185,9 @@ new StylexPlugin({
   },
 });
 ```
+
+In a watch build, the plugin calls this function again only if the StyleX CSS
+changed.
 
 ### `extractCSS`
 

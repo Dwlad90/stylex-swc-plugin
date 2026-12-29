@@ -256,6 +256,9 @@ new StylexPlugin({
 });
 ```
 
+In a watch build, the plugin calls this function again only if the StyleX CSS
+changed.
+
 #### `cacheGroup`
 
 - Type: `CacheGroupOptions` (webpack cache group configuration)

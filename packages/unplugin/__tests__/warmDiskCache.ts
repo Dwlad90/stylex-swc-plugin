@@ -13,6 +13,8 @@ export interface BuildSettings {
   /** A second build of the same fixture then starts from the disk cache. */
   keepsCache?: boolean;
   options?: UnpluginStylexRSOptions;
+  /** A file that only a child compiler builds. */
+  childEntry?: string;
 }
 
 /** The part of a compiler that both bundlers have. */
@@ -58,8 +60,8 @@ export function testWarmDiskCache({ build, createCompiler, writeFixture }: Bundl
     ['the marker', {}],
     ['a standalone stylesheet', { useCssPlaceholder: false, fileName: 'stylex.css' }],
   ])('when a build starts from the disk cache, with %s', { timeout: 60_000 }, (_name, options) => {
-    const cssOf = async (root: string) => {
-      const files = await build(root, { keepsCache: true, options });
+    const cssOf = async (root: string, settings: BuildSettings = {}) => {
+      const files = await build(root, { keepsCache: true, options, ...settings });
 
       return files.map(({ source }) => source).join('\n');
     };
@@ -71,6 +73,21 @@ export function testWarmDiskCache({ build, createCompiler, writeFixture }: Bundl
       expect(cold).toMatch(/color:\s*red/);
       expect(await cssOf(root)).toBe(cold);
       expect(await cssOf(root)).toBe(cold);
+    });
+
+    test('keeps the rules of a child compiler', async () => {
+      const root = await writeFixture('red');
+
+      await writeFile(
+        path.join(root, 'child.js'),
+        styled('green').replace("import './global.css';", '')
+      );
+
+      const cold = await cssOf(root, { childEntry: './child.js' });
+
+      expect(cold).toMatch(/color:\s*red/);
+      expect(cold).toMatch(/color:\s*green/);
+      expect(await cssOf(root, { childEntry: './child.js' })).toBe(cold);
     });
 
     test('keeps the rules of the modules that did not change', async () => {

@@ -96,8 +96,10 @@ How they stack (each package's `dependencies` is the authority):
   `plugin-shared`, such as `module-selection`, `compile` and `stylesheet`, not
   the loader core
 - `nextjs-plugin` -- composes the webpack, rspack and turbopack plugins rather
-  than the core directly, plus the entry points of `plugin-shared` that a config
-  file may read, which the Turbopack rules are built from
+  than the core directly. The webpack and rspack plugins are optional peers, and
+  the entry of each bundler loads its own only when it compiles. It also uses
+  the entry points of `plugin-shared` that a config file may read, which the
+  Turbopack rules are built from
 - `jest` -- on `rs-compiler` alone; its host has no loader chain to share
 - `rollup-plugin`, `unplugin`, `postcss-plugin` -- on `rs-compiler`, plus these
   entry points of `plugin-shared`: `module-selection` for the files to compile,

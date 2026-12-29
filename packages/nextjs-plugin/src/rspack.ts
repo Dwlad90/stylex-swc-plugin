@@ -1,10 +1,9 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import type { StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import { INCLUDE_EXTENSIONS } from '@stylexswc/plugin-shared/constants';
-import StyleXRspackPlugin from '@stylexswc/rspack-plugin';
-import type { StyleXPluginOption } from '@stylexswc/rspack-plugin';
 import { warn } from 'next/dist/build/output/log';
 import type { ConfigurationContext as WebpackConfigurationContext } from 'next/dist/build/webpack/config/utils';
 import type { NextConfig, WebpackConfigContext } from 'next/dist/server/config-shared';
@@ -13,6 +12,7 @@ import type webpack from 'webpack';
 
 import { addStyleX } from './css-pipeline';
 import type { BundlerPlugin, CssExtractPluginClass, StyleXBundler } from './css-pipeline';
+import { loadOptionalPackage } from './optional-package';
 
 /** Rspack-only; absent from the webpack `Configuration` type Next.js hands us */
 type RspackCache = boolean | { type: 'persistent' | 'memory'; [key: string]: unknown };
@@ -159,33 +159,35 @@ const getCssExtractPlugin = (): CssExtractPluginClass => {
   return plugin as CssExtractPluginClass;
 };
 
-const RSPACK: StyleXBundler = {
-  packageName: '@stylexswc/nextjs-plugin/rspack',
-  defaultCarrierPath: require.resolve('@stylexswc/rspack-plugin/stylex.css'),
-  getCssExtractPlugin,
-  // Next.js gives the config of Rspack the types of webpack.
-  createPlugin: options => new StyleXRspackPlugin(options) as unknown as BundlerPlugin,
-};
-
 /**
- * Loads the Rspack adapter of Next.js, which is an optional peer. Only its absence gets a new
- * error. An adapter that is there and cannot load has a different problem.
+ * Loads the plugin only when Rspack compiles. `next start` also reads the config, and can run
+ * without the development packages.
  */
-const loadAdapter = (): ((config: NextConfig) => NextConfig) => {
-  try {
+const loadRspack = (): StyleXBundler => {
+  const { default: StyleXRspackPlugin } = loadOptionalPackage(
+    '@stylexswc/rspack-plugin',
     // oxlint-disable-next-line typescript/no-require-imports
-    return require('next-rspack') as typeof import('next-rspack');
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Cannot find module 'next-rspack'")) {
-      throw new Error(
-        '@stylexswc/nextjs-plugin/rspack needs the Rspack adapter. Install `next-rspack` in the version of your Next.js.',
-        { cause: error }
-      );
-    }
+    () => require('@stylexswc/rspack-plugin') as typeof import('@stylexswc/rspack-plugin'),
+    '@stylexswc/nextjs-plugin/rspack needs one more package. Install `@stylexswc/rspack-plugin` in the same version.'
+  );
 
-    throw error;
-  }
+  return {
+    packageName: '@stylexswc/nextjs-plugin/rspack',
+    defaultCarrierPath: require.resolve('@stylexswc/rspack-plugin/stylex.css'),
+    getCssExtractPlugin,
+    // Next.js gives the config of Rspack the types of webpack.
+    createPlugin: options => new StyleXRspackPlugin(options) as unknown as BundlerPlugin,
+  };
 };
+
+/** Loads the Rspack adapter of Next.js. */
+const loadAdapter = (): ((config: NextConfig) => NextConfig) =>
+  loadOptionalPackage(
+    'next-rspack',
+    // oxlint-disable-next-line typescript/no-require-imports
+    () => require('next-rspack') as typeof import('next-rspack'),
+    '@stylexswc/nextjs-plugin/rspack needs the Rspack adapter. Install `next-rspack` in the version of your Next.js.'
+  );
 
 const withStyleX =
   (pluginOptions?: StyleXNextRspackPluginOption) =>
@@ -339,7 +341,7 @@ const withStyleX =
           }
         }
 
-        addStyleX(config, ctx, nextConfig, rspackPluginOptions, RSPACK);
+        addStyleX(config, ctx, nextConfig, rspackPluginOptions, loadRspack());
 
         return config;
       },

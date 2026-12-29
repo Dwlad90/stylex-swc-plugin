@@ -1,6 +1,5 @@
+import type { StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
-import StyleXWebpackPlugin from '@stylexswc/webpack-plugin';
-import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { warn, warnOnce } from 'next/dist/build/output/log';
 import type { ConfigurationContext as WebpackConfigurationContext } from 'next/dist/build/webpack/config/utils';
 import nextMiniCssExtractPluginExports from 'next/dist/build/webpack/plugins/mini-css-extract-plugin';
@@ -9,6 +8,7 @@ import type webpack from 'webpack';
 
 import { addStyleX } from './css-pipeline';
 import type { StyleXBundler } from './css-pipeline';
+import { loadOptionalPackage } from './optional-package';
 import { isTurbopackEntryUsed, markOwnWebpackFunction } from './used-entries';
 
 /** Next.js' precompilation add "__esModule: true", but doesn't add an actual default exports */
@@ -38,11 +38,24 @@ const getNextMiniCssExtractPlugin = (isDev: boolean) => {
   return NextMiniCssExtractPlugin;
 };
 
-const WEBPACK: StyleXBundler = {
-  packageName: '@stylexswc/nextjs-plugin',
-  defaultCarrierPath: require.resolve('@stylexswc/webpack-plugin/stylex.css'),
-  getCssExtractPlugin: getNextMiniCssExtractPlugin,
-  createPlugin: options => new StyleXWebpackPlugin(options),
+/**
+ * Loads the plugin only when webpack compiles. `next start` also reads the config, and can run
+ * without the development packages.
+ */
+const loadWebpack = (): StyleXBundler => {
+  const { default: StyleXWebpackPlugin } = loadOptionalPackage(
+    '@stylexswc/webpack-plugin',
+    // oxlint-disable-next-line typescript/no-require-imports
+    () => require('@stylexswc/webpack-plugin') as typeof import('@stylexswc/webpack-plugin'),
+    '@stylexswc/nextjs-plugin needs one more package for webpack. Install `@stylexswc/webpack-plugin` in the same version.'
+  );
+
+  return {
+    packageName: '@stylexswc/nextjs-plugin',
+    defaultCarrierPath: require.resolve('@stylexswc/webpack-plugin/stylex.css'),
+    getCssExtractPlugin: getNextMiniCssExtractPlugin,
+    createPlugin: options => new StyleXWebpackPlugin(options),
+  };
 };
 
 /**
@@ -123,7 +136,7 @@ const withStyleX =
           );
         }
 
-        addStyleX(config, ctx, nextConfig, pluginOptions ?? {}, WEBPACK);
+        addStyleX(config, ctx, nextConfig, pluginOptions ?? {}, loadWebpack());
 
         return config;
       },

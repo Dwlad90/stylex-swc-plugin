@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { NextConfig, WebpackConfigContext } from 'next/dist/server/config-shared';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type webpack from 'webpack';
 
 import withStyleX from '../src/rspack';
@@ -30,11 +31,22 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 vi.mock('next/dist/build/output/log', () => ({ warn }));
-vi.mock('@stylexswc/rspack-plugin', () => ({
-  default: function (options: Record<string, unknown>) {
+
+// The entry loads the plugin with `require`, which `vi.mock` does not change.
+const pluginModule = createRequire(__filename)('@stylexswc/rspack-plugin') as {
+  default: unknown;
+};
+const RealPlugin = pluginModule.default;
+
+beforeAll(() => {
+  pluginModule.default = function (options: Record<string, unknown>) {
     rspackPluginOptions.push(options);
-  },
-}));
+  };
+});
+
+afterAll(() => {
+  pluginModule.default = RealPlugin;
+});
 
 const originalNextRspack = process.env.NEXT_RSPACK;
 const temporaryDirectories: string[] = [];

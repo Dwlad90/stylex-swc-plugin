@@ -42,6 +42,8 @@ npm install @stylexjs/stylex
 npm install --save-dev @stylexswc/nextjs-plugin
 ```
 
+webpack and Rspack each need one more package. Their sections name it.
+
 ## Using with Turbopack
 
 Turbopack does not support webpack plugins ([see the Next.js
@@ -174,7 +176,16 @@ uses this setup.
 
 ## Using with Webpack
 
-1. Add the plugin to the Next.js config:
+1. Install the plugin for webpack, in the same version as this package:
+
+   ```bash
+   npm install --save-dev @stylexswc/webpack-plugin
+   ```
+
+   If you upgrade from version 0.20.3 or older, do this too: it was installed
+   with this package before, and is not now.
+
+2. Add the plugin to the Next.js config:
 
    ```js
    // next.config.js
@@ -187,7 +198,7 @@ uses this setup.
    });
    ```
 
-2. Next.js 16 uses Turbopack by default, so add the flag `--webpack` to the
+3. Next.js 16 uses Turbopack by default, so add the flag `--webpack` to the
    commands. Next.js 15 uses webpack by default and does not know this flag. In
    a custom server, use `next({ webpack: true })`. The plugin gives a warning if
    Turbopack compiles the project.
@@ -201,7 +212,7 @@ uses this setup.
    }
    ```
 
-3. Import the [carrier stylesheet](#the-carrier-stylesheet-of-webpack-and-rspack)
+4. Import the [carrier stylesheet](#the-carrier-stylesheet-of-webpack-and-rspack)
    one time in the root layout, or in `pages/_app` for the Pages Router:
 
    ```tsx
@@ -213,15 +224,16 @@ With the Pages Router only, set `nextjsAppRouterMode: false`.
 
 ## Using with Rspack
 
-1. Install [`next-rspack`](https://www.npmjs.com/package/next-rspack), the
-   adapter of Next.js, in the version of your Next.js, for example:
+1. Install the plugin for Rspack, in the same version as this package, and
+   [`next-rspack`](https://www.npmjs.com/package/next-rspack), the adapter of
+   Next.js, in the version of your Next.js, for example:
 
    ```bash
-   npm install --save-dev next-rspack@16.4.3
+   npm install --save-dev @stylexswc/rspack-plugin next-rspack@16.4.3
    ```
 
-   If you upgrade from version 0.20.3 or older, do this too: npm installed the
-   adapter with this plugin before, and does not do it now.
+   If you upgrade from version 0.20.3 or older, do this too: these packages were
+   installed with this package before, and are not now.
 
 2. Add the plugin to the Next.js config. It applies the adapter for you, so do
    not add `withRspack` yourself:
@@ -290,8 +302,11 @@ and then each row that applies to you:
 | `loaderOrder: 'last'`                              | Not possible. See [SWC plugins](#run-a-swc-plugin-before-stylex)            | The same                                                           |
 | Your own `webpack()` function                      | Move its work to `turbopack.rules`                                          | Move its work to `turbopack.rules`                                 |
 
+You can then remove `@stylexswc/webpack-plugin` or `@stylexswc/rspack-plugin`
+and `next-rspack` from your project.
+
 The way back: use the import path `@stylexswc/nextjs-plugin`, the flag
-`--webpack` and the first column again.
+`--webpack`, the package `@stylexswc/webpack-plugin` and the first column again.
 
 ### From the PostCSS setup to the carrier setup
 
@@ -551,8 +566,8 @@ not get the value. Call the function in your config, and give its result to
 - Optional
 - Default: the stylesheet of the setup: `@stylexswc/nextjs-plugin/stylex.css`,
   `@stylexswc/webpack-plugin/stylex.css` or
-  `@stylexswc/rspack-plugin/stylex.css`. The carrier setup accepts each of them,
-  and also `@stylexswc/turbopack-plugin/stylex.css`.
+  `@stylexswc/rspack-plugin/stylex.css`. The carrier setup accepts each of them
+  that is installed, and also `@stylexswc/turbopack-plugin/stylex.css`.
 - Description: The path of a stylesheet of your own that gets the CSS, in the
   place of the default one. Import it in your root layout or `pages/_app`. The
   path is absolute, or relative to the project directory.

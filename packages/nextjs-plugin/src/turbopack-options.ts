@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { inspect } from 'node:util';
 
-import type { CSSTransformer } from '@stylexswc/plugin-shared';
+import type { CSSTransformer, StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import type * as CarrierSetupModule from '@stylexswc/turbopack-plugin/carrier-setup';
@@ -16,7 +16,6 @@ import type {
   LedgerLoaderOptions,
   TransformModule,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
-import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 import type { NextConfig } from 'next/dist/server/config-shared';
 
@@ -161,14 +160,19 @@ const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
  * The real path of a default carrier stylesheet, which is the path that a loader gets.
  *
  * The application can have its own copy of the package. Its import then gives that copy, so the
- * search starts in the project.
+ * search starts in the project. The packages for webpack and Rspack can be absent: a project
+ * cannot import the stylesheet of a package that it does not have.
  */
-function resolveDefaultCarrier(name: string): string {
-  try {
-    return realpathSync(createRequire(path.resolve('package.json')).resolve(name));
-  } catch {
-    return realpathSync(require.resolve(name));
+function resolveDefaultCarrier(name: string): string[] {
+  for (const { resolve } of [createRequire(path.resolve('package.json')), require]) {
+    try {
+      return [realpathSync(resolve(name))];
+    } catch {
+      // The next search can find it.
+    }
   }
+
+  return [];
 }
 
 /** The real path of the stylesheet that the user names. */
@@ -256,7 +260,7 @@ interface Carriers {
 function resolveCarriers(carrierCss: string | undefined): Carriers {
   const paths =
     carrierCss === undefined
-      ? DEFAULT_CARRIERS.map(resolveDefaultCarrier)
+      ? DEFAULT_CARRIERS.flatMap(resolveDefaultCarrier)
       : [resolveCarrier(carrierCss)];
 
   return { fileName: path.basename(paths[0] ?? DEFAULT_CARRIER), paths };

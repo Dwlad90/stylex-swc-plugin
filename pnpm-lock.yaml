@@ -957,6 +957,9 @@ importers:
       '@stylexswc/rs-compiler':
         specifier: catalog:internal
         version: link:../../crates/stylex-rs-compiler
+      '@stylexswc/webpack-plugin':
+        specifier: catalog:internal
+        version: link:../../packages/webpack-plugin
       '@swc/jest':
         specifier: catalog:testing
         version: 0.2.39(@swc/core@1.16.22(@swc/helpers@0.5.23))
@@ -2613,15 +2616,9 @@ importers:
       '@stylexswc/rs-compiler':
         specifier: catalog:internal
         version: link:../../crates/stylex-rs-compiler
-      '@stylexswc/rspack-plugin':
-        specifier: catalog:internal
-        version: link:../rspack-plugin
       '@stylexswc/turbopack-plugin':
         specifier: catalog:internal
         version: link:../turbopack-plugin
-      '@stylexswc/webpack-plugin':
-        specifier: catalog:internal
-        version: link:../webpack-plugin
     devDependencies:
       '@babel/core':
         specifier: catalog:bundlers
@@ -2632,9 +2629,15 @@ importers:
       '@stylexswc/postcss-plugin':
         specifier: catalog:internal
         version: link:../postcss-plugin
+      '@stylexswc/rspack-plugin':
+        specifier: catalog:internal
+        version: link:../rspack-plugin
       '@stylexswc/typescript-config':
         specifier: catalog:internal
         version: link:../typescript-config
+      '@stylexswc/webpack-plugin':
+        specifier: catalog:internal
+        version: link:../webpack-plugin
       '@types/node':
         specifier: catalog:types
         version: 26.6.6

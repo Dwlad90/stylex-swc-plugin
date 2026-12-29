@@ -566,6 +566,16 @@ these cases, the rules come when the browser asks for the module:
 - A macro adds the first StyleX code of a file.
 - The edited file is only an input of a macro.
 
+Older versions of Vite have these limits:
+
+- Before Vite 6.3, the browser does not wait for the stylesheet before it updates
+  the component. If the stylesheet is slow, an edited element can lose its style
+  for a moment. This occurs with the standalone stylesheet, and with a marker
+  stylesheet behind a `<link>`. It does not occur with a marker stylesheet that
+  JavaScript imports.
+- In Vite 4 and 5, a marker stylesheet keeps the old rules of an edit until the
+  rules change again. No element uses them, so they do no harm.
+
 ### Is this an official StyleX package?
 
 No. It is a community-maintained alternative to the official tooling and is not

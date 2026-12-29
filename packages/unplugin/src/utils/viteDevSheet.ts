@@ -768,9 +768,10 @@ export default function createViteDevSheet({
       if (rulesRevision === refreshedRulesRevision) return undefined;
     }
 
-    // The standalone stylesheet is no module, so Vite does not send it with the edit. The
-    // browser finishes one message before the next one, and thus has the new rules before
-    // the component uses them.
+    // The standalone stylesheet is no module, so Vite does not send it with the edit. From
+    // Vite 6.3, the browser finishes one message before the next one, and thus has the new
+    // rules before the component uses them. An older client does not wait, so an element can
+    // lose its style for a moment there if the stylesheet is slow.
     if (!cssPlaceholder) {
       if (rulesRevision !== refreshedRulesRevision) await refreshCss();
 

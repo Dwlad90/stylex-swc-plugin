@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { quoteArguments } from './pnpm.mjs';
 import { hasEnded, run, runPnpm, start } from './process.mjs';
 
 /** Signal 0 sends nothing. It only asks if the process exists. */
@@ -71,6 +72,25 @@ void describe('run', () => {
       rmSync(path.dirname(file), { recursive: true });
     });
   }
+
+  void it('puts quotes around an argument that a shell would split', () => {
+    assert.deepEqual(quoteArguments(['pack', '--out', 'C:\\My Files\\a&b\\x.tgz', 'next@16']), [
+      'pack',
+      '--out',
+      '"C:\\My Files\\a&b\\x.tgz"',
+      'next@16',
+    ]);
+  });
+
+  void it('puts quotes around each argument with a character that cmd reads', () => {
+    const special = ['a|b', 'a<b', 'a>b', 'a^b', '(a)', 'a,b', 'a;b', '%A%', 'a!b', ''];
+    const plain = ['--filter=@stylexswc/a', 'C:\\a_b\\c-1.tgz', './a.js'];
+
+    assert.deepEqual(quoteArguments([...special, ...plain]), [
+      ...special.map(arg => `"${arg}"`),
+      ...plain,
+    ]);
+  });
 
   void it('runs pnpm with its arguments', async () => {
     const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });

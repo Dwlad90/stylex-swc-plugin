@@ -39,6 +39,9 @@ export type StyleXRules = Record<string, StyleXMetadata['stylex']>;
  */
 const MAX_CSS_REFRESH_FAILURES = 3;
 
+/** The number of pages that the server knows. Each load of a page makes a new one. */
+const MAX_PAGES = 1000;
+
 /** The extension of a file or a module id, without the dot and the query. */
 export function extensionOf(filePath: string): string {
   return path.extname(filePath).slice(1).split('?', 1)[0] ?? '';
@@ -185,6 +188,9 @@ function codeOf(loaded: Rollup.LoadResult, source: string): string {
 /** Names a module in one environment, because each environment compiles it. */
 const compileKeyOf = (context: object, id: string, hostOptions: unknown): string =>
   `${environmentOf(context, hostOptions)}:${id}`;
+
+/** The module id in such a name. The name of an environment has no colon. */
+const moduleIdOf = (compileKey: string): string => compileKey.slice(compileKey.indexOf(':') + 1);
 
 /** A compile of the hot update hook, which is only for the rules of the module. */
 interface RulesCompile {
@@ -732,8 +738,18 @@ export default function createViteDevSheet({
   // Forgets each module of a deleted file, also the ones with a query. The rules
   // stay after a restart of the server, and the records do not.
   function forgetDeletedFile(file: string): void {
+    const isOfFile = (id: string) => id.split('?', 1)[0] === file;
+
+    for (const ids of [linkedStylesheets, stylesheetRevisions]) {
+      for (const id of ids.keys()) if (isOfFile(id)) ids.delete(id);
+    }
+
+    for (const compiles of [hookCompiles, requestStarts]) {
+      for (const key of compiles.keys()) if (isOfFile(moduleIdOf(key))) compiles.delete(key);
+    }
+
     for (const id of new Set([...devModules.keys(), ...Object.keys(rules)])) {
-      if (id.split('?', 1)[0] !== file) continue;
+      if (!isOfFile(id)) continue;
 
       devModules.delete(id);
       recordRules(id, undefined);
@@ -910,6 +926,8 @@ export default function createViteDevSheet({
       // Not the newest revision: until the next refresh, Vite can give the stylesheet with
       // the marker from its cache. The page thus never has older rules than this.
       pages.set(lastPage, { madeAt: refreshedRulesRevision, answeredAt: refreshedRulesRevision });
+      // The numbers have no gap, so this is the oldest page.
+      pages.delete(lastPage - MAX_PAGES);
 
       return lastPage;
     },

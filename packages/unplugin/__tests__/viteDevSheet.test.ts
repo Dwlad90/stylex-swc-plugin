@@ -8,7 +8,7 @@ import { normalizePath } from '../src/utils/bundledDevCss';
 import { PAGE_REPORT_EVENT, STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
 import createViteDevSheet from '../src/utils/viteDevSheet';
 import type { StyleXRules } from '../src/utils/viteDevSheet';
-import { placeholder, removeFixtureRoots, writeFixtureRoot } from './viteFixtures';
+import { placeholder, removeFixtureRoots, settle, writeFixtureRoot } from './viteFixtures';
 
 const STYLESHEET = '/stylex.css';
 
@@ -271,6 +271,21 @@ describe('the dev stylesheet', () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
+    test('sends no update of a linked stylesheet whose file is deleted', async () => {
+      const { addRules, id, reportPage, send, server, sheet } = await startPage();
+      const oldPage = { page: sheet.notePage(), isRestored: false };
+
+      await server.transformRequest('/global.css?direct');
+      sheet.noteLinkedStylesheet(`${id}?direct`);
+      server.watcher.emit('unlink', id);
+      // Vite sends its own message about the file.
+      await settle();
+      await addRules('a');
+      reportPage(oldPage);
+
+      expect(send).not.toHaveBeenCalled();
+    });
+
     test('ignores a report that is not correct, or that comes after the server closes', async () => {
       const { addRules, id, report, revision, send, server } = await startPage();
 
@@ -385,6 +400,21 @@ describe('the dev stylesheet', () => {
 
       expect(send).not.toHaveBeenCalled();
       expect(broadcast.mock.calls).toEqual([[[STYLESHEET]]]);
+    });
+
+    // Each load of a page adds one, and a dev server can run for days.
+    test('forgets the oldest pages if there are too many', async () => {
+      const { oldPage, reportPage, send, sheet } = await startPage();
+      const pages = Array.from({ length: 1000 }, () => sheet.notePage());
+
+      sheet.recordRules('b', rulesOf('b'));
+      await passTime();
+      reportPage(oldPage);
+      expect(send).not.toHaveBeenCalled();
+
+      reportPage({ page: pages[0], isRestored: false });
+      reportPage({ page: pages.at(-1), isRestored: false });
+      expect(send).toHaveBeenCalledTimes(2);
     });
 
     test('ignores a report that is not correct, or that comes after the server closes', async () => {

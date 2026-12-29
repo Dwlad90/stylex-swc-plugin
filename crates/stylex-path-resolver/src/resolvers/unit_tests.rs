@@ -7,7 +7,9 @@ use std::{
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::resolvers::{Aliases, alias_targets, file_not_found_error, resolve_file_path};
+use stylex_utils::collections::Aliases;
+
+use crate::resolvers::{alias_targets, file_not_found_error, resolve_file_path};
 
 fn fixture_root(name: &str) -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))

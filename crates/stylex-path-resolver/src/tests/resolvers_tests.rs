@@ -28,7 +28,9 @@ fn get_root_dir(test_path: &Path) -> PathBuf {
 mod resolve_file_path_exports_tests {
   use serial_test::serial;
 
-  use crate::resolvers::{Aliases, resolve_file_path, tests::get_root_dir};
+  use stylex_utils::collections::Aliases;
+
+  use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
   use std::path::PathBuf;
 
@@ -103,8 +105,8 @@ mod resolve_file_path_exports_tests {
 mod resolve_path_application_pnpm_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
   use path_clean::PathClean;
+  use stylex_utils::collections::Aliases;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
@@ -510,8 +512,8 @@ mod resolve_path_application_pnpm_tests {
 mod resolve_path_application_npm_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
   use path_clean::PathClean;
+  use stylex_utils::collections::Aliases;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
@@ -728,8 +730,8 @@ mod resolve_path_application_npm_tests {
 mod resolve_file_path_aliases_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
   use std::path::PathBuf;
+  use stylex_utils::collections::Aliases;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
@@ -833,7 +835,7 @@ mod resolve_file_path_aliases_tests {
 mod resolve_nested_external_imports_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
+  use stylex_utils::collections::Aliases;
 
   use crate::{
     package_json::find_closest_node_modules,

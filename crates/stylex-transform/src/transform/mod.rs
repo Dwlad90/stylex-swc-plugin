@@ -21,7 +21,7 @@ use stylex_structures::{
   stylex_env::EnvEntry,
   stylex_options::{ModuleResolution, StyleXOptionsParams},
 };
-use stylex_utils::collections::FxIndexMap;
+use stylex_utils::collections::Aliases;
 
 pub(crate) mod stylex;
 #[cfg(test)]
@@ -236,7 +236,7 @@ where
     self
   }
 
-  pub fn with_aliases(mut self, val: FxIndexMap<String, Vec<String>>) -> Self {
+  pub fn with_aliases(mut self, val: Aliases) -> Self {
     self.ensure_config().aliases = Some(val);
     self
   }

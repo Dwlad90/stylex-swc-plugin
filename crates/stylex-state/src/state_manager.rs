@@ -8,7 +8,7 @@ use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
 use stylex_path_resolver::{
   package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json},
-  resolvers::{Aliases, EXTENSIONS, resolve_file_path},
+  resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
 use swc_core::{
@@ -63,6 +63,7 @@ use stylex_structures::{
   style_vars_to_keep::StyleVarsToKeep, top_level_expression::TopLevelExpression,
 };
 use stylex_utils::{
+  collections::Aliases,
   hash::{stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_member},
   swc::get_expr_node_kind,
 };

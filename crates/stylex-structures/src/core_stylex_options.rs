@@ -6,7 +6,7 @@ use serde::Deserialize;
 use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
 };
-use stylex_utils::collections::FxIndexMap;
+use stylex_utils::collections::Aliases;
 
 use crate::{
   evaluation_depth::MAX_EVALUATION_DEPTH,
@@ -55,7 +55,7 @@ pub struct CoreStyleXOptions {
   pub treeshake_compensation: bool,
   pub inject_stylex_side_effects: bool,
   /// Kept in the order of the user, because the first alias that finds a file wins.
-  pub aliases: Option<FxIndexMap<String, Vec<String>>>,
+  pub aliases: Option<Aliases>,
   pub unstable_module_resolution: CheckModuleResolution,
   pub sx_prop_name: Option<String>,
   /// How many levels the evaluator will descend before refusing to fold.
@@ -243,7 +243,7 @@ impl CoreStyleXOptions {
     self
   }
 
-  pub fn with_aliases(mut self, aliases: Option<FxIndexMap<String, Vec<String>>>) -> Self {
+  pub fn with_aliases(mut self, aliases: Option<Aliases>) -> Self {
     self.aliases = aliases;
     self
   }

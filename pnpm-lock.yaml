@@ -2220,6 +2220,9 @@ importers:
       '@stylexswc/macros':
         specifier: catalog:internal
         version: link:../stylex-macros
+      '@stylexswc/utils':
+        specifier: catalog:internal
+        version: link:../stylex-utils
       '@taplo/cli':
         specifier: catalog:tooling
         version: 0.7.0

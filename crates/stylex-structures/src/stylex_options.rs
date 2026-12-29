@@ -10,7 +10,7 @@ use stylex_enums::{
   property_validation_mode::PropertyValidationMode, style_resolution::StyleResolution,
   sx_prop_name_param::SxPropNameParam,
 };
-use stylex_utils::collections::FxIndexMap;
+use stylex_utils::collections::Aliases;
 
 use crate::{
   core_stylex_options::CoreStyleXOptions,
@@ -42,7 +42,7 @@ pub struct StyleXOptionsParams {
   pub enable_dev_class_names: Option<bool>,
   pub enable_minified_keys: Option<bool>,
   pub inject_stylex_side_effects: Option<bool>,
-  pub aliases: Option<FxIndexMap<String, Vec<String>>>,
+  pub aliases: Option<Aliases>,
   #[serde(rename = "unstable_moduleResolution")]
   pub unstable_module_resolution: Option<ModuleResolution>,
   pub sx_prop_name: Option<SxPropNameParam>,

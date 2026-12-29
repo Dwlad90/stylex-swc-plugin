@@ -3369,7 +3369,6 @@ name = "stylex_path_resolver"
 version = "0.20.4-rc.2"
 dependencies = [
  "ctor",
- "fancy-regex",
  "indexmap",
  "log",
  "once_cell",
@@ -3383,6 +3382,7 @@ dependencies = [
  "serde_json",
  "serial_test",
  "stylex_macros",
+ "stylex_utils",
 ]
 
 [[package]]

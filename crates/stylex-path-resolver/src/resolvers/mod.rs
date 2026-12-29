@@ -1,13 +1,12 @@
-use indexmap::IndexMap;
 use log::debug;
 use once_cell::sync::Lazy;
 use oxc_resolver::{ResolveOptions, Resolver};
 use path_clean::PathClean;
-use rustc_hash::FxBuildHasher;
 use std::{
   fs,
   path::{Path, PathBuf},
 };
+use stylex_utils::collections::Aliases;
 
 #[cfg(test)]
 #[path = "../tests/resolvers_tests.rs"]
@@ -28,11 +27,6 @@ const CODE_EXTENSION_COUNT: usize = 6;
 const CODE_EXTENSIONS: &[&str] = EXTENSIONS.split_at(CODE_EXTENSION_COUNT).0;
 
 const MARKDOWN_EXTENSIONS: &[&str] = EXTENSIONS.split_at(CODE_EXTENSION_COUNT).1;
-
-// JS-parity: `possibleAliasedPaths` walks `Object.entries(aliases)`.
-/// The targets of each alias, in the order of the user. The first alias that finds a file
-/// wins.
-pub type Aliases = IndexMap<String, Vec<String>, FxBuildHasher>;
 
 /// Finds the files of packages as Babel does: with the conditions `node` and `import` only.
 /// A package gives each condition its own file, and the path of the file is in the hash of

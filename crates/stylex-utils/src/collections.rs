@@ -24,3 +24,8 @@ pub type FxIndexMap<K, V> = IndexMap<K, V, FxBuildHasher>;
 
 /// `IndexSet` with `Fx` hashing.
 pub type FxIndexSet<T> = IndexSet<T, FxBuildHasher>;
+
+// JS-parity: `possibleAliasedPaths` walks `Object.entries(aliases)`.
+/// The targets of each import alias, in the order of the user. The first alias that finds a
+/// file wins.
+pub type Aliases = FxIndexMap<String, Vec<String>>;

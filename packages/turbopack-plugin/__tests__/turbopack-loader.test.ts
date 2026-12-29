@@ -204,6 +204,8 @@ describe('stylexTurbopackLoader', () => {
     expect(resolve.mock.calls.map(([, specifier]) => specifier).sort()).toEqual([
       './a.stylex',
       './missing.stylex',
+      // With the conditions of Babel, and then with the other ones of the compiler.
+      'package/b.stylex.const',
       'package/b.stylex.const',
     ]);
     // The default setup has no such function, so a call would throw.

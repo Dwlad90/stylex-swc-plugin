@@ -187,7 +187,10 @@ export async function resolveTokenImports(
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
   const found = await resolveImports(loader, specifiers, COMPILER_RESOLVE_OPTIONS);
-  const missing = found.filter(({ file }) => file === undefined).map(({ specifier }) => specifier);
+  // The conditions have no effect on a relative import.
+  const missing = found
+    .filter(({ specifier, file }) => file === undefined && !specifier.startsWith('.'))
+    .map(({ specifier }) => specifier);
   const fallback = await resolveImports(loader, missing, COMPILER_FALLBACK_OPTIONS);
   const fallbackFiles = new Map(fallback.map(({ specifier, file }) => [specifier, file]));
 

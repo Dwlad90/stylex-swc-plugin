@@ -149,6 +149,17 @@ describe('the route files', () => {
 });
 
 describe('the files of extractionRoots', () => {
+  // The names of the variables have the path in them, so a different path gives the sheet
+  // variables that no code uses.
+  test.runIf(process.platform === 'darwin' || process.platform === 'win32')(
+    'have the letter case of the disk',
+    () => {
+      write('modules/colors.stylex.js');
+
+      expect(list({ extractionRoots: ['Modules/*.js'] })).toEqual(['modules/colors.stylex.js']);
+    }
+  );
+
   test.each([
     ['modules/**/*.js', ['modules/a.js', 'modules/deep/b.js']],
     ['./modules/a.js', ['modules/a.js']],

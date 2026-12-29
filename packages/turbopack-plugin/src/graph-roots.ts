@@ -148,6 +148,20 @@ function listExtractionRoots(projectDir: string, globs: readonly string[]): Glob
   });
 }
 
+/**
+ * The real path of a file, with the letter case of the disk.
+ *
+ * On macOS and Windows, a glob can name a directory in a different case. Only the native
+ * function corrects this, but on Windows it can also give the network path of a drive. The
+ * JavaScript loader does not get that path.
+ */
+function realPathOf(file: string): string {
+  const real = realpathSync(file);
+  const native = realpathSync.native(file);
+
+  return native.toLowerCase() === real.toLowerCase() ? native : real;
+}
+
 /** Lists the route files of both routers, and the files of `extractionRoots`. */
 export function listGraphRoots({
   projectDir,
@@ -169,7 +183,7 @@ export function listGraphRoots({
   return {
     // The JavaScript loader gets the real path of a module, and the two must agree.
     files: Array.from(
-      new Set([...routes, ...extra.flatMap(({ files }) => files)].map(file => realpathSync(file)))
+      new Set([...routes, ...extra.flatMap(({ files }) => files)].map(realPathOf))
     ).sort(),
     unusedGlobs: extra.filter(({ files }) => files.length === 0).map(({ glob }) => glob),
   };

@@ -28,7 +28,7 @@ import {
   warnAboutWebpackFunction,
 } from './option-checks';
 import { PLUGIN_NAME, loadCarrierSetup, resolveCarrierSetup } from './turbopack-options';
-import type { StyleXTurbopackOptions } from './turbopack-options';
+import type { StyleXPostcssSetupOptions, StyleXTurbopackOptions } from './turbopack-options';
 import {
   CARRIER_SETUP_LOADERS,
   LOADER_NAME,
@@ -36,7 +36,7 @@ import {
   placeStyleXRule,
 } from './turbopack-rules';
 
-export type { StyleXTurbopackOptions } from './turbopack-options';
+export type { StyleXPostcssSetupOptions, StyleXTurbopackOptions } from './turbopack-options';
 
 /**
  * One glob for all extensions that the loader transforms. It has no `/`, so
@@ -237,12 +237,17 @@ function withStyleX(
   pluginOptions: StyleXTurbopackOptions & { cssExtraction: 'carrier' }
 ): (nextConfig?: NextConfig) => NextConfigFunction;
 function withStyleX(
-  pluginOptions?: StyleXTurbopackOptions & { cssExtraction?: 'postcss' }
+  pluginOptions?: StyleXPostcssSetupOptions
 ): (nextConfig?: NextConfig) => NextConfig;
 // For a value that is known only when the config runs.
 function withStyleX(
   pluginOptions?: StyleXTurbopackOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction;
+// The same as the second one. `Parameters` and `ReturnType` read only the last one, and they must
+// give the types of the default setup.
+function withStyleX(
+  pluginOptions?: StyleXPostcssSetupOptions
+): (nextConfig?: NextConfig) => NextConfig;
 function withStyleX(
   pluginOptions?: StyleXTurbopackOptions
 ): (nextConfig?: NextConfig) => NextConfig | NextConfigFunction {

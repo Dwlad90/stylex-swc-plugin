@@ -101,6 +101,9 @@ export type StyleXTurbopackOptions = Omit<
   cleanBeforeBuild?: boolean;
 };
 
+/** The options of the PostCSS setup, for which the plugin gives the config as an object. */
+export type StyleXPostcssSetupOptions = StyleXTurbopackOptions & { cssExtraction?: 'postcss' };
+
 /**
  * Loads the part of the Turbopack plugin that the carrier setup and the SWC plugins need. A
  * different project, also in `next start`, then does not load it.

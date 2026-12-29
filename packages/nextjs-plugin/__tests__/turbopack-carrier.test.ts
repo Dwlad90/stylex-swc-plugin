@@ -30,7 +30,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import withStyleX from '../src/turbopack';
-import type { StyleXTurbopackOptions } from '../src/turbopack';
+import type { StyleXPostcssSetupOptions, StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
 const MODULE_LOADER_PATH = require.resolve(LOADER_PATH);
@@ -1001,4 +1001,29 @@ test('the types refuse an unknown option, and one of the webpack plugin', () => 
   expect(withStyleX({ cssExtraction: 'carrier', useCSSLayer: true })).toBeTypeOf('function');
   // @ts-expect-error -- the sheet option has the wrong type.
   expect(withStyleX({ cssExtraction: 'carrier', useCSSLayers: 'yes' })).toBeTypeOf('function');
+});
+
+// A PostCSS config that was correct before the carrier setup must stay correct. TypeScript reads
+// `Parameters` and `ReturnType` from the last overload.
+test('the types give an object for each form of the PostCSS setup', () => {
+  type Options = Parameters<typeof withStyleX>[0];
+  type Wrapper = ReturnType<typeof withStyleX>;
+
+  /** A different plugin, which accepts only an object. */
+  const withOther = (config: NextConfig): NextConfig => ({ ...config, reactStrictMode: true });
+  const derived: Options = { rsOptions: { dev: true } };
+  const named: StyleXPostcssSetupOptions = derived;
+  const wrapper: Wrapper = withStyleX(derived);
+  const configs: NextConfig[] = [
+    withOther(withStyleX(derived)({})),
+    withOther(withStyleX(named)({})),
+    withOther(withStyleX()()),
+    wrapper({}),
+  ];
+
+  expect(configs.every(config => typeof config === 'object')).toBe(true);
+  // @ts-expect-error -- the carrier setup gives a function.
+  expect(withOther(withStyleX({ cssExtraction: 'carrier' })({}))).toEqual({
+    reactStrictMode: true,
+  });
 });

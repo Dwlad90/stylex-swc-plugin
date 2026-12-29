@@ -162,7 +162,7 @@ async function checkEdit(project, page) {
 
   const { missing, names } = await page.waitForData(['edit-1']);
   const problems = [
-    ...(missing.length === 0 ? [] : ['the new data did not arrive']),
+    ...(missing.length > 0 ? ['the new data did not arrive'] : []),
     ...(names.includes(old) ? ['the old data is still in the sheet'] : []),
     ...(page.wasReloaded() ? ['the page was reloaded'] : []),
   ];
@@ -304,9 +304,9 @@ async function checkLostLedger(context, project, results, { oldId, warmRuns }) {
   const problems = [
     // Loaders that run on a warm start can run here for the same reason, and
     // then these runs do not show that the new id caused them.
-    ...(warmRuns === 0 ? [] : ['the disk cache was cold, so the id is not tested']),
+    ...(warmRuns > 0 ? ['the disk cache was cold, so the id is not tested'] : []),
     ...(ledgerIds(events)[0] === oldId ? ['the id is the old one'] : []),
-    ...(notRun.length === 0 ? [] : [`no run for: ${notRun.join(', ')}`]),
+    ...(notRun.length > 0 ? [`no run for: ${notRun.join(', ')}`] : []),
   ];
 
   results.push(

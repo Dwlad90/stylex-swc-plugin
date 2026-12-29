@@ -1,5 +1,6 @@
 import * as path from 'path';
 
+import type { Decorator, ModuleItem, Output, ParserConfig } from '@swc/core';
 import picomatch from 'picomatch';
 
 import nativeBinding from '../dist/transform';
@@ -227,6 +228,162 @@ function loadSwcCore(): typeof import('@swc/core') {
   return swc;
 }
 
+/** Finds an `@` before a parenthesis, or before a comment that can hide one. */
+const POSSIBLE_PARENTHESIS = /@\s*[(/]/;
+
+/** Lists the start and the end of each decorator, in bytes from the start of the module. */
+function decoratorSpans(
+  { parseSync }: typeof import('@swc/core'),
+  code: string,
+  parser: ParserConfig
+): [start: number, end: number][] {
+  // The first position of SWC is not always the same. The end of the added semicolon is a
+  // position that is known in the text and in the tree.
+  const text = `${code}\n;`;
+  let body: ModuleItem[];
+
+  try {
+    ({ body } = parseSync(text, { ...parser, target: 'es2022' }));
+  } catch {
+    // The run of the plugins reports the syntax error, with the name of the file.
+    return [];
+  }
+
+  const origin = (body.at(-1)?.span.end ?? 0) - Buffer.byteLength(text);
+  const spans: [number, number][] = [];
+  const nodes: unknown[] = [body];
+
+  while (nodes.length > 0) {
+    const node = nodes.pop();
+
+    if (typeof node !== 'object' || node === null) {
+      continue;
+    }
+
+    if ('type' in node && node.type === 'Decorator') {
+      const { span } = node as Decorator;
+
+      spans.push([span.start - origin, span.end - origin]);
+    }
+
+    // One at a time, because a very long array cannot be a list of arguments.
+    for (const child of Object.values(node)) {
+      nodes.push(child);
+    }
+  }
+
+  return spans;
+}
+
+/**
+ * Adds a second pair of parentheses to each decorator that can start with one.
+ *
+ * SWC removes one pair when it prints a decorator, but `@(a[0]) b` and `@a[0] b` are
+ * different code. In the source map, the code after such a decorator on the same line is
+ * one or two columns too far to the right.
+ */
+function doubleDecoratorParentheses(
+  swc: typeof import('@swc/core'),
+  code: string,
+  parser: ParserConfig
+): string {
+  if (!POSSIBLE_PARENTHESIS.test(code)) {
+    return code;
+  }
+
+  const bytes = Buffer.from(code);
+  const added = decoratorSpans(swc, code, parser)
+    .filter(([start, end]) => bytes.toString('utf8', start, end).search(POSSIBLE_PARENTHESIS) === 0)
+    .flatMap(([start, end]): [position: number, parenthesis: string][] => [
+      [start + 1, '('],
+      [end, ')'],
+    ])
+    .sort(([a], [b]) => a - b);
+
+  let doubled = '';
+  let position = 0;
+
+  for (const [next, parenthesis] of added) {
+    doubled += bytes.toString('utf8', position, next) + parenthesis;
+    position = next;
+  }
+
+  return doubled + bytes.toString('utf8', position);
+}
+
+/** Puts the text of the user back into a source map that was made from changed code. */
+function withAuthoredSource(output: Output, changed: string, code: string): Output {
+  if (!output.map || changed === code) {
+    return output;
+  }
+
+  const map = JSON.parse(output.map) as { sourcesContent?: (string | null)[] };
+
+  map.sourcesContent = map.sourcesContent?.map(text => (text === changed ? code : text));
+
+  return { ...output, map: JSON.stringify(map) };
+}
+
+/** Applies the SWC plugins, and nothing else, to a module. */
+function runSwcPlugins(
+  filename: string,
+  code: string,
+  { swcPlugins = [], inputSourceMap, inlineSourcesContent = true }: StyleXOptions
+): Output {
+  const swc = loadSwcCore();
+  const parser = {
+    syntax: 'typescript',
+    tsx: admitsJsx(filename),
+  } as const;
+  const run = (source: string, withDecorators: boolean): Output =>
+    // Always request an external map: it chains `inputSourceMap` and the
+    // plugins' own edits, so the positions handed to the native transform
+    // keep describing the code it actually receives. The native transform
+    // owns emission of the final map per `options.sourceMap` (incl. inline).
+    // The intermediate map becomes the native transform's `orig`, and a
+    // chained map keeps whatever `sourcesContent` it arrives with — so it has
+    // to carry the authored text from here.
+    swc.transformSync(source, {
+      filename,
+      sourceMaps: true,
+      inlineSourcesContent,
+      inputSourceMap,
+      jsc: {
+        parser: { ...parser, ...(withDecorators ? { decorators: true } : {}) },
+        // A newer target does not keep a `using` declaration: SWC lowers it for each target.
+        target: 'es2022',
+        // This pass must change only what the plugins change. By default, SWC also compiles
+        // JSX to `React.createElement`, but most modules do not import `React`. With the JSX
+        // kept, the import of a JSX runtime looks unused, and SWC would remove it.
+        transform: {
+          react: { runtime: 'preserve' },
+          verbatimModuleSyntax: JAVASCRIPT_MODULE.test(filename),
+        },
+        experimental: {
+          plugins: swcPlugins,
+          // Without the attributes, `import data from './data.json'` fails in Node.js.
+          keepImportAssertions: true,
+          ...(withDecorators ? { disableBuiltinTransformsForInternalTesting: true } : {}),
+        },
+      },
+    });
+
+  try {
+    return run(code, false);
+  } catch (error) {
+    if (!code.includes('@')) {
+      throw error;
+    }
+
+    // SWC always compiles the decorators that it can parse, but that is the work of the
+    // bundler. Thus a module that can have them gets a run with the plugins alone. In that
+    // run, a plugin also sees the types.
+    const doubled = doubleDecoratorParentheses(swc, code, { ...parser, decorators: true });
+
+    return withAuthoredSource(run(doubled, true), doubled, code);
+  }
+}
+
 // ── transform ───────────────────────────────────────────────────────
 
 /**
@@ -251,33 +408,8 @@ export function transform(
   let inputSourceMap = options.inputSourceMap;
 
   if (options.swcPlugins?.length) {
-    // Always request an external map: it chains `inputSourceMap` and the
-    // plugins' own edits, so the positions handed to the native transform
-    // keep describing the code it actually receives. The native transform
-    // owns emission of the final map per `options.sourceMap` (incl. inline).
-    // The intermediate map becomes the native transform's `orig`, and a
-    // chained map keeps whatever `sourcesContent` it arrives with — so it has
-    // to carry the authored text from here.
-    const result = loadSwcCore().transformSync(transformedCode, {
-      filename,
-      sourceMaps: true,
-      inlineSourcesContent: options.inlineSourcesContent ?? true,
-      inputSourceMap,
-      jsc: {
-        parser: { syntax: 'typescript', tsx: admitsJsx(filename) },
-        // A newer target does not keep a `using` declaration: SWC lowers it for each target.
-        target: 'es2022',
-        // This pass must change only what the plugins change. By default, SWC also compiles
-        // JSX to `React.createElement`, but most modules do not import `React`. With the JSX
-        // kept, the import of a JSX runtime looks unused, and SWC would remove it.
-        transform: {
-          react: { runtime: 'preserve' },
-          verbatimModuleSyntax: JAVASCRIPT_MODULE.test(filename),
-        },
-        // Without the attributes, `import data from './data.json'` fails in Node.js.
-        experimental: { plugins: options.swcPlugins, keepImportAssertions: true },
-      },
-    });
+    const result = runSwcPlugins(filename, code, options);
+
     transformedCode = result.code;
     if (result.map) {
       inputSourceMap = result.map;

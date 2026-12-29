@@ -78,12 +78,14 @@ use swc_core::{
       base::{fixer::fixer, hygiene::hygiene, resolver},
       typescript::{Config as TypescriptConfig, typescript},
     },
-    visit::visit_mut_pass,
+    visit::{VisitMutWith, visit_mut_pass},
   },
 };
 
 use napi_derive::napi;
-use utils::{collect_imports, extract_stylex_metadata};
+use utils::{
+  DecoratorParentheses, collect_imports, extract_stylex_metadata, has_decorator_parentheses,
+};
 
 use crate::enums::SourceMaps;
 
@@ -447,10 +449,15 @@ pub fn transform(
         let program = strip_types(program, &file_path, unresolved_mark, top_level_mark);
         let imports = collect_imports(&program);
 
-        let program = program
+        let mut program = program
           .apply(&mut visit_mut_pass(&mut stylex))
           .apply(hygiene())
           .apply(&mut fixer(None));
+
+        // The text tells it without a walk of the module.
+        if has_decorator_parentheses(&fm.src) {
+          program.visit_mut_with(&mut DecoratorParentheses);
+        }
 
         let stylex_metadata = extract_stylex_metadata(env, &stylex)?;
         drop(stylex);

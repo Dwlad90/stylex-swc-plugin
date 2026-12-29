@@ -109,3 +109,55 @@ describe('a module admitting JSX', () => {
     expect(() => compile(GENERIC_ARROW, 'tsx')).toThrow('Failed to parse file');
   });
 });
+
+// The bundler compiles the decorators later, by the version that the project selects.
+describe('a module with decorators', () => {
+  const DECORATED = [
+    "import * as stylex from '@stylexjs/stylex';",
+    "import { A, unused } from './a';",
+    'export const styles = stylex.create({ root: { padding: 16 } });',
+    '@A export class B {',
+    '  @A() field = stylex.props(styles.root);',
+    '  @A.b static other;',
+    '  @(A[0]) get value() { return 1; }',
+    '  @(() => A) arrow;',
+    '  @(A().b) @(A.b()) call;',
+    '  @A method(@A argument) {}',
+    '}',
+    'export const C = @A class {};',
+  ].join('\n');
+
+  test.each([...TYPESCRIPT_WITHOUT_JSX, ...ADMITTING_JSX])(
+    'compiles the styles of a .%s file and keeps each decorator',
+    extension => {
+      const out = compile(DECORATED, extension);
+
+      expect(out.metadata.stylex).toEqual([PADDING_RULE]);
+      expect(out.code).toContain('className: "x1tamke2"');
+      expect(out.code.match(/@A\b/g)).toHaveLength(7);
+      // Without the parentheses, `[0]` would be a member of the class.
+      expect(out.code).toContain('@(A[0])');
+      expect(out.code).toContain('@(()=>A)');
+      expect(out.code).toContain('@(A().b)');
+      // The result is the input of the next compiler, so it must be correct code.
+      expect(compile(out.code, 'js').code).toBe(out.code);
+    }
+  );
+
+  test.each(['@(', '@ (', '@\n(', '@\uFEFF(', '@/* a */(', '@// a\n('])(
+    'keeps the parentheses after %j',
+    start => {
+      const { code } = compile(
+        `${start}A[0]) class B { ${start}A[0]) c; ${start}A[0]) [d]() {} }`,
+        'ts'
+      );
+
+      expect(code.match(/@\s*(?:\/\*.*?\*\/\s*|\/\/.*\n\s*)?\(A\[0\]\)/g)).toHaveLength(3);
+      expect(compile(code, 'js').code).toBe(code);
+    }
+  );
+
+  test.each(['@A', '@ class B {}', 'const b = { @A c() {} };'])('refuses %s', source => {
+    expect(() => compile(source, 'ts')).toThrow('Failed to parse file');
+  });
+});

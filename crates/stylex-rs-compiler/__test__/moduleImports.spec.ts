@@ -37,6 +37,11 @@ const SHAPES: Array<[name: string, source: string, expected: string[]]> = [
   ['an inline type', "import { type A, b } from './a'; b();", ['./a']],
   ['duplicates', "import './b'; import './a'; export * from './b'; import('./a');", ['./b', './a']],
   ['unicode', "import './ñ/日本/🎨'; import './\\u0061';", ['./ñ/日本/🎨', './a']],
+  [
+    'decorators',
+    "import { A } from './a'; @A(() => import('./b')) export class B { @A c; d(@A e) {} }",
+    ['./a', './b'],
+  ],
   ['a `require` call', "const a = require('./a'); import('./b');", ['./b']],
   ['Windows line ends and a shebang', "#!/usr/bin/env node\r\nimport './a';\r\n", ['./a']],
 ];

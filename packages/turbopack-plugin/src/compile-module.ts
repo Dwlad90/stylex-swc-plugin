@@ -10,6 +10,7 @@ import { memoizeCompile, recordRules } from './compile-memo';
 import { nearestPackageOf, packageFingerprintOf } from './package-of';
 import { canRead, resolveTokenImports, watchTokenSearch } from './resolve-imports';
 import type { DiskLookups, ResolvedImport } from './resolve-imports';
+import type { RunCounts } from './run-summary';
 import type {
   CarrierSetupLoaderOptions,
   CompileOptions,
@@ -115,14 +116,25 @@ export interface CompiledModule extends StyleXTransformResult {
   readonly tokenFiles: readonly string[];
 }
 
+/** What the compiles of one loader run share, if it compiles many modules. */
+export interface SharedRun {
+  readonly lookups: DiskLookups;
+  readonly counts: RunCounts;
+}
+
 /** What one compile needs. */
 interface CompileRequest {
   readonly loader: Context;
   readonly loaderOptions: CarrierSetupLoaderOptions;
   readonly source: string;
   readonly inputSourceMap?: SourceMap;
-  /** Present if one loader run compiles many modules. */
-  readonly lookups?: DiskLookups;
+  readonly shared?: SharedRun;
+}
+
+function countResult(shared: SharedRun | undefined, name: 'compiles' | 'memoHits'): void {
+  if (shared !== undefined) {
+    shared.counts[name] += 1;
+  }
 }
 
 const compileOnce = (
@@ -145,9 +157,11 @@ async function compileWithoutMemo({
   loaderOptions,
   source,
   inputSourceMap,
-  lookups,
+  shared,
 }: CompileRequest): Promise<CompiledModule> {
   const result = compileOnce(loader, loaderOptions, source, inputSourceMap);
+
+  countResult(shared, 'compiles');
 
   if (loaderOptions.transport === 'graph') {
     recordRules(loaderOptions.stateDir, {
@@ -160,7 +174,7 @@ async function compileWithoutMemo({
     loader,
     compilerOptionsOf(loaderOptions),
     result.imports,
-    lookups
+    shared?.lookups
   );
 
   return { ...result, tokenFiles: filesOf(tokenImports) };
@@ -177,10 +191,11 @@ async function compileWithMemo({
   loaderOptions,
   source,
   inputSourceMap,
-  lookups,
+  shared,
 }: CompileRequest): Promise<CompiledModule> {
   const { resourcePath, sourceMap } = loader;
   const options = compilerOptionsOf(loaderOptions);
+  let outcome: 'compiles' | 'memoHits' = 'memoHits';
   const {
     result: { map, ...result },
     files: tokenFiles,
@@ -191,8 +206,8 @@ async function compileWithMemo({
     // the default of a source map option from NODE_ENV.
     inputs: [source, inputSourceMap, loaderOptions, process.cwd(), process.env.NODE_ENV],
     dependenciesOf: async ({ imports }) => {
-      const tokenImports = await resolveTokenFiles(loader, options, imports, lookups);
-      const packages = lookups?.packages;
+      const tokenImports = await resolveTokenFiles(loader, options, imports, shared?.lookups);
+      const packages = shared?.lookups.packages;
 
       return {
         key: JSON.stringify([
@@ -204,8 +219,15 @@ async function compileWithMemo({
         files: filesOf(tokenImports),
       };
     },
-    compile: () => generateStyleXOutput(resourcePath, source, options, inputSourceMap),
+    compile: () => {
+      outcome = 'compiles';
+
+      return generateStyleXOutput(resourcePath, source, options, inputSourceMap);
+    },
   });
+
+  countResult(shared, outcome);
+
   const isMapWanted = sourceMap !== false || options.sourceMap !== undefined;
 
   return isMapWanted ? { ...result, tokenFiles, map } : { ...result, tokenFiles };
@@ -222,7 +244,7 @@ export async function compileModule(
   loaderOptions: StyleXTurbopackLoaderOptions,
   source: string,
   inputSourceMap?: SourceMap,
-  lookups?: DiskLookups
+  shared?: SharedRun
 ): Promise<CompiledModule> {
   if (loaderOptions.transport === undefined) {
     return { ...compileOnce(loader, loaderOptions, source, inputSourceMap), tokenFiles: [] };
@@ -230,9 +252,9 @@ export async function compileModule(
 
   // Before the compile, which fails if the `package.json` is not correct. The loader must
   // run again after the correction.
-  await watchPackages(loader, [loader.resourcePath], lookups);
+  await watchPackages(loader, [loader.resourcePath], shared?.lookups);
 
-  const request = { loader, loaderOptions, source, inputSourceMap, lookups };
+  const request = { loader, loaderOptions, source, inputSourceMap, shared };
 
   return canBeSaved(loaderOptions) ? compileWithMemo(request) : compileWithoutMemo(request);
 }
@@ -242,7 +264,8 @@ export const compileOtherFile = (
   loader: Omit<Context, 'context' | 'resourcePath'>,
   loaderOptions: CarrierSetupLoaderOptions,
   file: string,
-  source: string
+  source: string,
+  shared?: SharedRun
 ): Promise<CompiledModule> =>
   compileModule(
     {
@@ -258,5 +281,7 @@ export const compileOtherFile = (
       sourceMap: loader.sourceMap,
     },
     loaderOptions,
-    source
+    source,
+    undefined,
+    shared
   );

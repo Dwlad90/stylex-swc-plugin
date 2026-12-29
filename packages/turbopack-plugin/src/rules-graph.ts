@@ -31,11 +31,14 @@ import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
 import {
   cacheResolves,
   canRead,
+  createDiskLookups,
   importResolveOptions,
   resolveImports,
   tokenFilesOf,
 } from './resolve-imports';
-import type { DiskLookups, ImportResolveOptions, ResolvedImport } from './resolve-imports';
+import type { ImportResolveOptions, ResolvedImport } from './resolve-imports';
+import { countSearches, createRunCounts, writeRunSummary } from './run-summary';
+import type { RunCounts } from './run-summary';
 import { saveSheetRecord } from './sheet-record';
 import type { GraphLoaderOptions } from './types';
 import { unlistedPackageWarning } from './unlisted-packages';
@@ -79,7 +82,6 @@ interface VisitedModule {
 /** What all visits of one loader run share. */
 interface Run extends FollowScope, PackageCheck {
   readonly loader: LoaderOfGraph;
-  readonly disk: DiskLookups;
   readonly importLists: ImportLists;
   readonly resolveOptions: ImportResolveOptions;
   /** The version of each file before its read. */
@@ -91,13 +93,13 @@ const IMPORT_WORD = /\b(?:import|from)\b/;
 
 /** Compiles a module for its rules and its imports. */
 async function compile(
-  { loaderOptions, importLists, whenFree, disk }: Run,
+  { loaderOptions, importLists, whenFree, shared }: Run,
   loader: Context,
   source: string
 ): Promise<Compiled> {
   if (shouldProcessSource(source, compilerOptionsOf(loaderOptions))) {
     const result = await whenFree(() =>
-      compileModule(loader, loaderOptions, source, undefined, disk)
+      compileModule(loader, loaderOptions, source, undefined, shared)
     );
 
     // The list is absent if `include` or `exclude` skips the file.
@@ -178,7 +180,7 @@ async function followImports(
     if (isFollowed(loader.resourcePath, { specifier, file }, run)) {
       files.push(
         ...(isTokenImport(specifier, compilerOptions)
-          ? tokenFilesOf(specifier, file, run.disk)
+          ? tokenFilesOf(specifier, file, run.shared.lookups)
           : [file])
       );
       continue;
@@ -322,8 +324,8 @@ async function visitAll(run: Run, roots: readonly string[]): Promise<VisitedGrap
     const present = changed.filter(isFile);
 
     // The edit can also be a new token file, or a new name of a package.
-    run.disk.packages.clear();
-    run.disk.tokenFiles.clear();
+    run.shared.lookups.packages.clear();
+    run.shared.lookups.tokenFiles.clear();
     replacedRules.push(...present.flatMap(file => modules.get(file)?.rules ?? []));
 
     for (const file of changed) {
@@ -357,7 +359,7 @@ function rulesWithOwnKey(
  * same `package.json`, and most modules of one directory import the same packages and token
  * files.
  */
-function withoutRepeats(loader: LoaderOfGraph): LoaderOfGraph {
+function withoutRepeats(loader: LoaderOfGraph, counts: RunCounts): LoaderOfGraph {
   const watched = new Set<string>();
   const missing = new Set<string>();
 
@@ -378,7 +380,7 @@ function withoutRepeats(loader: LoaderOfGraph): LoaderOfGraph {
     emitWarning: warning => {
       loader.emitWarning(warning);
     },
-    getResolve: cacheResolves(loader),
+    getResolve: cacheResolves({ getResolve: countSearches(loader, counts) }),
     mode: loader.mode,
     sourceMap: loader.sourceMap,
   };
@@ -403,13 +405,15 @@ export async function rulesOfGraph(
     );
   }
 
-  const disk: DiskLookups = { packages: new Map(), tokenFiles: new Map() };
+  const startedAt = performance.now();
+  const counts = createRunCounts();
+  const lookups = createDiskLookups();
   const run: Run = {
-    loader: withoutRepeats(loader),
+    loader: withoutRepeats(loader, counts),
     loaderOptions,
     followedPackages: new Set(followedPackages),
-    disk,
-    lookups: disk.packages,
+    shared: { counts, lookups },
+    lookups: lookups.packages,
     importLists: openImportLists(loaderOptions),
     resolveOptions: importResolveOptions(loader.mode, extraConditions),
     versions: new Map(),
@@ -430,6 +434,8 @@ export async function rulesOfGraph(
 
   run.importLists.save();
   saveSheetRecord(loaderOptions.stateDir, files, rulesPerModule.flat());
+
+  writeRunSummary(loaderOptions, counts, { modules: files.length, startedAt });
 
   const warnings = new Set([
     ...unusedGlobs.map(glob => `The extractionRoots glob "${glob}" matches no file.`),

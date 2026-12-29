@@ -100,6 +100,11 @@ export interface DiskLookups {
   readonly tokenFiles: Map<string, string[]>;
 }
 
+export const createDiskLookups = (): DiskLookups => ({
+  packages: new Map(),
+  tokenFiles: new Map(),
+});
+
 /**
  * Keeps each answer of Turbopack, for the time of one loader run. The answer depends only
  * on the options, the directory and the specifier. Turbopack records the first search, so

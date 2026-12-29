@@ -4,7 +4,7 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { compileOtherFile } from '../src/compile-module';
 import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
@@ -734,5 +734,50 @@ describe('the messages of the rules graph', () => {
 
     expect(String(error)).toMatch(/found no route file.* Run Next\.js in the directory of your/);
     expect(String(error)).not.toContain(process.cwd());
+  });
+});
+
+describe('the summary for debugging', () => {
+  const summaries = (log: { mock: { calls: unknown[][] } }): string[] =>
+    log.mock.calls.map(([text]) => String(text).replace(/\d+ ms/, 'N ms'));
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  test('counts the work of each run', async () => {
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const files = {
+      'page.js': styled(1, ['./a', './b']),
+      'a.js': styled(2),
+      'b.js': 'export const b = 1;',
+    };
+
+    vi.stubEnv('STYLEX_DEBUG', '1');
+    await collect(files);
+    await collect({ ...files, 'a.js': styled(3) });
+
+    // One for the root, two for the imports of the page, and five for the runtime of StyleX.
+    expect(summaries(log)).toEqual([
+      expect.stringContaining(
+        '3 modules for the stylesheet (2 compiled, 0 from the cache, 8 searches, N ms)'
+      ),
+      expect.stringContaining(
+        '3 modules for the stylesheet (1 compiled, 1 from the cache, 8 searches, N ms)'
+      ),
+    ]);
+  });
+
+  test('is absent if the user did not ask for it', async () => {
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const files = { 'page.js': styled(1) };
+
+    vi.stubEnv('STYLEX_DEBUG', undefined);
+    await collect(files);
+    expect(log).not.toHaveBeenCalled();
+
+    await collect(files, { options: { rsOptions: { dev: false, debug: true } } });
+    expect(log).toHaveBeenCalledOnce();
   });
 });

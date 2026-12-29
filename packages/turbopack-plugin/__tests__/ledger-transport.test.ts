@@ -14,7 +14,7 @@ import {
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { LoaderContext } from 'webpack';
 
 import carrierLoader from '../src/carrier-loader';
@@ -711,6 +711,28 @@ describe('the stylesheet in dev', () => {
     expect(marksIn((await makeSheet()).css)).toContain(1);
     expect(edits).toBeLessThan(20);
     expect(warnings).toEqual([expect.stringContaining(path.join(projectDir, 'b.js'))]);
+  });
+
+  test('has a summary of its work for debugging', async () => {
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+
+    onTestFinished(() => {
+      log.mockRestore();
+    });
+    await load('a.js', styled(1));
+    await load('b.js', styled(2));
+    editLater('b.js', styled(3));
+    await makeSheet();
+    expect(log).not.toHaveBeenCalled();
+
+    start({ debug: true });
+    await load('a.js', styled(1), { rsOptions: { debug: true } });
+    await makeSheet({ debug: true });
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /1 modules for the stylesheet \(0 compiled, 0 from the cache, \d+ searches, \d+ ms\)/
+      )
+    );
   });
 
   test('has the rules of a module whose damaged entry its loader replaces', async () => {

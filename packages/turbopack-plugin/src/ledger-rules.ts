@@ -9,6 +9,7 @@ import type { StyleXRule } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { compileOtherFile } from './compile-module';
+import type { SharedRun } from './compile-module';
 import {
   MAX_REPEATS,
   changedFilesOf,
@@ -20,9 +21,11 @@ import type { FileVersions } from './file-state';
 import { hashOf } from './generated-files';
 import { MAX_COMPILES, limitConcurrency } from './limit-concurrency';
 import type { WhenFree } from './limit-concurrency';
-import { cacheResolves, canRead } from './resolve-imports';
+import { cacheResolves, canRead, createDiskLookups } from './resolve-imports';
 import { projectDirOf, readEntries, recoverLostLedger } from './rule-ledger';
 import type { LedgerEntry, SavedEntry } from './rule-ledger';
+import { countSearches, createRunCounts, writeRunSummary } from './run-summary';
+import type { RunCounts } from './run-summary';
 import type { LedgerLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
@@ -40,6 +43,7 @@ export type LedgerContext = Pick<
 interface Run {
   readonly loader: LedgerContext;
   readonly loaderOptions: LedgerLoaderOptions;
+  readonly shared: SharedRun;
 }
 
 /** What a module gives to the stylesheet now. */
@@ -98,7 +102,7 @@ async function readWatched(loader: LedgerContext, file: string): Promise<string 
 }
 
 /** Makes a loader context that keeps the answer of each search, for one read of the ledger. */
-const withSharedSearches = (loader: LedgerContext): LedgerContext => ({
+const withSharedSearches = (loader: LedgerContext, counts: RunCounts): LedgerContext => ({
   // The methods of the context of Turbopack need their `this`, so a spread cannot copy them.
   addDependency: file => {
     loader.addDependency(file);
@@ -110,13 +114,13 @@ const withSharedSearches = (loader: LedgerContext): LedgerContext => ({
     loader.emitWarning(warning);
   },
   fs: loader.fs,
-  getResolve: cacheResolves(loader),
+  getResolve: cacheResolves({ getResolve: countSearches(loader, counts) }),
   sourceMap: loader.sourceMap,
 });
 
 /** Compiles a file, or gives `undefined` if it does not exist or has no StyleX. */
 async function compileStyles(
-  { loader, loaderOptions }: Run,
+  { loader, loaderOptions, shared }: Run,
   file: string,
   source: string | undefined
 ): Promise<ModuleStyles | undefined> {
@@ -124,7 +128,13 @@ async function compileStyles(
     return undefined;
   }
 
-  const { metadata, tokenFiles } = await compileOtherFile(loader, loaderOptions, file, source);
+  const { metadata, tokenFiles } = await compileOtherFile(
+    loader,
+    loaderOptions,
+    file,
+    source,
+    shared
+  );
 
   return { rules: metadata.stylex, tokenFiles };
 }
@@ -372,13 +382,19 @@ export async function rulesOfLedger(
   loader: LedgerContext,
   loaderOptions: LedgerLoaderOptions
 ): Promise<Array<readonly StyleXRule[]>> {
+  const startedAt = performance.now();
+  const counts = createRunCounts();
   let changed: string[] = [];
   let rulesByFile: LedgerRules['rulesByFile'] = new Map();
 
   // Turbopack starts to watch the files at the end of the loader, so it does not see a change
   // that comes before that.
   for (let repeat = 0; repeat === 0 || (repeat <= MAX_REPEATS && changed.length > 0); repeat += 1) {
-    const read = await readRules({ loader: withSharedSearches(loader), loaderOptions });
+    const read = await readRules({
+      loader: withSharedSearches(loader, counts),
+      loaderOptions,
+      shared: { counts, lookups: createDiskLookups() },
+    });
 
     ({ rulesByFile } = read);
     changed = changedFilesOf(read.watched);
@@ -387,6 +403,8 @@ export async function rulesOfLedger(
   for (const file of changed) {
     loader.emitWarning(new Error(unstableFileWarning(file)));
   }
+
+  writeRunSummary(loaderOptions, counts, { modules: rulesByFile.size, startedAt });
 
   // In the order of the paths, as in a build. See `rulesOfGraph`.
   return Array.from(rulesByFile.keys())

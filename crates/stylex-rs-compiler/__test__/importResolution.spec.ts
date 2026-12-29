@@ -224,6 +224,37 @@ describe('an alias to a relative path or to a package', () => {
   });
 });
 
+describe('an alias key that is not usual', () => {
+  test.each<{ name: string; aliases: Aliases; importPath?: string; file: string }>([
+    {
+      name: 'two stars at the end',
+      aliases: { '@/**': ['./c/*'] },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'a second star after a suffix',
+      aliases: { '@/*.stylex*': ['./c/*.stylex.js'] },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'a prefix and a suffix that use the same characters',
+      aliases: { '@/*/t.stylex': ['./c/*t.stylex.js'] },
+      file: 'c/t.stylex.js',
+    },
+    {
+      name: 'only a star, with characters of more than one byte',
+      aliases: { '*': ['./c/t.stylex.js'] },
+      importPath: 'é/日本/😀.stylex',
+      file: 'c/t.stylex.js',
+    },
+  ])('has $name', ({ aliases, importPath = '@/t.stylex', file }) => {
+    const { ours, babel: reference } = rulesOf(importPath, { aliases });
+
+    expect(ours).toEqual(reference);
+    expect(ours).toEqual(rulesOfFile(file));
+  });
+});
+
 describe('a package with conditions in its exports', () => {
   const files = ['a.stylex.js', 'b.stylex.js'];
 

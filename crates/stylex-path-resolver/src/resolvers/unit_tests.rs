@@ -70,13 +70,43 @@ fn possible_aliased_paths_wildcard_match() {
   assert_eq!(paths[1], PathBuf::from("./src/components/Button"));
 }
 
-/// The text before the `*` and the text after it must not use the same character.
+/// The text before the `*` and the text after it can use the same characters, as in Babel.
 #[test]
 fn possible_aliased_paths_overlapping_wildcard() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@/*/t.ts".to_string(), vec!["/x/*".to_string()]);
-  let paths = possible_aliased_paths("@/t.ts", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@/t.ts")]);
+  let aliases = Aliases::from_iter([("@/*/t.ts".to_string(), vec!["/x/*y".to_string()])]);
+
+  for (import_path, target) in [
+    ("@/t.ts", "/x/y"),
+    ("@//t.ts", "/x/y"),
+    ("@/a/t.ts", "/x/ay"),
+    ("@/é/t.ts", "/x/éy"),
+  ] {
+    let paths = possible_aliased_paths(import_path, &aliases);
+
+    assert_eq!(
+      paths,
+      vec![PathBuf::from(import_path), PathBuf::from(target)]
+    );
+  }
+}
+
+/// Only the text between the first two stars must agree with the end of the import.
+#[test]
+fn possible_aliased_paths_with_more_than_one_star() {
+  let import_path = "@/t.stylex";
+
+  for (alias, value, target) in [
+    ("@/**", "/x/*", "/x/t.stylex"),
+    ("@/*.stylex*no", "/x/*/*", "/x/t/t"),
+    ("***", "/x/*", "/x/@/t.stylex"),
+  ] {
+    let aliases = Aliases::from_iter([(alias.to_string(), vec![value.to_string()])]);
+
+    assert_eq!(
+      possible_aliased_paths(import_path, &aliases),
+      vec![PathBuf::from(import_path), PathBuf::from(target)]
+    );
+  }
 }
 
 /// Non-matching wildcard alias should return only the original path.

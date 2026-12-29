@@ -756,6 +756,7 @@ fn try_resolve_with_extensions(base_path: &Path) -> Option<PathBuf> {
   None
 }
 
+// JS-parity: `possibleAliasedPaths`.
 pub(crate) fn possible_aliased_paths(import_path_str: &str, aliases: &Aliases) -> Vec<PathBuf> {
   let mut result = vec![PathBuf::from(import_path_str)];
 
@@ -764,11 +765,15 @@ pub(crate) fn possible_aliased_paths(import_path_str: &str, aliases: &Aliases) -
   }
 
   for (alias, values) in aliases.iter() {
-    if let Some((before, after)) = alias.split_once('*') {
-      if let Some(replacement_string) = import_path_str
-        .strip_prefix(before)
-        .and_then(|rest| rest.strip_suffix(after))
-      {
+    if let Some((before, rest)) = alias.split_once('*') {
+      // Babel ignores the text after a second star.
+      let after = rest.split_once('*').map_or(rest, |(after, _)| after);
+
+      if import_path_str.starts_with(before) && import_path_str.ends_with(after) {
+        // The two parts can use the same characters. Nothing is then left for the star.
+        let end = (import_path_str.len() - after.len()).max(before.len());
+        let replacement_string = &import_path_str[before.len()..end];
+
         for value in values {
           result.push(PathBuf::from(value.replace('*', replacement_string)));
         }

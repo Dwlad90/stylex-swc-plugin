@@ -104,6 +104,30 @@ The exception: in a cold build, the median of the `carrier` leg can be at most
 10% above the median of the `postcss` leg. Both legs compile each module there,
 so a clear difference is not expected.
 
+## Results
+
+The median of 5 runs, with 5,000 StyleX modules and Next.js 16.5.3. The README of
+`@stylexswc/nextjs-plugin` links to this table.
+
+| Measure                                 | webpack plugin | PostCSS setup | Carrier setup |
+| --------------------------------------- | -------------- | ------------- | ------------- |
+| Cold build                              | 54.48 s        | 9.45 s        | 9.60 s        |
+| Warm build after one style edit         | 36.48 s        | 3.94 s        | 3.29 s        |
+| First load of a route in dev            | 3.19 s         | 3.80 s        | 1.36 s        |
+| Style edit to the browser               | 679 ms         | 178 ms        | 79 ms         |
+| Style edit, all routes compiled         | not measured   | 192 ms        | 154 ms        |
+| New JavaScript without its CSS          | 74 ms          | 2 ms          | 22 ms         |
+| The same, all routes compiled           | not measured   | 2 ms          | 100 ms        |
+| Dev start                               | 0.99 s         | 0.69 s        | 0.71 s        |
+| Peak memory of dev, all routes compiled | not measured   | 3.71 GiB      | 3.66 GiB      |
+
+The cold builds of the `postcss` and `carrier` legs are equal here, because their
+ranges overlap. On Next.js 16.4.6, a cold build of the `carrier` leg was 6%
+slower than one of the `postcss` leg, at commit `982025dd5`: 12.33 s and 11.67 s.
+
+Measured on 2026-12-24, at commit `510bfe917`, with an Apple M1 Max (10 cores, 64
+GiB), Node.js 24.22.1 and React 19.3.1.
+
 ## A quiet machine
 
 Before each run, the command reads the process table for 5 seconds. It waits

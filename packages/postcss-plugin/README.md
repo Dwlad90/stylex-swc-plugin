@@ -61,7 +61,39 @@ import './stylex.css';
 
 The JS/TS files themselves still need a StyleX transform so the class names
 exist at runtime — pair this plugin with one of the `@stylexswc` bundler
-plugins. For example with Next.js:
+plugins, and give both the same `rsOptions`. For Next.js with Turbopack, follow
+the [PostCSS
+setup](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#postcss-setup)
+of `@stylexswc/nextjs-plugin`.
+
+For Next.js with webpack, two options have a different default in the two
+plugins, and the class names are different if their values differ:
+
+- `dev` comes from Next.js in the bundler plugin. Set it in this plugin.
+- `enableFontSizePxToRem` is on in the bundler plugin, and off in this one. Set
+  the same value in both.
+
+```js
+// postcss.config.js
+const path = require('path');
+
+module.exports = {
+  plugins: {
+    '@stylexswc/postcss-plugin': {
+      rsOptions: {
+        dev: process.env.NODE_ENV === 'development',
+        enableFontSizePxToRem: true,
+        aliases: {
+          '@/*': [path.join(__dirname, '*')],
+        },
+        unstable_moduleResolution: {
+          type: 'commonJS',
+        },
+      },
+    },
+  },
+};
+```
 
 ```js
 // next.config.js
@@ -71,6 +103,7 @@ const rootDir = __dirname;
 
 module.exports = stylexPlugin({
   rsOptions: {
+    enableFontSizePxToRem: true,
     aliases: {
       '@/*': [path.join(rootDir, '*')],
     },
@@ -85,10 +118,14 @@ module.exports = stylexPlugin({
 });
 ```
 
+Next.js 16 uses Turbopack by default, so run `next dev --webpack` and
+`next build --webpack` with this configuration.
+
 > [!WARNING]
-> Every `@stylexswc` bundler plugin accepts an `extractCSS` option.
-> When this PostCSS plugin owns extraction, set `extractCSS: false` on the
-> bundler plugin to avoid generating the StyleX CSS twice.
+> Only one plugin must make the CSS. If this plugin makes it, set
+> `extractCSS: false` on the bundler plugin. `@stylexswc/nextjs-plugin/turbopack`
+> does not have that option: its `cssExtraction` must be `'postcss'`, which is
+> the default.
 
 > [!NOTE]
 > This approach transforms JS/TS files with StyleX code twice: once for the
@@ -238,8 +275,13 @@ plugin is unnecessary.
 
 ### My generated CSS appears twice. What happened?
 
-Both the bundler plugin and this plugin extracted it. Set `extractCSS: false` on
-the bundler plugin so the PostCSS plugin is the only producer.
+Both the bundler plugin and this plugin made it. Keep only one of them:
+
+- To keep this plugin, set `extractCSS: false` on the bundler plugin. With
+  `@stylexswc/nextjs-plugin/turbopack`, remove `cssExtraction: 'carrier'` and the
+  import of its stylesheet instead.
+- To keep the bundler plugin, remove this plugin from your PostCSS config, and
+  the `@stylex;` directive from your CSS.
 
 ### Nothing is injected in place of `@stylex;`. What should I check?
 

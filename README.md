@@ -83,9 +83,7 @@ npm install @stylexjs/stylex
 const stylexPlugin = require('@stylexswc/nextjs-plugin');
 
 module.exports = stylexPlugin({
-  rsOptions: {
-    dev: process.env.NODE_ENV !== 'production',
-  },
+  // StyleX options
 })({
   // Next.js config
 });

@@ -403,6 +403,20 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
     }
   );
 
+  test(`${name}: with loaderOrder "last", StyleX selects a module by the code of the loader before it`, async () => {
+    const project = createProject({
+      'entry.js': entryOf('box'),
+      'box.js': "export const box = () => 'none';",
+      'style-loader.cjs': `module.exports = () => ${JSON.stringify(styledModule('box', "color: 'red'"))};`,
+    });
+    const { css } = await project.build({
+      plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS, loaderOrder: 'last' }),
+      otherRules: [{ test: /box\.js$/, use: [path.join(project.root, 'style-loader.cjs')] }],
+    });
+
+    expect(css).toContain('color:red');
+  });
+
   // A bundler can select the modules itself, and must give the same answer as the loader.
   test(`${name}: compiles each module that can use StyleX`, async () => {
     const selected: Record<string, string> = {

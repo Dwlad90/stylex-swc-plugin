@@ -4,7 +4,11 @@ import { expect, test } from 'vitest';
 
 import { BundlerProject, toCssName } from '../../plugin-shared/test-utils/bundler-project';
 import type { Bundler } from '../../plugin-shared/test-utils/bundler-project';
-import { describeBundler } from '../../plugin-shared/test-utils/bundler-suite';
+import {
+  describeBundler,
+  entryOf,
+  styledModule,
+} from '../../plugin-shared/test-utils/bundler-suite';
 import StyleXPlugin, { STYLEX_CHUNK_NAME } from '../src';
 
 const RSPACK: Bundler<StyleXPlugin> = {
@@ -74,4 +78,40 @@ test('Rspack does not run the loader for a module that cannot use StyleX', async
 
   // The entry has the word `stylex`.
   expect(plugin.runs).toBe(2);
+});
+
+/** Turns on hot updates with only the plugin of Rspack, and not with `devServer.hot`. */
+class HotPlugin extends StyleXPlugin {
+  override apply(compiler: Compiler): void {
+    super.apply(compiler);
+    new rspack.HotModuleReplacementPlugin().apply(compiler);
+  }
+}
+
+// All rules are in one stylesheet. The browser loads it again only if a module that it has
+// changes, so an update must build the import of the rules of each module.
+test('Rspack builds the rules of each module again in a hot update', async () => {
+  const project = new BundlerProject(RSPACK, {
+    'entry.js': entryOf('one', 'two'),
+    'one.js': styledModule('one', "color: 'red'"),
+    'two.js': styledModule('two', "color: 'blue'"),
+  });
+
+  try {
+    await project.watch({ plugin: new HotPlugin() }, async edit => {
+      await edit({}, ({ css }) => css?.includes('color:red') ?? false);
+
+      const builds = await edit(
+        { 'one.js': styledModule('one', "color: 'gold'") },
+        ({ css }) => css?.includes('color:gold') ?? false
+      );
+      const sources = builds
+        .flatMap(build => build.builtModules)
+        .flatMap(id => /stylex-virtual\.css\?from=(\w+)\.js/.exec(id)?.[1] ?? []);
+
+      expect(new Set(sources)).toEqual(new Set(['one', 'two']));
+    });
+  } finally {
+    await project.remove();
+  }
 });

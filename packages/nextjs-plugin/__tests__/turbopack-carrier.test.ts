@@ -1044,6 +1044,16 @@ describe('the generated files of dev', () => {
 });
 
 describe('the check for missing styles', () => {
+  // Next.js sets this variable before it reads the config.
+  beforeEach(() => {
+    vi.stubEnv('TURBOPACK', '1');
+    vi.stubEnv('NEXT_RSPACK', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   const memoOf = (distDir: string): string =>
     path.join(projectDir, distDir, 'cache', 'stylexswc', 'compile');
 
@@ -1158,6 +1168,29 @@ describe('the check for missing styles', () => {
       distDir: path.join(projectDir, '.next'),
     });
   });
+
+  // The state on the disk is then from an older build with Turbopack.
+  test.each<[string, Record<string, string | undefined>]>([
+    ['webpack', { TURBOPACK: undefined }],
+    ['webpack, with an empty variable', { TURBOPACK: '' }],
+    ['Rspack', { NEXT_RSPACK: 'true' }],
+  ])(
+    'the check for missing styles does not run in a build with %s, and the hook of the user runs',
+    async (_name, bundler) => {
+      const userHook = vi.fn<() => Promise<void>>().mockResolvedValue();
+
+      for (const [name, value] of Object.entries(bundler)) {
+        vi.stubEnv(name, value);
+      }
+
+      findMissingStyles.mockClear();
+      await check({}, { compiler: { runAfterProductionCompile: userHook } });
+      await check();
+
+      expect(findMissingStyles).not.toHaveBeenCalled();
+      expect(userHook).toHaveBeenCalledOnce();
+    }
+  );
 
   test('gives the error of the hook of the user', async () => {
     const compiler = { runAfterProductionCompile: () => Promise.reject(new Error('upload')) };

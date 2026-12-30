@@ -9,7 +9,7 @@ import type webpack from 'webpack';
 import { addStyleX } from './css-pipeline';
 import type { StyleXBundler } from './css-pipeline';
 import { loadOptionalPackage } from './optional-package';
-import { isTurbopackEntryUsed, markOwnWebpackFunction } from './used-entries';
+import { isTurbopackEntryUsed, isTurbopackSelected, markOwnWebpackFunction } from './used-entries';
 
 /** Next.js' precompilation add "__esModule: true", but doesn't add an actual default exports */
 const NextMiniCssExtractPlugin: (typeof import('next/dist/build/webpack/plugins/mini-css-extract-plugin'))['default'] =
@@ -62,19 +62,15 @@ const loadWebpack = (): StyleXBundler => {
  * Warns if Turbopack compiles the project. It ignores webpack plugins, so StyleX does not
  * compile, and Next.js does not always tell.
  *
- * Next.js sets `TURBOPACK` before it reads the config, and uses Rspack if `NEXT_RSPACK` is
- * there too. A production server also sets it and compiles nothing, so the warning is only
- * for `next build` and for development. A project with its own Turbopack rules, or with our
- * entry for Turbopack, can compile StyleX there.
+ * A production server also selects Turbopack and compiles nothing, so the warning is only for
+ * `next build` and for development. A project with its own Turbopack rules, or with our entry
+ * for Turbopack, can compile StyleX there.
  */
 const warnAboutTurbopack = ({ turbopack }: NextConfig): void => {
-  // Next.js sets this variable in its own process, so no Turbo task reads it.
-  // oxlint-disable-next-line turbo/no-undeclared-env-vars
-  const isTurbopack = Boolean(process.env.TURBOPACK) && !process.env.NEXT_RSPACK;
   const isCompiling = process.env.NODE_ENV === 'development' || process.argv.includes('build');
   const hasRules = isTurbopackEntryUsed() || Object.keys(turbopack?.rules ?? {}).length > 0;
 
-  if (isTurbopack && isCompiling && !hasRules) {
+  if (isTurbopackSelected() && isCompiling && !hasRules) {
     warnOnce(
       [
         '@stylexswc/nextjs-plugin works with webpack, and Next.js uses Turbopack now.',

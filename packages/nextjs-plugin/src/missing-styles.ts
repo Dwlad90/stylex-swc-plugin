@@ -7,6 +7,7 @@ import type { NextConfig } from 'next/dist/server/config-shared';
 
 import { DEFAULT_CARRIER, PLUGIN_NAME, loadCarrierSetup } from './turbopack-options';
 import type { StyleXTurbopackOptions } from './turbopack-options';
+import { isTurbopackSelected } from './used-entries';
 
 type CompilerConfig = NonNullable<NextConfig['compiler']>;
 
@@ -122,6 +123,9 @@ const checkedHooks = new WeakSet<AfterCompile>();
  * Adds the check to the hook that Next.js runs after the compile. The hook of the user, which
  * can for example upload the output, runs only if the check passes.
  *
+ * Next.js also runs the hook after a build with webpack or Rspack. The check does nothing then,
+ * because the state on the disk is from an older build with Turbopack.
+ *
  * @param stateDir - Where the loaders of the build keep their files.
  */
 export function checkStylesAfterCompile(
@@ -136,9 +140,13 @@ export function checkStylesAfterCompile(
   }
 
   const runAfterProductionCompile: AfterCompile = async metadata => {
-    const missing = loadCarrierSetup().findMissingStyles({ stateDir, outputDir: metadata.distDir });
+    if (isTurbopackSelected()) {
+      reportMissingStyles(
+        loadCarrierSetup().findMissingStyles({ stateDir, outputDir: metadata.distDir }),
+        options
+      );
+    }
 
-    reportMissingStyles(missing, options);
     await userHook?.(metadata);
   };
 

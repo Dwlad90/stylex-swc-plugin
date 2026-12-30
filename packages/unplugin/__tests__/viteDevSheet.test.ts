@@ -67,6 +67,32 @@ function createSheet({ isBundled = false, hasMarker = false, onBundledRefresh = 
   });
 }
 
+/** Holds the first read of a file. All other reads, also those of Vite, get to the disk. */
+function holdFirstRead(name: string) {
+  const start = Promise.withResolvers<true>();
+  const answer = Promise.withResolvers<string>();
+  const readFromDisk = promises.readFile;
+  let isHeld = false;
+  const readFile = vi.spyOn(promises, 'readFile').mockImplementation((file, options) => {
+    if (isHeld || typeof file !== 'string' || path.basename(file) !== name) {
+      return readFromDisk(file, options);
+    }
+
+    isHeld = true;
+    start.resolve(true);
+
+    return answer.promise;
+  });
+
+  return {
+    started: start.promise,
+    finish: answer.resolve,
+    restore: () => {
+      readFile.mockRestore();
+    },
+  };
+}
+
 /** The revision in the report of a stylesheet that is compiled now. */
 function revisionOf(sheet: ReturnType<typeof createSheet>, id: string): number | undefined {
   const module = compiledModuleOf({}, id, undefined);
@@ -190,13 +216,7 @@ describe('the dev stylesheet', () => {
     const send = vi.fn<(paths: string[]) => void>();
     const [oldServer, server] = [await startServer(send, root), await startServer(() => {}, root)];
     const sheet = createSheet({ hasMarker: true });
-    const isReading = Promise.withResolvers<true>();
-    const answer = Promise.withResolvers<string>();
-    const readFile = vi.spyOn(promises, 'readFile').mockImplementationOnce(() => {
-      isReading.resolve(true);
-
-      return answer.promise;
-    });
+    const read = holdFirstRead('global.css');
 
     try {
       await Promise.all(
@@ -204,10 +224,10 @@ describe('the dev stylesheet', () => {
       );
       sheet.configureServer(oldServer);
       sheet.recordRules('a', rulesOf('a'));
-      await isReading.promise;
+      await read.started;
       sheet.recordRules('b', rulesOf('b'));
       sheet.configureServer(server);
-      answer.resolve(placeholder);
+      read.finish(placeholder);
       await settle();
 
       expect(send).not.toHaveBeenCalled();
@@ -222,7 +242,7 @@ describe('the dev stylesheet', () => {
         })
       ).toBeUndefined();
     } finally {
-      readFile.mockRestore();
+      read.restore();
     }
   });
 
@@ -232,29 +252,23 @@ describe('the dev stylesheet', () => {
     const send = vi.fn<(paths: string[]) => void>();
     const server = await startServer(send, root);
     const sheet = createSheet({ hasMarker: true });
-    const isReading = Promise.withResolvers<true>();
-    const answer = Promise.withResolvers<string>();
-    const readFile = vi.spyOn(promises, 'readFile').mockImplementationOnce(() => {
-      isReading.resolve(true);
-
-      return answer.promise;
-    });
+    const read = holdFirstRead('global.css');
 
     try {
       await server.moduleGraph.ensureEntryFromUrl('/global.css');
       sheet.configureServer(server);
       sheet.recordRules('a', rulesOf('a'));
-      await isReading.promise;
+      await read.started;
       sheet.recordRules('b', rulesOf('b'));
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      answer.resolve(placeholder);
+      read.finish(placeholder);
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
       // Longer than the time before the next refresh.
       await settle();
 
       expect(send).toHaveBeenCalledTimes(2);
     } finally {
-      readFile.mockRestore();
+      read.restore();
     }
   });
 

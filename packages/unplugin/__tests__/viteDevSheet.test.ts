@@ -217,6 +217,38 @@ describe('the dev stylesheet', () => {
     }
   });
 
+  // The first refresh waits for the disk, and the second one does not.
+  test('sends no message again when an older refresh ends last', async () => {
+    const root = await writeFixtureRoot('.stylex-dev-sheet-', { 'global.css': placeholder });
+    const send = vi.fn<(paths: string[]) => void>();
+    const server = await startServer(send, root);
+    const sheet = createSheet({ hasMarker: true });
+    const isReading = Promise.withResolvers<true>();
+    const answer = Promise.withResolvers<string>();
+    const readFile = vi.spyOn(promises, 'readFile').mockImplementationOnce(() => {
+      isReading.resolve(true);
+
+      return answer.promise;
+    });
+
+    try {
+      await server.moduleGraph.ensureEntryFromUrl('/global.css');
+      sheet.configureServer(server);
+      sheet.recordRules('a', rulesOf('a'));
+      await isReading.promise;
+      sheet.recordRules('b', rulesOf('b'));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      answer.resolve(placeholder);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      // Longer than the time before the next refresh.
+      await settle();
+
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      readFile.mockRestore();
+    }
+  });
+
   test('refreshes again for rules that come during a refresh', async () => {
     const refresh = vi.fn<() => void>().mockImplementationOnce(() => {
       sheet.recordRules('b', rulesOf('b'));

@@ -480,7 +480,8 @@ export default function createViteDevSheet({
 
       // Only now is the revision genuinely covered. Recording it before the
       // send would call a refresh done that the browser never heard about.
-      refreshedRulesRevision = coveredRevision;
+      // A newer refresh can end before this one, so the number never goes back.
+      refreshedRulesRevision = Math.max(refreshedRulesRevision, coveredRevision);
       cssRefreshFailures = 0;
 
       // Rules that arrived while this refresh was in flight need their own.

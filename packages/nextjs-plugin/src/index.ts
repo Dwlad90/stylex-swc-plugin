@@ -130,6 +130,11 @@ const withStyleX =
       ) {
         if (typeof nextConfig.webpack === 'function') {
           config = nextConfig.webpack(config, ctx);
+
+          // Next.js reports a function that returns nothing.
+          if (!config) {
+            return config;
+          }
         }
 
         const { buildId, dev, isServer } = ctx;

@@ -7,6 +7,7 @@ import type { NextConfig, WebpackConfigContext } from 'next/dist/server/config-s
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type webpack from 'webpack';
 
+import withStyleXWebpack from '../src/index';
 import withStyleX from '../src/rspack';
 import type { StyleXNextRspackPluginOption } from '../src/rspack';
 
@@ -317,4 +318,18 @@ test('the dev server keeps a memory cache when the option stops the persistent o
   const config = configure?.({ cache: { type: 'persistent' } }, context) as webpack.Configuration;
 
   expect(config.cache).toEqual({ type: 'memory' });
+});
+
+// Next.js then stops with its own error.
+test.each([
+  ['webpack', withStyleXWebpack],
+  ['Rspack', withStyleX],
+])('a webpack function that returns nothing gets to Next.js: %s', (_name, withPlugin) => {
+  for (const result of [undefined, null]) {
+    const userFunction = vi.fn().mockReturnValue(result);
+    const { webpack: configure } = withPlugin({})({ webpack: userFunction });
+
+    expect(configure?.({}, createContext(tmpdir()))).toBe(result);
+    expect(userFunction).toHaveBeenCalledOnce();
+  }
 });

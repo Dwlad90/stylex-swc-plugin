@@ -146,13 +146,14 @@ export function namedPackageOf(file: string, lookups?: PackageLookups): Package 
 
 /**
  * Each `package.json` above a file, the nearest one first. A build tool can write one into a
- * directory of a package, also with a name. For a file in `node_modules`, the list ends there.
+ * directory of a package, also with a name. For a file in `node_modules`, the list ends there, so
+ * it does not have the package that holds that `node_modules`.
  */
 export function packagesAbove(file: string, lookups?: PackageLookups): Package[] {
   const found = nearestPackageOf(file, lookups);
   const modules = `${path.sep}node_modules${path.sep}`;
 
-  return found === undefined || found.directory.length < file.lastIndexOf(modules)
+  return found === undefined || found.directory.length <= file.lastIndexOf(modules)
     ? []
     : [found, ...packagesAbove(found.directory, lookups)];
 }

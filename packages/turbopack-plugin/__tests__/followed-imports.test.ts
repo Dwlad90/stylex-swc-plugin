@@ -382,6 +382,31 @@ describe('the imports whose rules are in the stylesheet', () => {
     }
   );
 
+  // The package that holds `node_modules` has no effect on the packages in it.
+  test.each([
+    ['of the project', 'app', 'app/node_modules/ui'],
+    ['of the workspace', '.', 'node_modules/ui'],
+    ['of the store of pnpm', '.', 'node_modules/.pnpm/ui@1.0.0/node_modules/ui'],
+    ['of a different package', 'app/node_modules/other', 'app/node_modules/other/node_modules/ui'],
+  ])(
+    'an import takes one search for a package in the node_modules %s',
+    async (_title, holder, directory) => {
+      writePackage(holder, 'holder', { exports: { node: './n.js', default: './i.js' } });
+      writePackage(directory, 'ui');
+
+      expect(await searchesFor('ui', `${directory}/index.js`)).toBe(1);
+    }
+  );
+
+  test('an import takes one search for a file at any depth of a package in node_modules', async () => {
+    const levels = 'd/'.repeat(200);
+
+    writePackage('app', 'app', { exports: { node: './n.js' } });
+    writePackage('app/node_modules/ui', 'ui');
+
+    expect(await searchesFor('ui/x', `app/node_modules/ui/${levels}x.js`)).toBe(1);
+  });
+
   test('take five searches for an alias to a different package', async () => {
     writePackage('pk', 'pk');
     writePackage('pk/src/button', undefined, { browser: '../../dist/b.js' });

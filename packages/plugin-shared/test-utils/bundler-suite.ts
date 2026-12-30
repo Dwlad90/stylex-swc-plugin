@@ -8,7 +8,7 @@ import { BundlerProject } from './bundler-project';
 import type { BuildResult, Bundler, ProjectPlugin } from './bundler-project';
 
 /** Makes a module with one style, and with a function that uses it. */
-function styledModule(name: string, declaration: string): string {
+export function styledModule(name: string, declaration: string): string {
   return `
     import * as stylex from '@stylexjs/stylex';
 
@@ -18,7 +18,8 @@ function styledModule(name: string, declaration: string): string {
   `;
 }
 
-function entryOf(...names: string[]): string {
+/** Makes an entry with the carrier stylesheet, which uses the function of each module. */
+export function entryOf(...names: string[]): string {
   return [
     "import 'stylex-carrier.css';",
     ...names.map(name => `import { ${name} } from './${name}';`),
@@ -326,6 +327,30 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
 
       expect(cold.builtModules.filter(id => id.endsWith('red.js'))).toHaveLength(1);
       expect(warm.builtModules.filter(id => id.endsWith('red.js'))).toHaveLength(1);
+    });
+
+    // With this option in `rsOptions`, no other option of the loader tells the order.
+    test('compiles again after a change of the loader order', async () => {
+      const project = createProject({
+        'entry.js': entryOf('box'),
+        'box.js': styledModule('box', "color: 'COLOR'"),
+        // The quotes are only in the source, and not in the compiled code.
+        'color-loader.cjs': `module.exports = source => source.replace("'COLOR'", "'red'");`,
+      });
+      const build = (loaderOrder: StyleXPluginOption['loaderOrder']) =>
+        project.build({
+          cacheDirectory: path.join(project.root, 'cache'),
+          concatenateModules: false,
+          plugin: bundler.createPlugin({
+            rsOptions: { ...RS_OPTIONS, injectStylexSideEffects: true },
+            loaderOrder,
+          }),
+          otherRules: [{ test: /box\.js$/, use: [path.join(project.root, 'color-loader.cjs')] }],
+        });
+
+      expect((await build('first')).css).toContain('color:COLOR');
+      expect((await build('last')).css).toContain('color:red');
+      expect((await build('first')).css).toContain('color:COLOR');
     });
 
     test('accepts options that JSON cannot hold', async () => {

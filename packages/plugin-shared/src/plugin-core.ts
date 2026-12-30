@@ -323,14 +323,15 @@ export class StyleXPluginCore {
 
   /**
    * A hash of all that decides the result of the loader for a source file: the options, the
-   * file filters and the versions. A bundler that keeps modules on the disk must not use a
-   * module that has a different hash. Call it after resolveDevOption().
+   * order of the loaders, the file filters and the versions. A bundler that keeps modules on
+   * the disk must not use a module that has a different hash. Call it after resolveDevOption().
    */
   buildLoaderHash(): string {
     const text = writeOptionsAsText({
       packageVersion,
       compilerVersion,
       loaderOption: this.loaderOption,
+      loaderOrder: this.loaderOrder,
       include: this.include,
       exclude: this.exclude,
       stylexPackages: this.stylexPackages,

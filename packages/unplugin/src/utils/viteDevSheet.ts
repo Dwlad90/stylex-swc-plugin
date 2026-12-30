@@ -18,7 +18,7 @@ import type {
 import type { BundledDevCss } from './bundledDevCss';
 import createCompileOrder from './compileOrder';
 import type { CompileOrder } from './compileOrder';
-import { extensionOf, normalizePath } from './filePath';
+import { extensionOf, markerFileOf, normalizePath } from './filePath';
 import type { StyleXRules } from './getStyleXRules';
 import type { NormalizedOptions } from './normalizeOptions';
 import createPageReports from './pageReports';
@@ -69,12 +69,10 @@ async function collectMarkerModules(
 
   if (!placeholder) return cssModules;
 
-  // `mod.file` is the id without its query, so a stylesheet the browser
-  // fetched through `<link>` (registered as `style.css?direct`) is matched
-  // along with one imported from JavaScript. It is `string | null`, so the
-  // guard both filters non-CSS modules and narrows the type for the read.
+  // A stylesheet that the browser gets through `<link>` has its own module, `style.css?direct`,
+  // beside the one that JavaScript imports. The load hook puts the rules into these two only.
   const allCssModules = Array.from(server.moduleGraph.urlToModuleMap.values()).filter(
-    mod => mod.file?.endsWith('.css') ?? false
+    ({ id }) => id !== null && markerFileOf(id) !== null
   );
 
   // Check each CSS module for the placeholder

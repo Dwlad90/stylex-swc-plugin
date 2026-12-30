@@ -128,6 +128,33 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     });
 
+    // Such an import gives the text or the path of the file, which has no rules in it.
+    test.each(['inline', 'raw', 'url'])(
+      'keeps the page when a module imports the marker stylesheet with ?%s',
+      async query => {
+        const hot = await startHotServer(
+          {
+            'main.js': `import './card.js';\nimport './global.css';\nimport text from './global.css?${query}';\nvoid text;\n`,
+            'card.js': styled('red'),
+          },
+          { options }
+        );
+
+        try {
+          await hot.open('/main.js', '/card.js', `/global.css?${query}`);
+          await hot.edit('card.js', styled('blue'));
+          await hot.quiet();
+
+          expect(reloads(hot.sent)).toBe(0);
+          expect(hot.updatedPaths()).toEqual(expect.arrayContaining(['/card.js', '/global.css']));
+          expect(hot.updatedPaths()).not.toContain(`/global.css?${query}`);
+          expect(await hot.css()).toMatch(/color:\s*blue/);
+        } finally {
+          await hot.close();
+        }
+      }
+    );
+
     // Vite compiles the imports of a module that it compiles. Here nothing asked for it.
     test('compiles nothing for a lazy module that is not open', async () => {
       const record = recordCompiles();

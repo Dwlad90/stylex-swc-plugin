@@ -21,7 +21,7 @@ import {
   toBuildPlaceholder,
 } from './utils/cssPlaceholder';
 import type { CssInjectionTarget, FinalizeCss } from './utils/cssPlaceholder';
-import { extensionOf } from './utils/filePath';
+import { extensionOf, markerFileOf } from './utils/filePath';
 import generateHash from './utils/generateHash';
 import getStyleXRules from './utils/getStyleXRules';
 import type { StyleXRules } from './utils/getStyleXRules';
@@ -82,24 +82,6 @@ interface DevCss {
 const { writeFile, mkdir, readFile, readdir, rename } = promises;
 
 const PLUGIN_NAME = 'unplugin-stylex-rs';
-const DIRECT_REQUEST_RE = /(?:\?|&)direct(?:&|$)/;
-const SPECIAL_CSS_QUERY_RE = /(?:\?|&)(?:inline|url|raw)(?:[=&]|$)/;
-
-/**
- * The file of a stylesheet that can have the marker, or `null` for a different module. A
- * stylesheet the browser fetched through `<link>` arrives with the `direct` flag Vite adds
- * alongside any existing cache-busting query. Alternate imports (`inline`, `url`, `raw`) keep
- * their own semantics.
- */
-function markerFileOf(id: string): string | null {
-  const [file = id] = id.split('?', 1);
-  const isStylesheet =
-    file.endsWith('.css') &&
-    !SPECIAL_CSS_QUERY_RE.test(id) &&
-    (file === id || DIRECT_REQUEST_RE.test(id));
-
-  return isStylesheet ? file : null;
-}
 
 /**
  * Whether the host minifies CSS, taken from Vite's `build.cssMinify`. Undefined

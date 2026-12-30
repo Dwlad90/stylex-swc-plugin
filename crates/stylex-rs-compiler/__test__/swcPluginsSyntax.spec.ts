@@ -327,6 +327,19 @@ export const App = () => { console.log(React); return <div {...stylex.props(styl
       expect(code.match(/@/g)?.length).toBeGreaterThanOrEqual(3);
     });
 
+    test('reads a very long decorator, and doubles only the first parenthesis', () => {
+      const text = "'x@ (y'.b, ".repeat(100_000);
+      const [plain, double] = [`@A(${text})`, `@(a[${text}0])`];
+      const { code } = transform('/abs/path/a.ts', `${plain} class B {}\n${double} class C {}`, {
+        ...COMPILER_OPTIONS,
+        swcPlugins: [[removeConsole, {}]],
+      });
+
+      expect(code).toMatch(/@A\('x@ \(y'/);
+      expect(code).toMatch(/@\(a\[/);
+      expect(code.match(/x@ \(y/g)).toHaveLength(200_000);
+    });
+
     test('keeps the text of the user in the source map', () => {
       const decorated = '@(a[0]) class B {}\nconst c = 1;\n';
       const { map } = transform('/abs/path/a.ts', decorated, {

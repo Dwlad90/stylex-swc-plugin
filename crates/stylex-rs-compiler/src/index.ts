@@ -233,6 +233,9 @@ const PRE_PASS_TARGET = 'es2022';
 /** Finds an `@` before a parenthesis, or before a comment that can hide one. */
 const POSSIBLE_PARENTHESIS = /@\s*[(/]/;
 
+/** The same at the start of a decorator only, so a long decorator is not read to its end. */
+const STARTS_WITH_PARENTHESIS = new RegExp(`^${POSSIBLE_PARENTHESIS.source}`);
+
 /** Lists the start and the end of each decorator, in bytes from the start of the module. */
 function decoratorSpans(
   { parseSync }: typeof import('@swc/core'),
@@ -295,7 +298,7 @@ function doubleDecoratorParentheses(
 
   const bytes = Buffer.from(code);
   const added = decoratorSpans(swc, code, parser)
-    .filter(([start, end]) => bytes.toString('utf8', start, end).search(POSSIBLE_PARENTHESIS) === 0)
+    .filter(([start, end]) => STARTS_WITH_PARENTHESIS.test(bytes.toString('utf8', start, end)))
     .flatMap(([start, end]): [position: number, parenthesis: string][] => [
       [start + 1, '('],
       [end, ')'],

@@ -1,16 +1,13 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -18,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { compiledRulesWithout } from '../src/compile-memo';
 import { hashOf } from '../src/generated-files';
 import type { SourceMap, StyleXTurbopackLoaderOptions } from '../src/types';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 const SOURCE = [
   "import * as stylex from '@stylexjs/stylex';",
@@ -30,7 +28,7 @@ let compileModule: (typeof import('../src/compile-module.js'))['compileModule'];
 
 beforeEach(async () => {
   ({ compileModule } = await import('../src/compile-module.js'));
-  projectDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-compile-')));
+  projectDir = makeTemporaryDirectory('compile');
   mkdirSync(path.join(projectDir, 'src'));
   writeFileSync(path.join(projectDir, 'package.json'), '{ "name": "first" }');
   writeFileSync(path.join(projectDir, 'src', 'tokens.stylex.js'), '');
@@ -39,10 +37,10 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  rmSync(projectDir, { recursive: true, force: true });
 });
 
 interface Run {
+  source?: string;
   sourceMap?: boolean;
   rsOptions?: StyleXTurbopackLoaderOptions['rsOptions'];
   /** The file that the resolver gives for each specifier. */
@@ -55,6 +53,7 @@ interface Run {
 
 /** Starts a compile of the source with a stand-in for the loader context of Turbopack. */
 const start = ({
+  source = SOURCE,
   sourceMap = false,
   rsOptions = {},
   tokens = 'tokens.stylex.js',
@@ -65,6 +64,7 @@ const start = ({
 }: Run = {}) => {
   const directory = path.join(projectDir, 'src');
   const addDependency = vi.fn<(file: string) => void>();
+  const addMissingDependency = vi.fn<(file: string) => void>();
   const getResolve = vi.fn(
     (_options?: object) => (_from: string, specifier: string) =>
       specifier === './package.json' && !isPackageReadable
@@ -77,6 +77,7 @@ const start = ({
     sourceMap,
     getResolve,
     addDependency,
+    addMissingDependency,
   };
 
   const options: StyleXTurbopackLoaderOptions = {
@@ -90,9 +91,10 @@ const start = ({
   };
 
   return {
-    compiled: compileModule(context, options, SOURCE, inputSourceMap),
+    compiled: compileModule(context, options, source, inputSourceMap),
     getResolve,
     addDependency,
+    addMissingDependency,
     options,
   };
 };
@@ -121,6 +123,49 @@ describe('a module that is compiled for a build', () => {
     );
   });
 
+  // Turbopack finds the TypeScript file, and does not know that the compiler takes the other one.
+  // The import has no extension, so the compiler tries the files in this order.
+  describe('with a token file for which the compiler searches', () => {
+    const inSource = (...names: string[]): string[] =>
+      names.map(name => path.join(projectDir, 'src', name));
+
+    test.each<[string, Run]>([
+      ['with the compile memo', {}],
+      ['without it', { rsOptions: { propertyValidationMode: 'warn' } }],
+    ])('watches the path of a file that would come first, %s', async (_name, options) => {
+      rmSync(path.join(projectDir, 'src', 'tokens.stylex.js'));
+      writeFileSync(path.join(projectDir, 'src', 'tokens.stylex.tsx'), '');
+
+      const { compiled, addMissingDependency, addDependency } = start({
+        ...options,
+        tokens: 'tokens.stylex.tsx',
+      });
+
+      expect((await compiled).tokenFiles).toEqual(inSource('tokens.stylex.tsx'));
+      expect(new Set(addMissingDependency.mock.calls.flat())).toEqual(
+        new Set(inSource('tokens.stylex.js', 'tokens.stylex.ts'))
+      );
+      // An edit of the token file itself does not compile this module again.
+      expect(new Set(addDependency.mock.calls.flat())).toEqual(
+        new Set([path.join(projectDir, 'package.json')])
+      );
+    });
+
+    test('watches a second file that comes first', async () => {
+      writeFileSync(path.join(projectDir, 'src', 'tokens.stylex.ts'), '');
+
+      const { compiled, addMissingDependency, addDependency } = start({
+        tokens: 'tokens.stylex.ts',
+      });
+
+      expect((await compiled).tokenFiles).toEqual(inSource('tokens.stylex.ts', 'tokens.stylex.js'));
+      expect(addMissingDependency).not.toHaveBeenCalled();
+      expect(addDependency.mock.calls.flat()).toEqual(
+        expect.arrayContaining(inSource('tokens.stylex.js'))
+      );
+    });
+  });
+
   // Each search is a message to Turbopack, so one after the other costs time.
   test('searches for all manifests of the token packages at the same time', async () => {
     const packages = ['one', 'two', 'three'].map(name =>
@@ -142,6 +187,7 @@ describe('a module that is compiled for a build', () => {
         resourcePath: path.join(projectDir, 'src', 'button.js'),
         sourceMap: false,
         addDependency: () => undefined,
+        addMissingDependency: () => undefined,
         getResolve: () => (directory: string, specifier: string) =>
           specifier === './package.json' && packages.includes(directory)
             ? new Promise<string>(resolve => {
@@ -164,6 +210,31 @@ describe('a module that is compiled for a build', () => {
       answer();
     });
     await expect(compiled).resolves.toHaveProperty('tokenFiles.length', packages.length);
+  });
+
+  // The compiler knows a token file only by the end of the specifier.
+  test.each<[string, string, Run['rsOptions'], boolean]>([
+    ['the usual extension', './t.stylex', {}, true],
+    ['the extension of a file that is compiled', './t.transformed', {}, true],
+    ['an extension that the config does not name', './t.theme', {}, false],
+    [
+      'the extension of the config',
+      './t.theme',
+      { unstable_moduleResolution: { type: 'commonJS', themeFileExtension: '.theme' } },
+      true,
+    ],
+  ])('gives the token file of an import with %s', async (_name, specifier, rsOptions, isToken) => {
+    const tokens = `${path.basename(specifier)}.js`;
+
+    writeFileSync(path.join(projectDir, 'src', tokens), '');
+
+    const { tokenFiles } = await run({
+      source: SOURCE.replace('./tokens.stylex', specifier).replace('tokens.ink', "'red'"),
+      rsOptions,
+      tokens,
+    });
+
+    expect(tokenFiles).toEqual(isToken ? [path.join(projectDir, 'src', tokens)] : []);
   });
 
   test('gives the source map only to a context that asks for it', async () => {
@@ -220,9 +291,11 @@ describe('a module that is compiled for a build', () => {
     markSavedResult();
 
     expect((await run(change)).code).not.toBe('saved');
-    expect(
-      readdirSync(path.join(projectDir, '.next', 'cache', 'stylexswc', 'compile'))
-    ).toHaveLength(1);
+
+    const names = readdirSync(path.join(projectDir, '.next', 'cache', 'stylexswc', 'compile'));
+
+    // The check for missing styles reads the old rules from a different file.
+    expect(names.filter(name => !name.startsWith('replaced-'))).toHaveLength(1);
   });
 
   // The compiler reads the globs of `include` and `exclude` from this directory.
@@ -252,7 +325,7 @@ describe('a module that is compiled for a build', () => {
     const first = await run({ rsOptions });
 
     // The check for missing styles needs the rules, so the module has an entry.
-    expect(compiledRulesWithout(path.join(projectDir, '.next'), [])).toEqual([
+    expect(compiledRulesWithout(path.join(projectDir, '.next'))).toEqual([
       { file: path.join(projectDir, 'src', 'button.js'), rules: first.metadata.stylex },
     ]);
 

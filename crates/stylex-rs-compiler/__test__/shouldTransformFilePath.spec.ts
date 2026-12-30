@@ -11,7 +11,7 @@
 
 import * as path from 'path';
 
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { shouldTransformFile } from '../dist/index';
 
@@ -46,6 +46,44 @@ const rows = (cases: Case[]) =>
   test.each(cases)('$title', row => {
     expect(run(row)).toBe(row.expected);
   });
+
+// A bundler asks for each module of the project, and most projects have no pattern.
+describe('the path from the working directory', () => {
+  test.each<{ title: string; include?: PatternList; exclude?: PatternList; isRead: boolean }>([
+    { title: 'shouldTransformFile reads no directory with no patterns', isRead: false },
+    {
+      title: 'shouldTransformFile reads no directory with null patterns',
+      include: null,
+      exclude: null,
+      isRead: false,
+    },
+    {
+      title: 'shouldTransformFile reads no directory with empty patterns',
+      include: [],
+      exclude: [],
+      isRead: false,
+    },
+    {
+      title: 'shouldTransformFile reads the directory with only include',
+      include: ['**/*.ts'],
+      isRead: true,
+    },
+    {
+      title: 'shouldTransformFile reads the directory with only exclude',
+      exclude: ['**/*.js'],
+      isRead: true,
+    },
+  ])('$title', ({ include, exclude, isRead }) => {
+    const readDirectory = vi.spyOn(process, 'cwd');
+
+    try {
+      expect(shouldTransformFile('src/a.ts', include, exclude)).toBe(true);
+      expect(readDirectory.mock.calls.length > 0).toBe(isRead);
+    } finally {
+      readDirectory.mockRestore();
+    }
+  });
+});
 
 describe('no patterns', () => {
   rows([

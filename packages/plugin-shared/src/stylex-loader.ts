@@ -1,5 +1,6 @@
 import path from 'path';
 
+import type { StyleXRule } from '@stylexswc/rs-compiler';
 import type { LoaderContext } from 'webpack';
 
 import { EMPTY_ON_PURPOSE_REGEXP, generateStyleXOutput } from './compile';
@@ -14,6 +15,47 @@ import { writeConstantAsText } from './rules-json';
 import { runLoader } from './run-loader';
 import type { InputCode, LoaderOutput, SourceMap, StyleXLoaderOptions } from './types';
 import { stringifyRequest } from './utils';
+
+/**
+ * webpack rule transport. webpack keeps `buildInfo` with the module in its disk cache, so
+ * the plugin gets the rules of a module that is not compiled again.
+ *
+ * Rspack does not use it: before 1.4.0 it does not keep it, and no version keeps an
+ * `Infinity` in it. There, the query of the dummy import has the rules.
+ */
+function saveRulesOnModule(
+  loader: LoaderContext<StyleXLoaderOptions>,
+  stylexRules: StyleXRule[]
+): void {
+  if (loader._compiler && 'rspack' in loader._compiler) {
+    return;
+  }
+
+  const buildInfo = (loader._module as { buildInfo?: Record<string, unknown> } | undefined)
+    ?.buildInfo;
+
+  if (buildInfo) {
+    buildInfo[BUILD_INFO_STYLEX_KEY] = { resourcePath: loader.resourcePath, stylexRules };
+  }
+}
+
+/**
+ * The import of the virtual stylesheet with the rules of the module in its query. It brings
+ * the module into the StyleX chunk, starts a hot update, and gives the rules to Rspack.
+ */
+function dummyImportOf(
+  loader: LoaderContext<StyleXLoaderOptions>,
+  stylexRules: StyleXRule[]
+): string {
+  const query = new URLSearchParams({
+    // Relative to the root, so the identifiers and the chunk hashes are the same on each
+    // machine.
+    from: path.relative(loader.rootContext, loader.resourcePath),
+    stylex: JSON.stringify(stylexRules, writeConstantAsText),
+  });
+
+  return `import ${stringifyRequest(loader, `${VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATH}?${query.toString()}`)};`;
+}
 
 function transform(
   loader: LoaderContext<StyleXLoaderOptions>,
@@ -83,37 +125,9 @@ function transform(
 
   logger?.debug(`Read stylex styles from ${loader.resourcePath}:`, metadata.stylex);
 
-  // webpack rule transport: buildInfo is persisted in webpack's filesystem
-  // cache alongside the module, so the plugin can re-collect rules on cached
-  // rebuilds. The Rspack plugin does not read it, because Rspack before 1.4.0
-  // does not persist it and no version keeps an `Infinity` in it. There, the
-  // identifier query below is the transport.
-  const buildInfo = (loader._module as { buildInfo?: Record<string, unknown> } | undefined)
-    ?.buildInfo;
+  saveRulesOnModule(loader, metadata.stylex);
 
-  if (buildInfo) {
-    buildInfo[BUILD_INFO_STYLEX_KEY] = {
-      resourcePath: loader.resourcePath,
-      stylexRules: metadata.stylex,
-    };
-  }
-
-  // Relative to the compiler context so module identifiers (and therefore
-  // chunk hashes) stay machine-independent across CI runners.
-  const from = path.relative(loader.rootContext, loader.resourcePath);
-
-  const urlParams = new URLSearchParams({
-    from,
-    stylex: JSON.stringify(metadata.stylex, writeConstantAsText),
-  });
-
-  // Dummy virtual import picked up by the virtual css loader: routes the
-  // rules into the stylex chunk and invalidates HMR in development.
-  const virtualCssRequest = stringifyRequest(
-    loader,
-    `${VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATH}?${urlParams.toString()}`
-  );
-  const postfix = `\nimport ${virtualCssRequest};\n${LOADER_TRANSFORMED_FLAG}`;
+  const postfix = `\n${dummyImportOf(loader, metadata.stylex)}\n${LOADER_TRANSFORMED_FLAG}`;
 
   return [code + postfix, parsedMap];
 }

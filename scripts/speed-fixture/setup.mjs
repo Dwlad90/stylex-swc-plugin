@@ -19,7 +19,7 @@ export const canCompileAllRoutes = leg => leg !== 'webpack';
 /** The output directory of a leg. The legs thus share no cache. */
 export const distDirOf = leg => `.next-${leg}`;
 
-/** The directory in which the carrier setup keeps its generated modules. */
+/** The directory of the files that the carrier setup generates and Turbopack watches. */
 export const GENERATED_DIR = '.stylexswc';
 
 /** What `next build` and `next dev` need to run one leg. */

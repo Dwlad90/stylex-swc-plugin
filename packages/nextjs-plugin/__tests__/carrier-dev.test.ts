@@ -1,6 +1,7 @@
 /** The carrier setup in `next dev`. These tests load each page again, so they do not test HMR. */
 
 import {
+  cpSync,
   existsSync,
   globSync,
   mkdirSync,
@@ -10,13 +11,14 @@ import {
   statSync,
 } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 
 import { describe, expect, test } from 'vitest';
 
 import type { Settings } from './__fixtures__/carrier/next.config';
 import { assertBuilt, developProject, withDevProject, writeFiles } from './build-project';
 import type { DevServer, ProjectFiles } from './build-project';
-import { BASE, PAGES_APP, emittedCss, marksIn, styled } from './carrier-project';
+import { BASE, LAYOUT, PAGES_APP, emittedCss, marksIn, styled } from './carrier-project';
 import { LOG_ENVIRONMENT, compilerRuns, logFileOf, takeLogOf, threadsOf } from './compile-log';
 import { DEV_TEST_TIMEOUT, cssOf, pageOf, waitFor, waitForMarks } from './served-styles';
 
@@ -257,6 +259,40 @@ describe.concurrent('the carrier setup in next dev', () => {
     DEV_TEST_TIMEOUT
   );
 
+  test(
+    'gives one warning if no module imports the stylesheet, and none after the correction',
+    async () => {
+      const files: ProjectFiles = {
+        ...APP,
+        'app/layout.js': LAYOUT.replace("import './carrier.css';", ''),
+      };
+
+      await withDevProject('carrier', files, async (projectDir, develop) => {
+        const warning =
+          /No compiled page has the StyleX stylesheet.*carrier\.css in your root layout/g;
+
+        await develop(async server => {
+          await pageOf(server);
+          await waitFor('warning', () => {
+            expect(server.warningsOf()).toMatch(warning);
+          });
+
+          writeFiles(projectDir, { 'app/layout.js': LAYOUT });
+          await waitForMarks(server, [1, 2, 3]);
+          expect(server.warningsOf().match(warning)).toHaveLength(1);
+        });
+
+        // More than the time of two checks.
+        await develop(async server => {
+          await waitForMarks(server, [1, 2, 3]);
+          await wait(25_000);
+          expect(server.warningsOf()).not.toMatch(warning);
+        });
+      });
+    },
+    DEV_TEST_TIMEOUT
+  );
+
   // A build also deletes its own state here, and this must not be the state of dev.
   test(
     'keeps all styles when a build runs in the same project',
@@ -381,11 +417,8 @@ describe.concurrent('the carrier setup in next dev', () => {
           const remove = (directory: string): void => {
             rmSync(directory, { recursive: true, maxRetries: 5 });
           };
-          // The loader also compiles a file of Next.js that has the text `sx`.
-          const takeRuns = (): Record<string, number> =>
-            compilerRuns(
-              takeLogOf(projectDir).filter(({ compiled }) => compiled?.startsWith(projectDir))
-            );
+          // Next.js has a large file with the text `sx`, which must not get to the compiler.
+          const takeRuns = (): Record<string, number> => compilerRuns(takeLogOf(projectDir));
 
           await develop(async server => {
             await waitForMarks(server, [1, 2, 3]);
@@ -422,6 +455,42 @@ describe.concurrent('the carrier setup in next dev', () => {
             // which the modules with no edit must stay.
             writeFiles(projectDir, { 'modules/client.js': styled(20, [], "'use client';") });
             await waitForMarks(server, [1, 3, 4, 20]);
+          });
+        },
+        CACHE_ENVIRONMENT
+      );
+    },
+    DEV_TEST_TIMEOUT
+  );
+
+  // The copy of the cache is what stays if the second server stops before Turbopack saves it.
+  test(
+    'gives the styles of a restored text when the cache of Turbopack is older than the ledger',
+    async () => {
+      const shared = (mark: number): ProjectFiles => ({ 'modules/shared.js': styled(mark) });
+
+      await withDevProject(
+        'carrier',
+        { ...BASE, ...shared(2), 'app/page.js': styled(1, ['../modules/shared']) },
+        async (projectDir, develop) => {
+          const cache = path.join(projectDir, '.next', 'dev', 'cache', 'turbopack');
+          const copy = path.join(projectDir, 'old-cache');
+
+          await develop(async server => {
+            await waitForMarks(server, [1, 2]);
+            await waitForDiskCache(server);
+          });
+          cpSync(cache, copy, { recursive: true });
+
+          writeFiles(projectDir, shared(20));
+          await develop(server => waitForMarks(server, [1, 20]));
+
+          rmSync(cache, { recursive: true, maxRetries: 5 });
+          renameSync(copy, cache);
+          writeFiles(projectDir, shared(2));
+          await develop(async server => {
+            await waitForMarks(server, [1, 2]);
+            expect(await cssOf(server)).toContain('.own-content');
           });
         },
         CACHE_ENVIRONMENT

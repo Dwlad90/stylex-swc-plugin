@@ -25,6 +25,7 @@ import {
   MAX_MODULES,
   MIN_MODULES,
   createApplication,
+  editLogic,
   editMarkerOf,
   editModule,
   missingMarkers,
@@ -93,6 +94,42 @@ void describe('createApplication', () => {
     });
   }
 
+  for (const [modules, tokenFiles] of [
+    [500, 2],
+    [500, 3],
+    [500, 100],
+    [5_000, 500],
+    [2_022, 1_000],
+  ]) {
+    void it(`has ${tokenFiles} token files in ${modules} modules, and uses each one`, () => {
+      const { files, routes } = createApplication({ modules, seed: 1, tokenFiles });
+      const isTokenFile = file => file.endsWith('.stylex.ts');
+      const used = new Set(
+        Object.keys(files)
+          .filter(file => file.endsWith('.tsx'))
+          .flatMap(file => importsOf(files, file).filter(isTokenFile))
+      );
+
+      assert.equal(stylexModules(files).length, modules);
+      assert.equal(used.size, tokenFiles);
+      assert.deepEqual(used, new Set(Object.keys(files).filter(isTokenFile)));
+      assert.equal(routes.flatMap(route => route.markers).length, modules - 1 - tokenFiles);
+    });
+  }
+
+  void it('refuses more token files than components', () => {
+    for (const [modules, tokenFiles] of [
+      [MIN_MODULES, 9],
+      [500, 500],
+      [1_000, 502],
+    ]) {
+      assert.throws(
+        () => createApplication({ modules, seed: 1, tokenFiles }),
+        new RegExp(`${modules} modules are not enough for ${tokenFiles} token files`)
+      );
+    }
+  });
+
   for (const modules of [MIN_MODULES - 1, MAX_MODULES + 1, 0, -5, 10.5, Number.NaN, Infinity]) {
     void it(`refuses ${modules} modules`, () => {
       assert.throws(() => createApplication({ modules, seed: 1 }), /number of modules must be/);
@@ -144,7 +181,11 @@ void describe('createApplication', () => {
   });
 
   void it('gives source text that parses', async () => {
-    const { files } = createApplication({ modules: MIN_MODULES + 200, seed: 11 });
+    const { files } = createApplication({
+      modules: MIN_MODULES + 200,
+      seed: 11,
+      tokenFiles: 20,
+    });
     const sources = Object.entries(files).filter(([file]) => /\.tsx?$/.test(file));
 
     for (const [file, text] of sources) {
@@ -180,6 +221,26 @@ void describe('editModule', () => {
   });
 });
 
+void describe('editLogic', () => {
+  void it('changes the code of the edited component, and no style', () => {
+    const { files, edited } = createApplication({ modules: 500, seed: 1 });
+    const text = files[edited.file];
+    const next = editLogic(text, 12);
+    const stylesOf = source =>
+      source.slice(source.indexOf('stylex.create('), source.indexOf('});'));
+
+    assert.ok(next.includes('data-logic="12"'));
+    assert.equal(stylesOf(next), stylesOf(text));
+    assert.equal(editLogic(next, 0), text);
+    // Only the component of the edits has the attribute.
+    assert.equal(Object.values(files).filter(source => source.includes('data-logic')).length, 1);
+  });
+
+  void it('refuses a text with no attribute for it', () => {
+    assert.throws(() => editLogic('<div />', 1), /data-logic/);
+  });
+});
+
 void describe('parseCommand', () => {
   void it('generates 5,000 modules from a fixed seed by default', () => {
     assert.deepEqual(parse('generate --out /tmp/app'), {
@@ -187,6 +248,7 @@ void describe('parseCommand', () => {
       out: '/tmp/app',
       modules: 5_000,
       seed: 1,
+      tokenFiles: 2,
     });
   });
 
@@ -198,6 +260,7 @@ void describe('parseCommand', () => {
       runs: 5,
       modules: 5_000,
       seed: 1,
+      tokenFiles: 2,
       output: undefined,
       keep: false,
       allowLoad: false,
@@ -231,6 +294,8 @@ void describe('parseCommand', () => {
     ['generate --out /tmp/app --seed 1.5', /--seed must be an integer/],
     // The generator has 32 bits of state, so a larger seed is the same as a smaller one.
     ['generate --out /tmp/app --seed 4294967296', /--seed must be an integer from 0 to 4294967295/],
+    ['generate --out /tmp/app --token-files 1', /--token-files must be an integer from 2 to 1000/],
+    ['measure --next 16 --token-files 1001', /--token-files must be an integer from 2 to 1000/],
     ['generate --out /tmp/app --runs 2', /Unknown option '--runs'/],
   ]) {
     void it(`refuses "${text}"`, () => {

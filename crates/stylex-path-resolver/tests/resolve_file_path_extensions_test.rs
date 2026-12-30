@@ -1,18 +1,14 @@
 //! `resolve_file_path` when more than one file can be the target of an import: an
 //! import that names a different code extension than the file on the disk, an import
 //! with no code extension, and an import that matches more than one alias.
-//!
-//! This is an integration test because the unit-test build of `resolve_path`
-//! panics for an absent file, and the real build does not.
 
 use std::{
   fs,
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::atomic::{AtomicUsize, Ordering},
 };
 
-use rustc_hash::FxHashMap;
-use stylex_path_resolver::{package_json::PackageJsonExtended, resolvers::resolve_file_path};
+use stylex_path_resolver::resolvers::resolve_file_path;
 
 fn temp_dir() -> PathBuf {
   static COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -25,6 +21,20 @@ fn temp_dir() -> PathBuf {
   let directory = std::env::temp_dir().join(name);
   fs::create_dir_all(&directory).unwrap();
   directory
+}
+
+/// The real path of a directory, without the prefix that Windows adds. A temporary directory can
+/// have a link or a short Windows name in its path.
+fn real_directory(directory: &Path) -> PathBuf {
+  let real_path = directory.canonicalize().unwrap();
+
+  match real_path
+    .to_str()
+    .and_then(|path| path.strip_prefix(r"\\?\"))
+  {
+    Some(path) => PathBuf::from(path),
+    None => real_path,
+  }
 }
 
 /// Writes `files` into a new project, and gives the path in the project of the file that
@@ -70,13 +80,10 @@ fn resolve_in_project(
     root.to_str().unwrap(),
     &aliases,
     Some(root.to_str().unwrap()),
-    &mut FxHashMap::<String, PackageJsonExtended>::default(),
   )
   .map(|path| {
-    // The module resolver gives the real path of a file.
     path
-      .strip_prefix(&root)
-      .or_else(|_| path.strip_prefix(root.canonicalize().unwrap()))
+      .strip_prefix(real_directory(&root))
       .unwrap()
       .to_string_lossy()
       .replace('\\', "/")
@@ -402,6 +409,23 @@ fn tries_all_aliases_before_a_markdown_file() {
   }
 }
 
+/// An import can start at the root of the project. An alias goes before it, also an alias to a
+/// Markdown file.
+#[test]
+fn tries_an_alias_before_a_path_from_the_root() {
+  let aliases: [(&str, &[&str]); 1] = [("/*", &["a/*"])];
+
+  for (files, expected) in [
+    (&["a/t.stylex.md", "t.stylex.js"][..], Some("a/t.stylex.md")),
+    (&["b/t.stylex.md", "t.stylex.js"], Some("t.stylex.js")),
+    (&["b/t.stylex.js"], None),
+  ] {
+    let resolved = resolve_in_project(files, "/t.stylex", &aliases);
+
+    assert_eq!(resolved.ok().as_deref(), expected, "{files:?}");
+  }
+}
+
 /// Babel looks for the package first. Here the alias of the user wins, as in a bundler.
 #[test]
 fn tries_an_alias_before_a_package() {
@@ -431,9 +455,108 @@ fn tries_a_path_from_the_root_before_the_aliases() {
       .into_iter()
       .collect(),
     None,
-    &mut FxHashMap::<String, PackageJsonExtended>::default(),
   );
 
   fs::remove_dir_all(&directory).unwrap();
   assert_eq!(resolved.unwrap(), file);
+}
+
+/// A folder can have the name of a token file.
+#[test]
+fn takes_only_a_file() {
+  for import_path in ["./t.stylex", "./t.stylex.js", "@/t.stylex", "/t.stylex"] {
+    assert_eq!(
+      resolve_in_project(
+        &["t.stylex/index.js", "t.stylex.js/index.js", "t.stylex.ts"],
+        import_path,
+        &[("@/*", &["/ROOT/*"])]
+      )
+      .unwrap(),
+      "t.stylex.ts",
+      "{import_path}"
+    );
+  }
+}
+
+/// A package manager can link a token file, and a bundler loads its real path. The module
+/// that declares the variables and the module that uses them must agree.
+#[cfg(unix)]
+#[test]
+fn gives_the_real_path_of_a_linked_file() {
+  let directory = temp_dir().canonicalize().unwrap();
+  let file = directory.join("real/t.stylex.ts");
+  fs::create_dir_all(directory.join("real")).unwrap();
+  fs::write(&file, "").unwrap();
+  std::os::unix::fs::symlink(&file, directory.join("link.stylex.ts")).unwrap();
+  std::os::unix::fs::symlink(directory.join("real"), directory.join("folder")).unwrap();
+  std::os::unix::fs::symlink("absent.ts", directory.join("broken.stylex.ts")).unwrap();
+
+  // Babel gives the path of the link for the three aliases, so its two names do not agree.
+  let aliases = [
+    ("@absolute/*", directory.join("*").to_str().unwrap()),
+    ("@root/*", "/ROOT/*"),
+    ("@relative/*", "./*"),
+  ]
+  .map(|(alias, target)| (alias.to_string(), vec![target.to_string()]))
+  .into_iter()
+  .collect();
+  let resolve = |import_path: &str| {
+    resolve_file_path(
+      import_path,
+      directory.join("page.js").to_str().unwrap(),
+      directory.to_str().unwrap(),
+      &aliases,
+      directory.to_str(),
+    )
+  };
+  let resolved = [
+    "./link.stylex",
+    "./link.stylex.js",
+    "./folder/t.stylex",
+    "./folder/../real/t.stylex",
+    "@absolute/link.stylex",
+    "@absolute/link.stylex.js",
+    "@absolute/folder/t.stylex",
+    "@root/link.stylex",
+    "@root/folder/t.stylex",
+    "@relative/link.stylex",
+    "@relative/folder/t.stylex",
+    "/folder/t.stylex",
+    directory.join("folder/t.stylex").to_str().unwrap(),
+  ]
+  .map(|import_path| (import_path.to_string(), resolve(import_path).ok()));
+  let broken = ["./", "@absolute/", "@root/", "/"]
+    .map(|start| resolve(&format!("{start}broken.stylex")).is_err());
+
+  fs::remove_dir_all(&directory).unwrap();
+
+  for (import_path, path) in resolved {
+    assert_eq!(path.as_ref(), Some(&file), "{import_path}");
+  }
+  assert_eq!(broken, [true; 4]);
+}
+
+/// Some disks ignore the letter case of a path. The hash of a variable name does not, so each
+/// import gives the letter case of the disk.
+#[test]
+fn gives_the_letter_case_of_the_disk() {
+  let files = ["shared/t.stylex.ts", "node_modules/pkg/t.stylex.ts"];
+  let ignores_case = resolve_in_project(&files, "./Shared/T.stylex", &[]).is_ok();
+
+  for (import_path, target, expected) in [
+    ("./Shared/T.stylex", "", files[0]),
+    ("@/T.stylex", "/ROOT/Shared/*", files[0]),
+    ("@/T.stylex", "./Shared/*", files[0]),
+    ("@/T.stylex", "pkg/*", files[1]),
+    ("pkg/T.stylex", "", files[1]),
+    ("/Shared/T.stylex", "", files[0]),
+  ] {
+    let resolved = resolve_in_project(&files, import_path, &[("@/*", &[target])]).ok();
+
+    assert_eq!(
+      resolved.as_deref(),
+      ignores_case.then_some(expected),
+      "{import_path} to {target}"
+    );
+  }
 }

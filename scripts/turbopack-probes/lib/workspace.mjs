@@ -1,8 +1,9 @@
 /** The directory outside the repository that holds Next.js and the fixtures. */
 
-import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { readInstalledNext } from '../../lib/next.mjs';
 import { runPnpm } from '../../lib/process.mjs';
 
 const LOADERS = path.join(import.meta.dirname, '..', 'loaders');
@@ -43,16 +44,7 @@ export async function installNext(root, version) {
   // goes from one to the other.
   cpSync(LOADERS, loadersDir(root), { recursive: true });
 
-  const packageDir = name => path.join(root, 'node_modules', name);
-  const versionOf = name =>
-    JSON.parse(readFileSync(path.join(packageDir(name), 'package.json'), 'utf8')).version;
-
-  return {
-    root,
-    nextVersion: versionOf('next'),
-    reactVersion: versionOf('react'),
-    nextBin: path.join(packageDir('next'), 'dist', 'bin', 'next'),
-  };
+  return { root, ...readInstalledNext(root) };
 }
 
 /** The copy of the probe loaders below a Turbopack root. */

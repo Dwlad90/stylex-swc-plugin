@@ -7,7 +7,12 @@ import webpack from 'webpack';
 
 import StyleXPlugin, { STYLEX_CHUNK_NAME } from '../src';
 
-type FinishModulesCallback = (_modules: Iterable<{ buildInfo?: Record<string, unknown> }>) => void;
+type MockModule = { identifier: () => string; buildInfo?: Record<string, unknown> };
+type FinishModulesCallback = (_modules: Iterable<MockModule>) => void;
+type LoaderCallback = (
+  _loaderContext: unknown,
+  _module: { resource: string; loaders: unknown[] }
+) => void;
 type ProcessAssetsCallback = (_assets: Record<string, webpack.sources.Source>) => Promise<void>;
 
 function createMockCompiler() {
@@ -16,12 +21,14 @@ function createMockCompiler() {
     'stylex.css': new RawSource('/* carrier placeholder */'),
   };
 
+  let loaderCallback: LoaderCallback | undefined;
   let finishModulesCallback: FinishModulesCallback | undefined;
   let processAssetsCallback: ProcessAssetsCallback | undefined;
 
   const warnings: Error[] = [];
   const compilation = {
     warnings,
+    valueCacheVersions: new Map<string, string>(),
     hooks: {
       chunkHash: {
         tap: vi.fn(),
@@ -80,7 +87,9 @@ function createMockCompiler() {
       NormalModule: {
         getCompilationHooks: () => ({
           loader: {
-            tap: vi.fn(),
+            tap: vi.fn((_name: string, callback: LoaderCallback) => {
+              loaderCallback = callback;
+            }),
           },
         }),
       },
@@ -107,9 +116,18 @@ function createMockCompiler() {
     compilation,
     assets,
     warnings,
-    runFinishModules: (modules: Iterable<{ buildInfo?: Record<string, unknown> }>) =>
-      finishModulesCallback?.(modules),
+    runFinishModules: (modules: Iterable<MockModule>) => finishModulesCallback?.(modules),
     runProcessAssets: () => processAssetsCallback?.(assets),
+    /** Gives the loaders that the plugin adds to one module. */
+    loadersOf: (resource: string) => {
+      const mod = { resource, loaders: [] };
+
+      loaderCallback?.({}, mod);
+
+      return mod.loaders;
+    },
+    /** Runs the `loader` hook for one module, as webpack does in each of its builds. */
+    buildModule: (mod: { resource: string; loaders: unknown[] }) => loaderCallback?.({}, mod),
   };
 }
 
@@ -126,8 +144,9 @@ describe('@stylexswc/webpack-plugin', () => {
     plugin.apply(compiler as unknown as webpack.Compiler);
 
     runFinishModules([
-      { buildInfo: {} },
+      { identifier: () => 'src/plain.ts', buildInfo: {} },
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: {
             resourcePath: 'src/button.tsx',
@@ -161,7 +180,7 @@ describe('@stylexswc/webpack-plugin', () => {
 
     plugin.apply(compiler as unknown as webpack.Compiler);
 
-    runFinishModules([{ buildInfo: {} }]);
+    runFinishModules([{ identifier: () => 'src/plain.ts', buildInfo: {} }]);
     await runProcessAssets();
 
     expect(transformCss).not.toHaveBeenCalled();
@@ -179,6 +198,7 @@ describe('@stylexswc/webpack-plugin', () => {
 
     runFinishModules([
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
@@ -196,6 +216,7 @@ describe('@stylexswc/webpack-plugin', () => {
     const stylexRules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
     const buildInfoModules = [
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
@@ -227,20 +248,24 @@ describe('@stylexswc/webpack-plugin', () => {
 
   test('does not warn without extracted rules or when extractCSS is disabled', async () => {
     const noRules = createMockCompiler();
-    const plugin = new StyleXPlugin();
 
-    plugin.apply(noRules.compiler as unknown as webpack.Compiler);
+    new StyleXPlugin().apply(noRules.compiler as unknown as webpack.Compiler);
     noRules.compilation.namedChunks.clear();
     await noRules.runProcessAssets();
     expect(noRules.warnings).toHaveLength(0);
 
     const disabled = createMockCompiler();
-    const disabledPlugin = new StyleXPlugin({ extractCSS: false });
-    disabledPlugin.stylexRules.set('src/button.tsx', [
-      ['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000],
-    ]);
+    const stylexRules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
 
-    disabledPlugin.apply(disabled.compiler as unknown as webpack.Compiler);
+    new StyleXPlugin({ extractCSS: false }).apply(disabled.compiler as unknown as webpack.Compiler);
+    disabled.runFinishModules([
+      {
+        identifier: () => 'src/button.tsx',
+        buildInfo: {
+          [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
+        },
+      },
+    ]);
     disabled.compilation.namedChunks.clear();
     await disabled.runProcessAssets();
     expect(disabled.warnings).toHaveLength(0);
@@ -256,24 +281,24 @@ describe('@stylexswc/webpack-plugin', () => {
     expect(compilation.hooks.finishModules.tap).toHaveBeenCalledTimes(1);
   });
 
-  test('drops rules that are absent from a later compilation', () => {
+  test('drops rules that are absent from a later compilation', async () => {
     const plugin = new StyleXPlugin();
     const stylexRules: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
-    const { compiler, runFinishModules } = createMockCompiler();
+    const { compiler, assets, runFinishModules, runProcessAssets } = createMockCompiler();
 
     plugin.apply(compiler as unknown as webpack.Compiler);
     runFinishModules([
       {
+        identifier: () => 'src/button.tsx',
         buildInfo: {
           [BUILD_INFO_STYLEX_KEY]: { resourcePath: 'src/button.tsx', stylexRules },
         },
       },
     ]);
-    expect(plugin.stylexRules.size).toBe(1);
+    runFinishModules([{ identifier: () => 'src/plain.ts', buildInfo: {} }]);
+    await runProcessAssets();
 
-    runFinishModules([{ buildInfo: {} }]);
-
-    expect(plugin.stylexRules.size).toBe(0);
+    expect(assets['stylex.css']?.source().toString()).toBe('/* carrier placeholder */');
   });
 
   test('a custom cache group replaces the default entirely (only name is defaulted)', () => {
@@ -358,15 +383,45 @@ describe('@stylexswc/webpack-plugin', () => {
     const inNodeModules = (...segments: string[]) =>
       path.join(project, 'node_modules', ...segments);
     const plugin = new StyleXPlugin({ stylexPackages: ['@stylexjs/', 'my-design-system'] });
+    const { compiler, loadersOf } = createMockCompiler();
 
-    expect(plugin.shouldProcessFile(path.join(project, 'app', 'page.tsx'))).toBe(true);
-    expect(plugin.shouldProcessFile(inNodeModules('@stylexjs', 'open-props', 'colors.js'))).toBe(
-      true
-    );
-    expect(plugin.shouldProcessFile(inNodeModules('my-design-system', 'tokens.js'))).toBe(true);
-    expect(plugin.shouldProcessFile(inNodeModules('my-design-system-extra', 'tokens.js'))).toBe(
-      false
-    );
-    expect(plugin.shouldProcessFile(inNodeModules('react', 'index.js'))).toBe(false);
+    plugin.apply(compiler as unknown as webpack.Compiler);
+
+    expect(loadersOf(path.join(project, 'app', 'page.tsx'))).toHaveLength(1);
+    expect(loadersOf(inNodeModules('@stylexjs', 'open-props', 'colors.js'))).toHaveLength(1);
+    expect(loadersOf(inNodeModules('my-design-system', 'tokens.js'))).toHaveLength(1);
+    expect(loadersOf(inNodeModules('my-design-system-extra', 'tokens.js'))).toHaveLength(0);
+    expect(loadersOf(inNodeModules('react', 'index.js'))).toHaveLength(0);
+  });
+
+  // With its unsafe cache, webpack builds the same module object again in a rebuild.
+  test.each(['page.tsx', 'stylex-virtual.css?from=page.tsx'])(
+    'adds a loader only one time to %s, which webpack builds again',
+    name => {
+      const { compiler, buildModule } = createMockCompiler();
+      const other = { loader: 'other-loader' };
+      const mod = { resource: path.join(path.sep, 'project', name), loaders: [other] };
+
+      new StyleXPlugin().apply(compiler as unknown as webpack.Compiler);
+
+      for (let build = 0; build < 3; build += 1) buildModule(mod);
+
+      expect(mod.loaders).toHaveLength(2);
+      expect(mod.loaders[0]).toBe(other);
+    }
+  );
+
+  test('adds the loader of each plugin instance, also with the same options', () => {
+    const first = createMockCompiler();
+    const second = createMockCompiler();
+    const mod = { resource: path.join(path.sep, 'project', 'page.tsx'), loaders: [] };
+
+    for (const { compiler, buildModule } of [first, second]) {
+      new StyleXPlugin().apply(compiler as unknown as webpack.Compiler);
+      buildModule(mod);
+      buildModule(mod);
+    }
+
+    expect(mod.loaders).toHaveLength(2);
   });
 });

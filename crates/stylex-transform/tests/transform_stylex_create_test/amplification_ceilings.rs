@@ -7,15 +7,13 @@
 //! the elements and properties, because a bounded string can still become one
 //! element per code unit and cost far more as a tree than it did as text.
 //!
-//! Three things changed here. The bound is now **arithmetic on values** rather
-//! than a shape: a count is bounded by reading it, so `'x'.repeat(n)` and
-//! `'x'.repeat(2 * 2)` are bounded exactly as `'x'.repeat(4)` is, and `repeat`
-//! multiplies its receiver's own length into the product. Both ceilings are
-//! **project options** with an environment override, on the precedence
-//! `maxEvaluationDepth` already set. And the entry ceiling is now read where an
-//! array's length is **declared** rather than only where the array crosses back,
-//! which is what turns `Array(100000000).fill(0)` from half a minute of work
-//! followed by a refusal into a refusal.
+//! The bound is **arithmetic on values**: a count is bounded by its value, so
+//! `'x'.repeat(n)` and `'x'.repeat(2 * 2)` are bounded as `'x'.repeat(4)` is, and
+//! `repeat` multiplies the length of its receiver into the product. Both ceilings
+//! are **project options**. An environment variable can also set them, in the same
+//! order as for `maxEvaluationDepth`. The entry ceiling is read where the length of
+//! an array is **declared**, so `Array(100000000).fill(0)` is refused before any
+//! work is done.
 //!
 //! Every folding case below is measured output of `@stylexjs/babel-plugin`
 //! 0.19.0 under the same options, so each asserts agreement with the reference
@@ -61,9 +59,7 @@ fn fold_under(input: &str, characters: usize, entries: usize) -> String {
 // A count is bounded by reading it
 // ──────────────────────────────────────────────
 
-/// A count no longer has to be written out as a number. Each of these refused
-/// before, and upstream folds every one — so each row closes a divergence
-/// rather than opening one.
+/// A count can be any expression that has a value. Upstream folds each of these.
 #[test]
 fn a_count_folds_however_it_is_spelled() {
   let cases: &[(&str, &str, &str)] = &[
@@ -387,8 +383,7 @@ fn a_declared_length_past_the_ceiling_refuses_whatever_reads_it() {
     );
   }
 
-  // And where nothing touches it at all: the array itself, and a conversion that
-  // used to fold because only the string it came to crossed back.
+  // And where no call changes it: the array itself, and a conversion to a string.
   assert_refuses("", "content: Array(100000000).length,", CANNOT_BOUND_ARRAY);
   assert_refuses("", "content: String(Array(10001)),", CANNOT_BOUND_ARRAY);
 

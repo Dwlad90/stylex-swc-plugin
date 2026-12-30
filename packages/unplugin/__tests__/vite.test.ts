@@ -3,10 +3,11 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { build, createServer } from 'vite';
-import type { Plugin, PluginOption } from 'vite';
+import type { InlineConfig, Plugin, PluginOption } from 'vite';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
+import hasUnresolvedDefineConstAtRule from '../src/utils/hasUnresolvedDefineConstAtRule';
 import stylexSwc from '../src/vite';
 import {
   NO_FILE_EVENTS,
@@ -18,6 +19,9 @@ import {
   waitUntilSteady,
   writeFixtureRoot,
 } from './viteFixtures';
+
+// Only counts the calls.
+vi.mock('../src/utils/hasUnresolvedDefineConstAtRule', { spy: true });
 
 afterEach(removeFixtureRoots);
 
@@ -75,11 +79,12 @@ const linkFixtureFiles: Record<string, string> = {
 
 // The fixtures differ in the host and in the name of the stylesheet only. All other
 // things that decide the injected href are the same.
-function linkFixturePlugins(dev: boolean, fileName = 'stylex.css'): PluginOption[] {
+function linkFixturePlugins(dev: boolean, options: UnpluginStylexRSOptions = {}): PluginOption[] {
   return [
     stylexRuntimeStub,
     stylexSwc({
-      fileName,
+      fileName: 'stylex.css',
+      ...options,
       rsOptions: { dev, unstable_moduleResolution: { type: 'commonJS' } },
     }),
   ];
@@ -120,7 +125,11 @@ async function buildIndexHtml(base: string, pages: string[] = []): Promise<Recor
 // The dev server is the one host where the injected href and the path the CSS
 // middleware answers on are allowed to differ, and it resolves `base` on its
 // own terms, so it needs its own fixture rather than the build one above.
-async function transformDevIndexHtml(base: string): Promise<string> {
+async function transformDevIndexHtml(
+  base: string,
+  options?: UnpluginStylexRSOptions,
+  config: InlineConfig = {}
+): Promise<string> {
   const root = await writeFixtureRoot('.stylex-vite-dev-base-', linkFixtureFiles);
 
   const server = await createServer({
@@ -128,9 +137,10 @@ async function transformDevIndexHtml(base: string): Promise<string> {
     configFile: false,
     logLevel: 'silent',
     optimizeDeps: { noDiscovery: true },
-    plugins: linkFixturePlugins(true),
+    plugins: linkFixturePlugins(true, options),
     root,
     server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    ...config,
   });
 
   try {
@@ -373,20 +383,22 @@ async function createPlaceholderDevServer(prefix: string) {
 async function countDevCssInvalidations(): Promise<number> {
   const server = await createPlaceholderDevServer('.stylex-vite-dev-refresh-');
   const invalidate = vi.spyOn(server.moduleGraph, 'invalidateModule');
+  const invalidations = () =>
+    invalidate.mock.calls.filter(([module]) => module.id?.endsWith('/global.css')).length;
 
   try {
     await server.transformRequest('/main.js');
     await server.transformRequest('/global.css');
     await settle();
 
-    const beforeLateModule = invalidate.mock.calls.length;
+    const beforeLateModule = invalidations();
 
     // The module behind the dynamic import is transformed only now, long after
     // the stylesheet was served.
     await server.transformRequest('/lazy.js');
     await settle();
 
-    return invalidate.mock.calls.length - beforeLateModule;
+    return invalidations() - beforeLateModule;
   } finally {
     invalidate.mockRestore();
     await server.close();
@@ -777,16 +789,125 @@ export const styles = stylex.create({
 
       // The lazy module keeps its StyleX import, so it is still transformed --
       // it simply has no styles left to contribute.
+      const lazyFile = path.join(root, 'lazy.js');
+      const cssNow = async () => (await server.transformRequest('/global.css'))?.code;
+
       await writeFile(
-        path.join(root, 'lazy.js'),
+        lazyFile,
         "import * as stylex from '@stylexjs/stylex';\n\nexport const styles = {};\n"
       );
-      server.moduleGraph.invalidateAll();
+      server.watcher.emit('change', lazyFile);
+      await settle();
+
+      // The browser does not have the new code yet, so its elements can use the old rule.
+      expect(await cssNow()).toContain('background-color:blue');
+
       await server.transformRequest('/lazy.js');
+      expect(await cssNow()).toContain('background-color:blue');
 
-      const afterEdit = await server.transformRequest('/global.css');
+      // The rule goes away one second after that.
+      await vi.waitFor(async () => expect(await cssNow()).not.toContain('background-color:blue'), {
+        timeout: 2500,
+      });
+    } finally {
+      await server.close();
+    }
+  });
 
-      expect(afterEdit?.code).not.toContain('background-color:blue');
+  // Before Vite 8.4, the wait for the modules of a page never ends if the server closes first.
+  test.each(['close', 'restart'] as const)(
+    'does not stop the %s of the server while a stylesheet waits for the page',
+    async action => {
+      const server = await createPlaceholderDevServer('.stylex-vite-dev-close-');
+      const isWaiting = Promise.withResolvers<true>();
+
+      server.waitForRequestsIdle = () => {
+        isWaiting.resolve(true);
+
+        return new Promise(() => {});
+      };
+
+      try {
+        const stylesheet = server.transformRequest('/global.css');
+
+        await isWaiting.promise;
+        await expect(server[action]()).resolves.toBeUndefined();
+        // Vite can refuse the answer of a server that closed.
+        await Promise.allSettled([stylesheet]);
+      } finally {
+        await server.close();
+      }
+    }
+  );
+
+  test('looks for unresolved constants one time for each load of the stylesheet', async () => {
+    const server = await createPlaceholderDevServer('.stylex-vite-dev-scan-');
+    const scans = vi.mocked(hasUnresolvedDefineConstAtRule);
+
+    try {
+      await server.transformRequest('/main.js');
+      scans.mockClear();
+
+      const stylesheet = await server.transformRequest('/global.css');
+
+      expect(stylesheet?.code).toContain('color:red');
+      expect(scans).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  });
+
+  // Vite 4 and the first versions of Vite 5 cannot tell when the page has its modules.
+  test('gives the stylesheet if the server cannot wait for the page', async () => {
+    const server = await createPlaceholderDevServer('.stylex-vite-dev-old-');
+
+    Object.assign(server, { waitForRequestsIdle: undefined });
+
+    try {
+      await server.transformRequest('/main.js');
+
+      expect((await server.transformRequest('/global.css'))?.code).toContain('color:red');
+    } finally {
+      await server.close();
+    }
+  });
+
+  // The developer tools show this line, so it must be the one that the user wrote. The
+  // compiler cannot look for it in the file, because the module is not on the disk.
+  test('gives the authored line after a plugin that moves the code', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-lines-', linkFixtureFiles);
+    const moveCode: Plugin = {
+      name: 'move-code',
+      enforce: 'pre',
+      resolveId: id => (id === '/virtual.js' ? path.join(root, 'virtual.js') : null),
+      load: id => (id.endsWith('virtual.js') ? buildFixtureSource : null),
+      transform(code, id) {
+        if (!id.endsWith('virtual.js')) return null;
+
+        // The first line of the source is line 21 now.
+        const mappings = `${';'.repeat(20)}AAAA${';AACA'.repeat(code.split('\n').length - 1)}`;
+
+        return {
+          code: 'void 0;\n'.repeat(20) + code,
+          map: { mappings, names: [], sources: [id], sourcesContent: [code], version: 3 },
+        };
+      },
+    };
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: [
+        moveCode,
+        stylexRuntimeStub,
+        stylexSwc({ rsOptions: { debug: true, unstable_moduleResolution: { type: 'commonJS' } } }),
+      ],
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+
+    try {
+      expect((await server.transformRequest('/virtual.js'))?.code).toContain('virtual.js:4');
     } finally {
       await server.close();
     }
@@ -974,6 +1095,46 @@ export const styles = stylex.create({
     );
   });
 
+  test('builds the CSS one time for many HTML requests in dev', async () => {
+    const transformCss = vi.fn<(css: string) => string>(css => css);
+    const root = await writeFixtureRoot('.stylex-vite-html-', linkFixtureFiles);
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: linkFixturePlugins(true, { transformCss }),
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+    const html = () => server.transformIndexHtml('/index.html', buildFixtureHtml);
+
+    try {
+      await server.transformRequest('/main.js');
+
+      const first = await html();
+
+      // The CSS is new, but the name of the stylesheet is known.
+      await writeFile(path.join(root, 'late.js'), buildFixtureSource.replace("'red'", "'blue'"));
+      await server.transformRequest('/late.js');
+
+      expect((await html()).replace('page="2"', 'page="1"')).toBe(first);
+      expect(transformCss).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test.each<[string, UnpluginStylexRSOptions, InlineConfig]>([
+    // The server collects no rules then.
+    ['without extracted CSS', { extractCSS: false }, {}],
+    // It does not compile the script.
+    ['with a bundled dev server', {}, { experimental: { bundledDev: true } }],
+  ])('should inject no script in dev %s', async (_name, options, config) => {
+    const html = await transformDevIndexHtml('/', options, config);
+
+    expect(html).not.toContain('@stylexswc/page-report');
+  });
+
   // The server and its messages know one path, so each page must have the same one.
   test('should keep the name of the stylesheet in dev when the rules change', async () => {
     const root = await writeFixtureRoot('.stylex-vite-hashed-', linkFixtureFiles);
@@ -981,7 +1142,7 @@ export const styles = stylex.create({
       configFile: false,
       logLevel: 'silent',
       optimizeDeps: { noDiscovery: true },
-      plugins: linkFixturePlugins(true, 'stylex.[hash].css'),
+      plugins: linkFixturePlugins(true, { fileName: 'stylex.[hash].css' }),
       root,
       server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
     });
@@ -999,6 +1160,117 @@ export const styles = stylex.create({
     } finally {
       await server.close();
     }
+  });
+
+  // Vite gives such a script the id `index.html?html-proxy&index=0.js`.
+  test('compiles StyleX in a script inside the HTML', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-inline-', {
+      'index.html': `<!doctype html><html><head></head><body><script type="module">${buildFixtureSource}</script></body></html>`,
+    });
+    const outDir = path.join(root, 'dist');
+
+    await build({
+      configFile: false,
+      logLevel: 'silent',
+      root,
+      plugins: linkFixturePlugins(true),
+      build: { outDir },
+    });
+
+    const html = await readFile(path.join(outDir, 'index.html'), 'utf8');
+    const [stylesheet] = await readBuiltCss(outDir, html);
+
+    expect(stylesheet?.source).toMatch(/color:\s*red/);
+  });
+
+  // The first page is not complete when the second one asks, so no name is known yet.
+  test('gives one name to pages that ask at the same time while the rules change', async () => {
+    const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    const waiting = answers.map(({ promise }) => promise);
+    // Each later call ends immediately.
+    const transformCss = vi.fn<(css: string) => Promise<string>>(
+      css => waiting.shift() ?? Promise.resolve(css)
+    );
+    const root = await writeFixtureRoot('.stylex-vite-names-', {
+      ...linkFixtureFiles,
+      'late.js': buildFixtureSource.replace("'red'", "'blue'"),
+    });
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: linkFixturePlugins(true, { fileName: 'stylex.[hash].css', transformCss }),
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+    const hrefOf = async () =>
+      /href="([^"]+)"/.exec(await server.transformIndexHtml('/index.html', buildFixtureHtml))?.[1];
+
+    try {
+      await server.transformRequest('/main.js');
+
+      const first = hrefOf();
+
+      await vi.waitFor(() => expect(transformCss).toHaveBeenCalledTimes(1));
+      await server.transformRequest('/late.js');
+
+      const second = hrefOf();
+
+      await vi.waitFor(() => expect(transformCss).toHaveBeenCalledTimes(2));
+      // The request that started last ends first.
+      answers[1]?.resolve('.newer{}');
+
+      const name = await second;
+
+      answers[0]?.resolve('.older{}');
+
+      expect(name).toMatch(/^\/stylex\.[0-9a-f]+\.css$/);
+      expect(await first).toBe(name);
+      expect(await hrefOf()).toBe(name);
+    } finally {
+      for (const { resolve } of answers) resolve('');
+      await server.close();
+    }
+  });
+
+  // The build must get the edit, and not what the dev server knew.
+  test('builds the newest rules after its dev server closed', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-dev-build-', {
+      'index.html': buildFixtureHtml,
+      'global.css': `${placeholder}\n`,
+      'main.js': `import './global.css';\n${buildFixtureSource}`,
+    });
+    const config: InlineConfig = {
+      build: { cssCodeSplit: false },
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [
+        stylexRuntimeStub,
+        stylexSwc({
+          useCssPlaceholder: placeholder,
+          rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } },
+        }),
+      ],
+      root,
+    };
+    const server = await createServer({
+      ...config,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, watch: NO_FILE_EVENTS },
+    });
+
+    await server.transformRequest('/main.js');
+    await server.close();
+    await writeFile(
+      path.join(root, 'main.js'),
+      `import './global.css';\n${buildFixtureSource.replace("'red'", "'blue'")}`
+    );
+    await build(config);
+
+    const [stylesheet] = await readBuiltCss(path.join(root, 'dist'), '');
+
+    expect(stylesheet?.source).toContain('color:#00f');
+    expect(stylesheet?.source).not.toContain('color:red');
   });
 
   // The rules go in after the host has already named and hashed the

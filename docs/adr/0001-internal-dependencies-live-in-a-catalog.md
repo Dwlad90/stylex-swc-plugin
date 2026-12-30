@@ -35,6 +35,10 @@ exactly `@stylexswc/rs-compiler@0.18.3`, not whichever `0.18.x` is newest.
 the configured default, with nothing checking it — and it would still be the
 second mechanism the first option was rejected for.
 
+There is one exception: `nextjs-plugin` names `webpack-plugin` and
+`rspack-plugin` as optional peers with `workspace:^`, because the user installs
+them, and an exact peer would refuse a patch release of only one package.
+
 ## Consequences
 
 **The bumper is a single point of failure for four version locations that must

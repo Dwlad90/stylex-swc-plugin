@@ -1,8 +1,9 @@
 import path from 'path';
 
 import { processStylexRules } from '@stylexswc/rs-compiler';
-import type { TransformedOptions } from '@stylexswc/rs-compiler';
-import { describe, expect, test } from 'vitest';
+import type { StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
+import { describe, expect, test, vi } from 'vitest';
+import webpack from 'webpack';
 
 import { StyleXPluginCore, VIRTUAL_ENTRYPOINT_CSS_PATTERN } from '../src';
 import type { CacheGroupOptions, StyleXPluginOption } from '../src';
@@ -257,6 +258,141 @@ describe('StyleXPluginCore.getChunkName', () => {
   });
 });
 
+describe('StyleXPluginCore work for each rebuild', () => {
+  const RULES: StyleXRule[] = [['x1abcd', { ltr: '.x1abcd{color:red}', rtl: null }, 3000]];
+  const query = new URLSearchParams({ from: 'a.js', stylex: JSON.stringify(RULES) }).toString();
+  const modules = [
+    { identifier: () => `css|/dist/stylex-virtual.css?${query}|0` },
+    { identifier: () => `/css-loader.js!/dist/stylex-virtual.css?${query}` },
+    { identifier: () => '/project/plain.js' },
+  ];
+
+  /** Runs the last step of a build, and gives the CSS that the asset gets. */
+  async function finalize(core: StyleXPluginCore, asset = 'stylex.css') {
+    const added: string[] = [];
+
+    await core.emitSheet<webpack.sources.Source>({
+      compiler: { context: CONTEXT, webpack },
+      compilation: {
+        namedChunks: { get: () => ({ files: [asset] }) },
+        warnings: [],
+        updateAsset: (_name, update) =>
+          added.push(update(new webpack.sources.RawSource('')).source().toString().trim()),
+      },
+      assets: { [asset]: {} },
+      chunkName: DEFAULT_CHUNK_NAME,
+      packageName: PACKAGE_NAME,
+    });
+
+    return added.join('');
+  }
+
+  test('parses the rules of a module one time', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    const core = createCore();
+
+    core.collectFromIdentifiers(modules);
+    core.collectFromIdentifiers(modules);
+
+    expect(parse).toHaveBeenCalledOnce();
+    expect(core.getStyleXCSS()).toBe('.x1abcd{color:red}');
+    parse.mockRestore();
+  });
+
+  test('reads only the identifiers of dummy imports with good rules', () => {
+    const core = createCore();
+
+    core.collectFromIdentifiers([
+      ...modules,
+      { identifier: () => 'css|/dist/stylex.css|0' },
+      { identifier: () => 'css|/app/global.css|0' },
+      { identifier: () => 'css|/dist/stylex-virtual.css|0' },
+      { identifier: () => 'css|/dist/stylex-virtual.css?from=b.js|0' },
+      { identifier: () => 'css|/dist/stylex-virtual.css?from=c.js&stylex=%5B%22cut|0' },
+    ]);
+
+    expect(core.getStyleXCSS()).toBe('.x1abcd{color:red}');
+  });
+
+  test.each([
+    'null',
+    '1',
+    '"text"',
+    '{}',
+    '{"length":1}',
+    'true',
+    '{"__proto__":[]}',
+    '[1]',
+    '[null]',
+    '',
+  ])('ignores a query whose rules are %s and not a list of rules', async rules => {
+    const core = createCore();
+    const { search } = new URL(
+      `stylex-virtual.css?${new URLSearchParams({ stylex: rules })}`,
+      'x:/'
+    );
+
+    core.collectFromIdentifiers([
+      { identifier: () => `css|/dist/stylex-virtual.css${search}|0` },
+      ...modules,
+    ]);
+
+    expect(core.stylexRules.size).toBe(1);
+    expect(await finalize(core)).toBe('.x1abcd{color:red}');
+  });
+
+  test('reads a query with an empty list and one with very many rules', () => {
+    const core = createCore();
+    const many = Array.from({ length: 20_000 }, (_rule, index) => [
+      `x${index}`,
+      { ltr: `.x${index}{content:"🎨"}`, rtl: null },
+      3000,
+    ]);
+
+    core.collectFromIdentifiers(
+      [[], many].map(rules => ({
+        identifier: () =>
+          `css|/dist/stylex-virtual.css?${new URLSearchParams({ stylex: JSON.stringify(rules) })}|0`,
+      }))
+    );
+
+    expect(Array.from(core.stylexRules.values(), rules => rules.length)).toEqual([0, 20_000]);
+  });
+
+  test('calls transformCss again only for a new sheet or a new asset name', async () => {
+    const transformCss = vi.fn(async (css: string) => `${css}/* done */`);
+    const core = createCore({ transformCss });
+
+    core.collectFromIdentifiers(modules);
+
+    expect(await finalize(core)).toBe('.x1abcd{color:red}/* done */');
+    expect(await finalize(core)).toBe('.x1abcd{color:red}/* done */');
+    expect(transformCss).toHaveBeenCalledTimes(1);
+
+    await finalize(core, 'other.css');
+    expect(transformCss).toHaveBeenCalledTimes(2);
+
+    core.stylexRules.set('b.js', [['x2', { ltr: '.x2{color:blue}', rtl: null }, 3000]]);
+    expect(await finalize(core, 'other.css')).toContain('color:blue');
+    expect(transformCss).toHaveBeenCalledTimes(3);
+  });
+
+  test('calls transformCss again after an error', async () => {
+    const transformCss = vi
+      .fn<(css: string) => string>()
+      .mockImplementationOnce(() => {
+        throw new Error('from PostCSS');
+      })
+      .mockImplementation(css => css);
+    const core = createCore({ transformCss });
+
+    core.collectFromIdentifiers(modules);
+
+    await expect(finalize(core)).rejects.toThrow('from PostCSS');
+    expect(await finalize(core)).toBe('.x1abcd{color:red}');
+  });
+});
+
 describe('StyleXPluginCore carrier patterns', () => {
   test('getCarrierPattern matches only the resolved carrier', () => {
     const core = createCore();
@@ -280,6 +416,28 @@ describe('StyleXPluginCore carrier patterns', () => {
     const core = new StyleXPluginCore();
 
     expect(core.getCarrierPattern()).toBe(VIRTUAL_ENTRYPOINT_CSS_PATTERN);
+  });
+});
+
+// The compiler takes a name with the ending, and also one with a code extension after it.
+describe('StyleXPluginCore.getTokenFilePattern', () => {
+  test.each([
+    [undefined, 'a.stylex.js', true],
+    [undefined, 'a.stylex.const.ts', true],
+    [undefined, 'a.stylexXjs', false],
+    [undefined, 'stylex.js', false],
+    [undefined, 'a.stylex/index.js', false],
+    ['.tokens', 'a.tokens.tsx', true],
+    ['.tokens', 'a.stylex.js', false],
+    ['.tokens.js', 'a.tokens.js', true],
+    ['.tokens.js', 'a.tokens.js.ts', true],
+    ['.tokens.js', 'a.tokens.ts', false],
+  ])('with themeFileExtension %s, %s: %s', (themeFileExtension, file, isTokenFile) => {
+    const core = createCore({
+      rsOptions: { unstable_moduleResolution: { type: 'commonJS', themeFileExtension } },
+    });
+
+    expect(core.getTokenFilePattern().test(`/project/${file}`)).toBe(isTokenFile);
   });
 });
 

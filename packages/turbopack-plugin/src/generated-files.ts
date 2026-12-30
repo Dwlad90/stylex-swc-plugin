@@ -4,16 +4,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { GENERATED_DIRECTORY } from '@stylexswc/plugin-shared/constants';
 import { writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
 
-import { readIfPresent } from './file-state';
-
-/**
- * The directory of the generated files, in the root of the project.
- *
- * It cannot be in `.next`, because Turbopack does not watch the files there.
- */
-const GENERATED_DIRECTORY = '.stylexswc';
+import { hasErrorCode, readIfPresent } from './file-state';
 
 /**
  * The directory of one kind of saved state. It is in the `cache` directory, which Next.js
@@ -38,14 +32,12 @@ export const ID_NAME = 'id';
 /** The id in a file. The file can be empty if the system stopped during the write. */
 export const savedIdIn = (file: string): string | undefined => readIfPresent(file) || undefined;
 
-const LOCKED_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-
 /** The last wait of `replaceFile`. All waits together are about two seconds. */
 const MAX_WAIT_MS = 1024;
 
 /** Whether Windows refused to replace a file because a different process has it open. */
 const isLocked = (error: unknown): boolean =>
-  process.platform === 'win32' && LOCKED_CODES.has((error as NodeJS.ErrnoException).code ?? '');
+  process.platform === 'win32' && hasErrorCode(error, 'EPERM', 'EACCES', 'EBUSY');
 
 /** Renames a file. On Windows it waits until no other process has the old file open. */
 function replaceFile(from: string, to: string): void {
@@ -88,6 +80,16 @@ export function writeFileAtomic(file: string, text: string): void {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * Deletes the directory of one kind of saved state. Its id goes first. If the process stops
+ * before the end, the state has no id, and nothing uses the files that remain.
+ */
+export function removeState(directory: string): void {
+  rmSync(path.join(directory, ID_NAME), { force: true });
+  // A loader can write an entry at the same time, thus the retries.
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }
 
 /**

@@ -77,10 +77,10 @@ async function openRoute(browser, url, markers) {
 }
 
 /** Waits until the new JavaScript runs, also if its style is not there yet. */
-const waitForElement = async (page, marker) => {
+const waitForElement = async (page, selector) => {
   const handle = await page.waitForFunction(
-    value => document.querySelector(`[data-marker="${value}"]`) && Date.now(),
-    marker,
+    value => document.querySelector(value) && Date.now(),
+    selector,
     { polling: 'raf', timeout: EDIT_TIMEOUT_MS }
   );
 
@@ -88,24 +88,35 @@ const waitForElement = async (page, marker) => {
 };
 
 /**
- * Times one edit. `styleEditMs` is from the write of the file until the browser
+ * Times one edit of a style. `styleEditMs` is from the write of the file until the browser
  * shows the style. `unstyledMs` is the part of it in which the browser has the
  * new JavaScript and not the new CSS.
  */
-async function timeEdit(application, page) {
+async function timeStyleEdit(application, page) {
   await sleep(QUIET_MS);
 
   const startedAt = Date.now();
   const marker = application.edit();
   const [renderedAt, styledAt] = await Promise.all([
-    waitForElement(page, marker),
+    waitForElement(page, `[data-marker="${marker}"]`),
     waitForStyles(page, [marker], EDIT_TIMEOUT_MS),
   ]);
 
   return { styleEditMs: styledAt - startedAt, unstyledMs: Math.max(0, styledAt - renderedAt) };
 }
 
-async function timeEdits(application, page) {
+/** Times one edit that changes the code and no style, until the browser runs the new code. */
+async function timeLogicEdit(application, page) {
+  await sleep(QUIET_MS);
+
+  const startedAt = Date.now();
+  const number = application.editLogic();
+
+  return { logicEditMs: (await waitForElement(page, `[data-logic="${number}"]`)) - startedAt };
+}
+
+/** Repeats an edit, and returns the median of each of its times. */
+async function repeatEdit(timeEdit, application, page) {
   // The first edit also loads code that only an update needs. It is not timed.
   await timeEdit(application, page);
   await page.evaluate(() => {
@@ -117,15 +128,18 @@ async function timeEdits(application, page) {
   while (times.length < TIMED_EDITS) times.push(await timeEdit(application, page));
 
   if (!(await page.evaluate(() => globalThis.isSameDocument))) {
-    throw new Error(
-      'A style edit loaded the page again, so its time is not the time of an update.'
-    );
+    throw new Error('An edit loaded the page again, so its time is not the time of an update.');
   }
 
-  const median = name => summarize(times.map(time => time[name])).median;
-
-  return { styleEditMs: median('styleEditMs'), unstyledMs: median('unstyledMs') };
+  return Object.fromEntries(
+    Object.keys(times[0]).map(name => [name, summarize(times.map(time => time[name])).median])
+  );
 }
+
+const timeEdits = async (application, page) => ({
+  ...(await repeatEdit(timeStyleEdit, application, page)),
+  ...(await repeatEdit(timeLogicEdit, application, page)),
+});
 
 /** Compiles each route, as a long dev session does. The page of the edits stays open. */
 async function compileRoutes(url, paths) {
@@ -161,18 +175,19 @@ async function measureAllRoutes({ url, pid, page }, application, monitor) {
   await compileRoutes(url, application.routePaths);
   monitor.endPhase();
 
-  const { styleEditMs, unstyledMs } = await timeEdits(application, page);
+  const { styleEditMs, unstyledMs, logicEditMs } = await timeEdits(application, page);
 
   await assertFullSheet(page, application.markers());
 
   return {
     allRoutesEditMs: styleEditMs,
     allRoutesUnstyledMs: unstyledMs,
+    allRoutesLogicEditMs: logicEditMs,
     allRoutesMemory: monitor.peakMemory(pid),
   };
 }
 
-/** A dev server with no cache, one route, and some edits of one module. */
+/** A dev server with no cache, one route, and some edits of one component. */
 export async function measureDev(application, leg, monitor) {
   const { appDir, browser, install, route } = application;
 

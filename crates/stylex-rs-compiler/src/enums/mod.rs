@@ -252,5 +252,5 @@ impl ToNapiValue for ConfiguredCeiling {
 }
 
 #[cfg(test)]
-#[path = "../tests/enums_tests.rs"]
+#[path = "tests/enums_tests.rs"]
 mod tests;

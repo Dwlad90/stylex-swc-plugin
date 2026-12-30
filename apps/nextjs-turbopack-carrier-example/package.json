@@ -1,6 +1,6 @@
 {
   "name": "@stylexswc/next-turbopack-carrier-example",
-  "version": "0.20.4-rc.2",
+  "version": "0.20.4-rc.3",
   "private": true,
   "scripts": {
     "build": "next build",
@@ -25,7 +25,6 @@
   "devDependencies": {
     "@playwright/test": "catalog:testing",
     "@stylexswc/playwright": "catalog:internal",
-    "@stylexswc/turbopack-plugin": "catalog:internal",
     "@types/node": "catalog:types",
     "@types/react": "catalog:types",
     "@types/react-dom": "catalog:types",

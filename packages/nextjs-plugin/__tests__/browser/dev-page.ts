@@ -15,6 +15,8 @@ export interface DevPage {
   readonly paddings: () => Promise<Record<string, string> | undefined>;
   readonly text: (id: string) => Promise<string>;
   readonly click: (id: string) => Promise<void>;
+  /** Tells whether Next.js shows an error over the page, or `undefined` while the page loads. */
+  readonly hasError: () => Promise<boolean | undefined>;
   /** How many times the browser loaded the document. */
   readonly loads: () => number;
 }
@@ -88,6 +90,7 @@ export async function openDevPage(
     paddings: () => readFrom(() => page.evaluate(readPaddings)),
     text: id => page.innerText(`#${id}`),
     click: id => page.click(`#${id}`),
+    hasError: () => readFrom(() => page.locator('[data-nextjs-dialog]').isVisible()),
     loads: () => loads,
   };
 }

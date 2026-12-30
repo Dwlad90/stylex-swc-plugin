@@ -26,18 +26,20 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { writeConstantAsText } from '@stylexswc/plugin-shared/rules-json';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
 
-import { UnreadableFileError, fileStateOf, readIfPresent } from './file-state';
+import { UnreadableFileError, fileStateOf, hasErrorCode, readIfPresent } from './file-state';
 import {
   ID_NAME,
   entryNameOf,
   hashOf,
   ignoreDiskError,
   isEntryName,
+  removeState,
   savedIdIn,
   stateDirectory,
   writeFileAtomic,
   writeGeneratedFile,
 } from './generated-files';
+import { isObject } from './utils';
 
 /**
  * The longest time that a loader waits for a process that runs. A compile takes some
@@ -92,27 +94,19 @@ export interface MemoizedResult<Files> {
 export const memoDirectory = (stateDir: string): string => stateDirectory(stateDir, 'compile');
 
 const hasRules = (metadata: unknown): boolean =>
-  typeof metadata === 'object' &&
-  metadata !== null &&
-  (!('stylex' in metadata) || Array.isArray(metadata.stylex));
+  isObject(metadata) && (!('stylex' in metadata) || Array.isArray(metadata.stylex));
 
 const isEntry = (value: unknown): value is MemoEntry =>
-  typeof value === 'object' &&
-  value !== null &&
-  'file' in value &&
+  isObject(value) &&
   typeof value.file === 'string' &&
-  'wasOnDisk' in value &&
   typeof value.wasOnDisk === 'boolean' &&
   'inputs' in value &&
   'dependencies' in value &&
-  'result' in value &&
-  typeof value.result === 'object' &&
-  value.result !== null &&
-  'metadata' in value.result &&
+  isObject(value.result) &&
   hasRules(value.result.metadata);
 
 /** An entry that is absent or damaged gives `undefined`. */
-function readEntry(file: string): MemoEntry | undefined {
+function readMemoEntry(file: string): MemoEntry | undefined {
   try {
     const entry: unknown = JSON.parse(readFileSync(file, 'utf8'));
 
@@ -134,7 +128,7 @@ function takeLock(lock: string): boolean {
   try {
     descriptor = openSync(lock, 'wx');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+    if (hasErrorCode(error, 'EEXIST')) {
       return false;
     }
 
@@ -167,7 +161,7 @@ function hasRunningOwner(lock: string): boolean {
     return true;
   } catch (error) {
     // A different error, such as EPERM, is for a process that exists.
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    return !hasErrorCode(error, 'ESRCH');
   }
 }
 
@@ -184,14 +178,39 @@ function removeAbandonedLock(lock: string): void {
   }
 }
 
-/** Writes an entry into the directory of the memo, which must exist. */
-function writeEntry(file: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
-  const wasOnDisk = existsSync(entry.file);
+/**
+ * The name of the entry that the last one replaced. The user can edit a module between the read
+ * of Turbopack and the one of the carrier loader. The code then has a style that only this
+ * entry has.
+ */
+const replacedNameOf = (name: string): string => `replaced-${name}`;
 
-  writeFileAtomic(
-    file,
-    JSON.stringify({ ...entry, wasOnDisk } satisfies MemoEntry, writeConstantAsText)
-  );
+const rulesOf = ({ result }: Pick<MemoEntry, 'result'>): readonly StyleXRule[] =>
+  result.metadata.stylex ?? [];
+
+/**
+ * Writes an entry into the directory of the memo, which must exist. If the rules change, the old
+ * entry stays under a different name.
+ */
+function writeMemoEntry(directory: string, entry: Omit<MemoEntry, 'wasOnDisk'>): void {
+  const name = entryNameOf(entry.file);
+  const file = path.join(directory, name);
+  const wasOnDisk = existsSync(entry.file);
+  const replaced = readMemoEntry(file);
+  const textOf = (value: unknown): string => JSON.stringify(value, writeConstantAsText);
+
+  if (
+    replaced !== undefined &&
+    rulesOf(replaced).length > 0 &&
+    textOf(rulesOf(replaced)) !== textOf(rulesOf(entry))
+  ) {
+    // Only the check for missing styles reads this, so the code is not necessary.
+    const result = { code: '', metadata: replaced.result.metadata };
+
+    writeFileAtomic(path.join(directory, replacedNameOf(name)), textOf({ ...replaced, result }));
+  }
+
+  writeFileAtomic(file, textOf({ ...entry, wasOnDisk } satisfies MemoEntry));
 }
 
 /** The version of an entry, or `undefined` if there is none or the disk refuses the question. */
@@ -203,28 +222,43 @@ function entryVersionOf(file: string): string | undefined {
   }
 }
 
-/** Gives the saved result of a compile, or compiles and saves the result. */
-export async function memoizeCompile<Files>(
-  request: MemoRequest<Files>
-): Promise<MemoizedResult<Files>> {
-  const { dependenciesOf } = request;
-  const directory = memoDirectory(request.stateDir);
-  const file = path.join(directory, entryNameOf(request.file));
-  const lock = `${file}.lock`;
-  const inputs = hashOf(request.inputs);
+/**
+ * Compiles the module, and finds the files that the result needs.
+ *
+ * @returns `dependencies` is the key of the files.
+ */
+async function compileWithDependencies<Files>({
+  compile,
+  dependenciesOf,
+}: MemoRequest<Files>): Promise<MemoizedResult<Files> & { readonly dependencies: string }> {
+  const result = compile();
+  const { key, files } = await dependenciesOf(result);
 
-  // The version of an entry that is not for this request. A loader that waits for the lock
-  // compares such an entry one time, and not again at each poll.
+  return { result, files, dependencies: key };
+}
+
+/**
+ * Makes a function that reads the saved result, or gives `undefined` if there is none for this
+ * request.
+ *
+ * A loader that waits for the lock reads many times. The function compares an entry that is not
+ * for this request one time, and not again at each read.
+ */
+function savedResultReader<Files>(
+  { dependenciesOf }: MemoRequest<Files>,
+  file: string,
+  inputs: string
+): () => Promise<MemoizedResult<Files> | undefined> {
   let staleVersion: string | undefined;
 
-  const readResult = async (): Promise<MemoizedResult<Files> | undefined> => {
+  return async () => {
     const version = entryVersionOf(file);
 
     if (version === undefined || version === staleVersion) {
       return undefined;
     }
 
-    const entry = readEntry(file);
+    const entry = readMemoEntry(file);
 
     if (entry?.inputs === inputs) {
       const { key, files } = await dependenciesOf(entry.result);
@@ -238,9 +272,20 @@ export async function memoizeCompile<Files>(
 
     return undefined;
   };
+}
+
+/** Gives the saved result of a compile, or compiles and saves the result. */
+export async function memoizeCompile<Files>(
+  request: MemoRequest<Files>
+): Promise<MemoizedResult<Files>> {
+  const directory = memoDirectory(request.stateDir);
+  const file = path.join(directory, entryNameOf(request.file));
+  const lock = `${file}.lock`;
+  const inputs = hashOf(request.inputs);
+  const readSavedResult = savedResultReader(request, file, inputs);
 
   for (;;) {
-    const saved = await readResult();
+    const saved = await readSavedResult();
 
     if (saved !== undefined) {
       return saved;
@@ -255,24 +300,23 @@ export async function memoizeCompile<Files>(
         continue;
       }
     } catch {
-      const result = request.compile();
+      const { result, files } = await compileWithDependencies(request);
 
-      return { result, files: (await dependenciesOf(result)).files };
+      return { result, files };
     }
 
     try {
       // A different loader can write the entry before this one takes the lock.
-      const written = await readResult();
+      const written = await readSavedResult();
 
       if (written !== undefined) {
         return written;
       }
 
-      const result = request.compile();
-      const { key: dependencies, files } = await dependenciesOf(result);
+      const { result, files, dependencies } = await compileWithDependencies(request);
 
       ignoreDiskError(() => {
-        writeEntry(file, { file: request.file, inputs, dependencies, result });
+        writeMemoEntry(directory, { file: request.file, inputs, dependencies, result });
       });
 
       return { result, files };
@@ -296,7 +340,7 @@ export function recordRules(stateDir: string, { file, rules }: CompiledRules): v
 
   ignoreDiskError(() => {
     mkdirSync(directory, { recursive: true });
-    writeEntry(path.join(directory, entryNameOf(file)), {
+    writeMemoEntry(directory, {
       file,
       // No hash is an empty text, so `memoizeCompile` does not use this entry.
       inputs: '',
@@ -307,33 +351,62 @@ export function recordRules(stateDir: string, { file, rules }: CompiledRules): v
 }
 
 /** @throws `UnreadableFileError` if the memo is lost. */
-function entryNamesIn(directory: string): string[] {
+function namesIn(directory: string): string[] {
   try {
-    return readdirSync(directory).filter(isEntryName);
+    return readdirSync(directory);
   } catch (error) {
     throw new UnreadableFileError(directory, error);
   }
 }
 
+/** The modules whose rules the caller has, and when it got them. */
+export interface KnownModules {
+  readonly files: Iterable<string>;
+  /** As `mtimeMs`. A module that was compiled again at this time or later is not known. */
+  readonly savedAt: number;
+}
+
 /**
- * Gives the rules of each module in the memo, without the modules in `skipped` and those
- * whose file is deleted. The entry of a deleted file stays on the disk: if the same text comes
- * back, Turbopack uses its cache, and no loader writes the entry again.
+ * Gives the rules of each module in the memo, without the modules that are known and those
+ * whose file is deleted. For a known module whose rules changed at some time, it gives the rules
+ * of the last two texts, because the caller can have either.
+ *
+ * The entry of a deleted file stays on the disk: if the same text comes back, Turbopack uses its
+ * cache, and no loader writes the entry again.
  *
  * @throws `UnreadableFileError` if the memo is lost.
  */
-export function compiledRulesWithout(stateDir: string, skipped: Iterable<string>): CompiledRules[] {
+export function compiledRulesWithout(stateDir: string, known?: KnownModules): CompiledRules[] {
   const directory = memoDirectory(stateDir);
-  const skippedNames = new Set(Array.from(skipped, entryNameOf));
+  const knownNames = new Set(Array.from(known?.files ?? [], entryNameOf));
+  // A check of the time is much faster than a read of the entry.
+  const isNew = (name: string): boolean =>
+    (fileStateOf(path.join(directory, name))?.changeTime ?? 0) >= (known?.savedAt ?? 0);
 
-  return entryNamesIn(directory)
-    .filter(name => !skippedNames.has(name))
+  const names = new Set(namesIn(directory));
+  const readNow = (name: string): MemoEntry | undefined => {
+    const entry = readMemoEntry(path.join(directory, name));
+
+    return entry?.wasOnDisk && !existsSync(entry.file) ? undefined : entry;
+  };
+
+  const namesToRead = (name: string): string[] => {
+    const replacedName = replacedNameOf(name);
+
+    if (knownNames.has(name) && names.has(replacedName)) {
+      return [name, replacedName];
+    }
+
+    return !knownNames.has(name) || isNew(name) ? [name] : [];
+  };
+
+  return Array.from(names)
+    .filter(isEntryName)
     .flatMap(name => {
-      const entry = readEntry(path.join(directory, name));
+      const entries = namesToRead(name).flatMap(nameToRead => readNow(nameToRead) ?? []);
+      const [first] = entries;
 
-      return entry === undefined || (entry.wasOnDisk && !existsSync(entry.file))
-        ? []
-        : { file: entry.file, rules: entry.result.metadata.stylex ?? [] };
+      return first === undefined ? [] : { file: first.file, rules: entries.flatMap(rulesOf) };
     });
 }
 
@@ -355,6 +428,5 @@ export function openCompileMemo(stateDir: string): string {
 
 /** Removes all saved results. */
 export function clearCompileMemo(stateDir: string): void {
-  // A loader can write an entry at the same time, thus the retries.
-  rmSync(memoDirectory(stateDir), { recursive: true, force: true, maxRetries: 5 });
+  removeState(memoDirectory(stateDir));
 }

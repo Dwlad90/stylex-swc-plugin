@@ -1,4 +1,4 @@
-use napi::JsObject;
+use napi::{Either, JsObject};
 use napi_derive::napi;
 use rustc_hash::FxHashMap;
 use stylex_enums::{
@@ -51,8 +51,9 @@ pub struct StyleXOptions {
   pub enable_minified_keys: Option<bool>,
   pub inject_stylex_side_effects: Option<bool>,
   pub use_real_file_for_source: Option<bool>,
-  #[napi(ts_type = "Record<string, string[]>")]
-  pub aliases: Option<FxIndexMap<String, Vec<String>>>,
+  /// The targets of each alias. A string is one target.
+  #[napi(ts_type = "Record<string, string | string[]>")]
+  pub aliases: Option<FxIndexMap<String, Either<String, Vec<String>>>>,
   #[napi(js_name = "unstable_moduleResolution")]
   pub unstable_module_resolution: Option<StyleXModuleResolution>,
   pub source_map: Option<SourceMaps>,
@@ -145,7 +146,7 @@ pub struct StyleXTransformResult {
   pub map: Option<String>,
   /// The specifiers of the modules that the source imports after the type
   /// strip, in source order and without duplicates: each static import, each
-  /// re-export, and each dynamic import with a literal specifier.
+  /// re-export, and each dynamic import or `require` call with a literal specifier.
   pub imports: Vec<String>,
 }
 
@@ -205,6 +206,16 @@ impl TryFrom<StyleXOptions> for StyleXOptionsParams {
       SxPropNameUnion::Name(s) => SxPropNameParam::Enabled(s),
     });
 
+    let aliases = val.aliases.map(|aliases| {
+      aliases
+        .into_iter()
+        .map(|(alias, targets)| match targets {
+          Either::A(target) => (alias, vec![target]),
+          Either::B(targets) => (alias, targets),
+        })
+        .collect()
+    });
+
     Ok(StyleXOptionsParams {
       style_resolution,
       enable_font_size_px_to_rem: val.enable_font_size_px_to_rem,
@@ -226,7 +237,7 @@ impl TryFrom<StyleXOptions> for StyleXOptionsParams {
       enable_dev_class_names: val.enable_dev_class_names,
       enable_minified_keys: val.enable_minified_keys,
       inject_stylex_side_effects: val.inject_stylex_side_effects,
-      aliases: val.aliases,
+      aliases,
       unstable_module_resolution,
       sx_prop_name,
       property_validation_mode,
@@ -306,5 +317,5 @@ fn as_javascript_writes_it(value: f64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/structs_tests.rs"]
+#[path = "tests/structs_tests.rs"]
 mod tests;

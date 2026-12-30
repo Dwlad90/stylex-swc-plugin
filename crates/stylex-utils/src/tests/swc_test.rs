@@ -557,6 +557,26 @@ mod file_syntax {
     }
   }
 
+  /// Both places of a decorator beside `export`, and one on each part of a class.
+  #[test]
+  fn every_module_admits_decorators() {
+    const DECORATORS: &str = "@A export class B {}\nexport @A() class C {\n  @a.b() x = 1;\n  @A static y;\n  @A get z() { return 1; }\n  @A m(@A p) {}\n  constructor(@A() p) {}\n}\nconst D = @A class {};\n";
+
+    for file in [
+      "styles.ts",
+      "styles.tsx",
+      "styles.js",
+      "styles.mjs",
+      "styles",
+    ] {
+      assert!(parses(file, DECORATORS), "{file} must read a decorator");
+      assert!(
+        !parses(file, "@ class B {}"),
+        "{file} must not read a decorator with no name"
+      );
+    }
+  }
+
   #[test]
   fn a_typescript_module_without_jsx_reads_angle_brackets_as_types() {
     for file in [

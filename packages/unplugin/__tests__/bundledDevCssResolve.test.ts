@@ -34,8 +34,10 @@ async function fixture() {
     )
   );
   helper.configureServer(server);
+  helper.useServer(server);
   return {
     file,
+    helper,
     server,
     resolve: () =>
       helper.resolveId.call(
@@ -94,6 +96,28 @@ test('retries marker detection after a failed read', async () => {
     expect(await app.resolve()).toBeNull();
     expect(await app.resolve()).not.toBeNull();
   } finally {
+    await app.close();
+  }
+});
+
+test('watches a stylesheet that is found while a new server starts', async () => {
+  const app = await fixture();
+  const next = await createServer({
+    configFile: false,
+    logLevel: 'silent',
+    server: { middlewareMode: true, watch: null },
+  });
+  const watch = vi.spyOn(next.watcher, 'add');
+
+  try {
+    app.helper.configureServer(next);
+    // The old server still answers here.
+    await app.resolve();
+    app.helper.useServer(next);
+
+    expect(watch).toHaveBeenCalledWith([app.file]);
+  } finally {
+    await next.close();
     await app.close();
   }
 });

@@ -24,8 +24,8 @@ and
 
 - `StyleXPluginCore` — bundler-agnostic plugin logic: option normalization,
   StyleX rule bookkeeping, the Next.js App Router cross-compiler registry, and
-  final CSS generation (`processStylexRules` + `transformCss` + asset
-  replacement).
+  final CSS generation (`processStylexRules` + `transformCss`, appended to the
+  asset).
 - `buildStylesheet` — makes the text of the stylesheet from the rules of each
   module. A loader can import it from `@stylexswc/plugin-shared/stylesheet`,
   which loads no bundler and no plugin core.
@@ -36,8 +36,7 @@ and
 - `stylex-virtual-css-loader` — stamps a content-hashed dummy rule in
   development so style edits invalidate HMR; passes through in production.
 - `stylex.css` — the carrier stylesheet consumers import once at their app
-  entrypoint; the plugin replaces the emitted asset content with the extracted
-  StyleX CSS.
+  entrypoint; the plugin appends the extracted StyleX CSS to the emitted asset.
 - `stylex-virtual.css` — the physical target of the per-module dummy imports.
 - Shared constants, option types, and utilities used by both wrapper plugins.
 
@@ -49,10 +48,11 @@ The two bundlers move extracted rules from the loader to the plugin differently:
   collects them in `compilation.hooks.finishModules`. `buildInfo` is persisted
   in webpack's filesystem cache, so cached rebuilds (where loaders don't re-run)
   keep their CSS.
-- **rspack**: loaders can't persist `module.buildInfo` across the native
-  boundary, so the plugin re-parses rules from the dummy-import queries embedded
-  in chunk module identifiers on every compilation. Identifiers survive caching
-  and rebuilding the map drops rules of deleted files.
+- **rspack**: the plugin reads the rules from the dummy-import queries in the
+  module identifiers, which survive caching. It parses only the queries that are
+  new, and drops the rules of deleted files. The loader writes no `buildInfo`
+  there: Rspack before 1.4.0 does not keep it, and no version keeps an
+  `Infinity` in it.
 
 All paths embedded in module identifiers (the `from` query parameter and the
 contextified dummy request) are relative to `compiler.context`, keeping chunk

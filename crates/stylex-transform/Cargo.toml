@@ -38,13 +38,12 @@ stylex_types = { path = "../stylex-types" }
 stylex_utils = { path = "../stylex-utils" }
 swc_core = { workspace = true, features = [
   "common",
-  "ecma_codegen",
-  "ecma_parser",
-  "ecma_plugin_transform",
-  "ecma_transforms_typescript",
+  "ecma_ast",
+  "ecma_transforms",
   "ecma_utils",
+  "ecma_visit",
+  "swc_atoms",
 ] }
-swc_sourcemap.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
@@ -56,7 +55,7 @@ pretty_env_logger.workspace = true
 swc_compiler_base = { workspace = true, features = ["node"] }
 swc_core = { workspace = true, features = [
   "ecma_parser",
-  "ecma_utils",
+  "ecma_transforms_typescript",
   "testing_transform",
 ] }
 swc_ecma_parser = { workspace = true, features = ["verify"] }
@@ -66,6 +65,7 @@ swc_ecma_parser = { workspace = true, features = ["verify"] }
 # dev-dependency only where a target names it, so each bench in this crate
 # writes `use swc_malloc as _;`.
 swc_malloc.workspace = true
+swc_sourcemap.workspace = true
 testing.workspace = true
 
 [[bench]]
@@ -75,6 +75,10 @@ name = "concatenation_chain_bench"
 [[bench]]
 harness = false
 name = "module_path_bench"
+
+[[bench]]
+harness = false
+name = "theme_import_bench"
 
 [[bench]]
 harness = false

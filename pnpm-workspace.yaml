@@ -90,13 +90,11 @@ strictPeerDependencies: false
 #     run time is a build step in somebody else's project.
 #
 # `peers` exists because a catalog key is a package name, so one package
-# needing two ranges needs two catalogs. Nine packages are declared twice with
+# needing two ranges needs two catalogs. Ten packages are declared twice with
 # genuinely different intent -- a narrow range we develop against and a wide
-# range we accept from consumers. Those nine appear in a semantic catalog for
+# range we accept from consumers. Those ten appear in a semantic catalog for
 # their development range *and* in `peers` for the consumer range; that pairing
-# is the only way one package legitimately appears twice. A package declared
-# twice at the *same* range (`next-rspack`) is not one of them and has no
-# `peers` entry.
+# is the only way one package legitimately appears twice.
 #
 # Syncpack no longer asserts anything about versions, and `.syncpackrc`'s group
 # labels point here for the reason. Do not restore those checks. Removing its
@@ -105,7 +103,7 @@ strictPeerDependencies: false
 # differs across manifests, which fails on two states that are both correct:
 # mid-migration, where a dependency reads `catalog:bundlers` in a migrated
 # manifest and a literal range in one not yet migrated; and permanently, on the
-# nine packages above, which read `catalog:peers` in `peerDependencies` and
+# ten packages above, which read `catalog:peers` in `peerDependencies` and
 # their semantic catalog everywhere else. Syncpack keeps its formatting,
 # sorting and field-ordering duties, which live in `syncpack format` and are
 # untouched by any of this.
@@ -174,42 +172,42 @@ catalogs:
     'vue': '^3.5.44'
 
   internal:
-    '@stylexswc/ast': '0.20.4-rc.2'
-    '@stylexswc/atoms': '0.20.4-rc.2'
-    '@stylexswc/constants': '0.20.4-rc.2'
-    '@stylexswc/css': '0.20.4-rc.2'
-    '@stylexswc/css-parser': '0.20.4-rc.2'
-    '@stylexswc/design-system': '0.20.4-rc.2'
-    '@stylexswc/diagnostics': '0.20.4-rc.2'
-    '@stylexswc/enums': '0.20.4-rc.2'
-    '@stylexswc/evaluator': '0.20.4-rc.2'
-    '@stylexswc/jest': '0.20.4-rc.2'
-    '@stylexswc/logs': '0.20.4-rc.2'
-    '@stylexswc/macros': '0.20.4-rc.2'
-    '@stylexswc/nested-config': '0.20.4-rc.2'
-    '@stylexswc/nextjs-plugin': '0.20.4-rc.2'
-    '@stylexswc/path-resolver': '0.20.4-rc.2'
-    '@stylexswc/playwright': '0.20.4-rc.2'
-    '@stylexswc/plugin-shared': '0.20.4-rc.2'
-    '@stylexswc/postcss-plugin': '0.20.4-rc.2'
-    '@stylexswc/postcss-value-parser': '0.20.4-rc.2'
-    '@stylexswc/regex': '0.20.4-rc.2'
-    '@stylexswc/rollup-plugin': '0.20.4-rc.2'
-    '@stylexswc/rs-compiler': '0.20.4-rc.2'
-    '@stylexswc/rspack-plugin': '0.20.4-rc.2'
-    '@stylexswc/state': '0.20.4-rc.2'
-    '@stylexswc/state-index': '0.20.4-rc.2'
-    '@stylexswc/structures': '0.20.4-rc.2'
-    '@stylexswc/stylex-js': '0.20.4-rc.2'
-    '@stylexswc/stylex-styleq': '0.20.4-rc.2'
-    '@stylexswc/stylesheet': '0.20.4-rc.2'
-    '@stylexswc/transform': '0.20.4-rc.2'
-    '@stylexswc/turbopack-plugin': '0.20.4-rc.2'
-    '@stylexswc/types': '0.20.4-rc.2'
-    '@stylexswc/typescript-config': '0.20.4-rc.2'
-    '@stylexswc/unplugin': '0.20.4-rc.2'
-    '@stylexswc/utils': '0.20.4-rc.2'
-    '@stylexswc/webpack-plugin': '0.20.4-rc.2'
+    '@stylexswc/ast': '0.20.4-rc.3'
+    '@stylexswc/atoms': '0.20.4-rc.3'
+    '@stylexswc/constants': '0.20.4-rc.3'
+    '@stylexswc/css': '0.20.4-rc.3'
+    '@stylexswc/css-parser': '0.20.4-rc.3'
+    '@stylexswc/design-system': '0.20.4-rc.3'
+    '@stylexswc/diagnostics': '0.20.4-rc.3'
+    '@stylexswc/enums': '0.20.4-rc.3'
+    '@stylexswc/evaluator': '0.20.4-rc.3'
+    '@stylexswc/jest': '0.20.4-rc.3'
+    '@stylexswc/logs': '0.20.4-rc.3'
+    '@stylexswc/macros': '0.20.4-rc.3'
+    '@stylexswc/nested-config': '0.20.4-rc.3'
+    '@stylexswc/nextjs-plugin': '0.20.4-rc.3'
+    '@stylexswc/path-resolver': '0.20.4-rc.3'
+    '@stylexswc/playwright': '0.20.4-rc.3'
+    '@stylexswc/plugin-shared': '0.20.4-rc.3'
+    '@stylexswc/postcss-plugin': '0.20.4-rc.3'
+    '@stylexswc/postcss-value-parser': '0.20.4-rc.3'
+    '@stylexswc/regex': '0.20.4-rc.3'
+    '@stylexswc/rollup-plugin': '0.20.4-rc.3'
+    '@stylexswc/rs-compiler': '0.20.4-rc.3'
+    '@stylexswc/rspack-plugin': '0.20.4-rc.3'
+    '@stylexswc/state': '0.20.4-rc.3'
+    '@stylexswc/state-index': '0.20.4-rc.3'
+    '@stylexswc/structures': '0.20.4-rc.3'
+    '@stylexswc/stylex-js': '0.20.4-rc.3'
+    '@stylexswc/stylex-styleq': '0.20.4-rc.3'
+    '@stylexswc/stylesheet': '0.20.4-rc.3'
+    '@stylexswc/transform': '0.20.4-rc.3'
+    '@stylexswc/turbopack-plugin': '0.20.4-rc.3'
+    '@stylexswc/types': '0.20.4-rc.3'
+    '@stylexswc/typescript-config': '0.20.4-rc.3'
+    '@stylexswc/unplugin': '0.20.4-rc.3'
+    '@stylexswc/utils': '0.20.4-rc.3'
+    '@stylexswc/webpack-plugin': '0.20.4-rc.3'
 
   # The wide half of every package catalogued twice. These ranges are
   # published as `peerDependencies`, so they say what a consumer may install,
@@ -238,6 +236,10 @@ catalogs:
   # that option loads the package, and the compiler then tests the version. A
   # higher range would give a peer error to a project that has an older release
   # and does not use the option.
+  #
+  # `webpack` starts at 5.27, the first release that has a loader function which
+  # `webpack-plugin` needs. `unplugin` also works with an older one, but on the
+  # Node.js versions that we support, such a webpack stops with an error itself.
   peers:
     '@farmfe/core': '>=1.7.11 <2.0.0'
     '@nuxt/kit': '>=3.0.0'
@@ -245,9 +247,10 @@ catalogs:
     '@swc/core': '^1'
     'esbuild': '>=0.25.0'
     'next': '>=15.0.0'
+    'next-rspack': '>=15.3.0'
     'rollup': '>=3.0.0'
     'vite': '>=4.0.0'
-    'webpack': '>=5.0.0'
+    'webpack': '>=5.27.0'
 
   runtime:
     '@stylexjs/babel-plugin': '0.19.2'
@@ -321,7 +324,6 @@ catalogs:
 
   types:
     '@types/babel__core': '^7.20.5'
-    '@types/glob-parent': '^5.1.3'
     '@types/is-glob': '^4.0.4'
     '@types/loader-utils': '^3.0.0'
     '@types/node': '^26.6.6'

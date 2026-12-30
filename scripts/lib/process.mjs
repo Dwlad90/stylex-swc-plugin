@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { constants } from 'node:os';
 
-import { PNPM_NEEDS_SHELL } from './pnpm.mjs';
+import { PNPM_NEEDS_SHELL, quoteArguments } from './pnpm.mjs';
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -84,9 +84,12 @@ export async function run(command, args, { timeoutMs, ...options }) {
   }
 }
 
-/** Runs pnpm as `run` does. See `pnpm.mjs` for the limit of the arguments on Windows. */
+/** Runs pnpm as `run` does. */
 export const runPnpm = (args, options) =>
-  run('pnpm', args, { shell: PNPM_NEEDS_SHELL, ...options });
+  run('pnpm', PNPM_NEEDS_SHELL ? quoteArguments(args) : args, {
+    shell: PNPM_NEEDS_SHELL,
+    ...options,
+  });
 
 /** Tells whether a process ended, also by a signal, which gives no exit code. */
 export const hasEnded = ({ exitCode, signalCode }) => exitCode !== null || signalCode !== null;

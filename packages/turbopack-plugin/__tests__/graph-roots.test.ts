@@ -1,25 +1,18 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { symlinkSync } from 'node:fs';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
 import { listGraphRoots } from '../src/carrier-setup';
 import type { GraphRootsOptions } from '../src/graph-roots';
 import { writeFiles } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let projectDir: string;
 
 beforeEach(() => {
   // The name has characters that a glob library reads as a pattern.
-  projectDir = path.join(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-roots-'))),
-    '(a) [b]'
-  );
-});
-
-afterEach(() => {
-  rmSync(path.dirname(projectDir), { recursive: true, force: true });
+  projectDir = path.join(makeTemporaryDirectory('roots'), '(a) [b]');
 });
 
 const write = (...files: string[]): void =>
@@ -56,6 +49,74 @@ describe('the route files', () => {
       'pages/_app.js',
       'pages/deep/[...all].tsx',
     ]);
+  });
+
+  // The files that Next.js reads in a route directory and that can have a component or a handler.
+  // Other special files, such as `icon` and `sitemap`, are not in the page.
+  test('are each special file of the App Router that can have styles', () => {
+    const special = [
+      'default',
+      'error',
+      'forbidden',
+      'global-error',
+      'global-not-found',
+      'layout',
+      'loading',
+      'not-found',
+      'page',
+      'route',
+      'template',
+      'unauthorized',
+    ].map(name => `app/${name}.js`);
+
+    write(...special, 'app/icon.js', 'app/sitemap.js', 'app/Page.js', 'app/page.test.js');
+
+    expect(list()).toEqual(special);
+  });
+
+  // Next.js makes no route from such a directory, so its files are in no page.
+  test('are not in a private folder of the App Router', () => {
+    write(
+      'app/_drafts/page.js',
+      'app/blog/_parts/deep/page.js',
+      // `%5F` is how a route can start with this character.
+      'app/%5Fshown/page.js',
+      'app/my_part/page.js',
+      'app/@slot/page.js',
+      'pages/_error.js',
+      'pages/_private/a.js'
+    );
+
+    expect(list()).toEqual([
+      'app/%5Fshown/page.js',
+      'app/@slot/page.js',
+      'app/my_part/page.js',
+      'pages/_error.js',
+      'pages/_private/a.js',
+    ]);
+  });
+
+  // Next.js adds this module to each MDX file, and no import of the user names it.
+  test('have the components for MDX, which Next.js finds in the project before src', () => {
+    write('src/mdx-components.js', 'app/mdx-components.js', 'mdx-components.css');
+    expect(list()).toEqual(['src/mdx-components.js']);
+
+    write('mdx-components.js');
+    expect(list()).toEqual(['mdx-components.js']);
+
+    // As for each module, a file is before a directory.
+    write('mdx-components/index.jsx');
+    expect(list()).toEqual(['mdx-components.js']);
+
+    // This is a search for a module, so `pageExtensions` has no effect.
+    write('mdx-components.tsx', 'mdx-components.page.tsx');
+    expect(list({ pageExtensions: ['page.tsx'] })).toEqual(['mdx-components.tsx']);
+  });
+
+  test('have the components for MDX from a directory', () => {
+    write('mdx-components/index.jsx', 'src/mdx-components.js');
+
+    expect(list()).toEqual(['mdx-components/index.jsx']);
   });
 
   test('have the extensions of the config', () => {
@@ -111,6 +172,17 @@ describe('the route files', () => {
 });
 
 describe('the files of extractionRoots', () => {
+  // The names of the variables have the path in them, so a different path gives the sheet
+  // variables that no code uses.
+  test.runIf(process.platform === 'darwin' || process.platform === 'win32')(
+    'have the letter case of the disk',
+    () => {
+      write('modules/colors.stylex.js');
+
+      expect(list({ extractionRoots: ['Modules/*.js'] })).toEqual(['modules/colors.stylex.js']);
+    }
+  );
+
   test.each([
     ['modules/**/*.js', ['modules/a.js', 'modules/deep/b.js']],
     ['./modules/a.js', ['modules/a.js']],

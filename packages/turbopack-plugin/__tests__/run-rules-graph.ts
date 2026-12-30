@@ -16,6 +16,10 @@ export const styled = (mark: number, imports: readonly string[] = []): string =>
     `export const s${mark} = stylex.create({ root: { zIndex: ${mark} } });`,
   ].join('\n');
 
+/** The mark of each rule in a text, sorted. A rule that occurs two times gives two marks. */
+export const marksIn = (text: string): number[] =>
+  Array.from(text.matchAll(/z-index:(\d+)/g), ([, mark]) => Number(mark)).sort((a, b) => a - b);
+
 /** Writes files below a directory. */
 export function writeFiles(directory: string, files: Record<string, string>): void {
   for (const [name, text] of Object.entries(files)) {
@@ -55,6 +59,8 @@ export interface CollectedGraph {
   warnings: string[];
   /** The files that run the loader again when they change. */
   dependencies: string[];
+  /** The files that run the loader again when they appear. */
+  missingDependencies: string[];
   /** The number of searches for an import that Turbopack did. */
   searches: number;
 }
@@ -68,17 +74,22 @@ export async function runRulesGraph({
   followedPackages = [],
   unusedGlobs = [],
   extraConditions = [],
+  swcPluginsKeepImports = false,
   resolve = resolveRelative,
   isInRoot = () => true,
 }: Run): Promise<CollectedGraph> {
   const warnings: string[] = [];
   const dependencies: string[] = [];
+  const missingDependencies: string[] = [];
   let searches = 0;
   const context = loaderContext<Parameters<typeof rulesOfGraph>[0]>({
     sourceMap: false,
     mode: 'production',
     addDependency: (file: string) => {
       dependencies.push(file);
+    },
+    addMissingDependency: (file: string) => {
+      missingDependencies.push(file);
     },
     emitWarning: warning => {
       warnings.push(warning instanceof Error ? warning.message : warning);
@@ -116,17 +127,16 @@ export async function runRulesGraph({
       ...options,
       stateDir,
     },
-    { roots, followedPackages, unusedGlobs, extraConditions }
+    { roots, followedPackages, unusedGlobs, extraConditions, swcPluginsKeepImports }
   );
 
   return {
     rules,
-    marks: Array.from(JSON.stringify(rules).matchAll(/z-index:(\d+)/g), match =>
-      Number(match[1])
-    ).sort((a, b) => a - b),
+    marks: marksIn(JSON.stringify(rules)),
     modules: rules.length,
     warnings,
     dependencies,
+    missingDependencies,
     searches,
   };
 }

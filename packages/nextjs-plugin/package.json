@@ -1,10 +1,12 @@
 {
   "name": "@stylexswc/nextjs-plugin",
   "description": "StyleX plugin for Next.js powered by a Rust NAPI-RS/SWC compiler. Supports Webpack, Rspack, and Turbopack builds with CSS extraction.",
-  "version": "0.20.4-rc.2",
+  "version": "0.20.4-rc.3",
   "private": false,
   "license": "MIT",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     "./turbopack": {
       "types": "./dist/turbopack.d.ts",
@@ -21,6 +23,7 @@
       "import": "./dist/index.js",
       "require": "./dist/index.js"
     },
+    "./stylex.css": "./dist/stylex.css",
     "./package.json": "./package.json"
   },
   "files": [
@@ -48,20 +51,20 @@
   "dependencies": {
     "@stylexswc/plugin-shared": "catalog:internal",
     "@stylexswc/rs-compiler": "catalog:internal",
-    "@stylexswc/rspack-plugin": "catalog:internal",
-    "@stylexswc/turbopack-plugin": "catalog:internal",
-    "@stylexswc/webpack-plugin": "catalog:internal",
-    "next-rspack": "catalog:frameworks"
+    "@stylexswc/turbopack-plugin": "catalog:internal"
   },
   "devDependencies": {
     "@babel/core": "catalog:bundlers",
     "@stylexjs/stylex": "catalog:runtime",
     "@stylexswc/postcss-plugin": "catalog:internal",
+    "@stylexswc/rspack-plugin": "catalog:internal",
     "@stylexswc/typescript-config": "catalog:internal",
+    "@stylexswc/webpack-plugin": "catalog:internal",
     "@types/node": "catalog:types",
     "autoprefixer": "catalog:runtime",
     "lightningcss": "catalog:runtime",
     "next": "catalog:frameworks",
+    "next-rspack": "catalog:frameworks",
     "playwright": "catalog:testing",
     "postcss": "catalog:runtime",
     "react": "catalog:frameworks",
@@ -70,8 +73,10 @@
     "webpack": "catalog:bundlers"
   },
   "peerDependencies": {
+    "@stylexswc/rspack-plugin": "workspace:^",
+    "@stylexswc/webpack-plugin": "workspace:^",
     "next": "catalog:peers",
-    "next-rspack": "catalog:frameworks"
+    "next-rspack": "catalog:peers"
   },
   "bugs": "https://github.com/Dwlad90/stylex-swc-plugin/issues",
   "homepage": "https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#readme",
@@ -92,6 +97,12 @@
   ],
   "main": "dist/index.js",
   "peerDependenciesMeta": {
+    "@stylexswc/rspack-plugin": {
+      "optional": true
+    },
+    "@stylexswc/webpack-plugin": {
+      "optional": true
+    },
     "next-rspack": {
       "optional": true
     }

@@ -53,6 +53,12 @@
   use `value!`, not `value as string`. The assertion form re-states the type
   (and goes stale when the type changes); `!` says only what is meant.
 
+## Code That Reads Well
+
+- A comment states what is true now. The commit message tells the history.
+- Use `filter`, `map` and `reduce` only to make a value. For an effect, use a
+  loop.
+
 ## Commands
 
 Run from within a package directory:

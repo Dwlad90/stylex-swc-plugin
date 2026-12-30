@@ -1,14 +1,16 @@
+import { promises } from 'node:fs';
 import path from 'node:path';
 
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { normalizePath } from '../src/utils/bundledDevCss';
+import { normalizePath } from '../src/utils/filePath';
+import type { StyleXRules } from '../src/utils/getStyleXRules';
 import { PAGE_REPORT_EVENT, STYLESHEET_REPORT_EVENT } from '../src/utils/stylesheetReport';
 import createViteDevSheet from '../src/utils/viteDevSheet';
-import type { StyleXRules } from '../src/utils/viteDevSheet';
-import { placeholder, removeFixtureRoots, writeFixtureRoot } from './viteFixtures';
+import { compiledModuleOf } from '../src/utils/viteEnvironment';
+import { placeholder, removeFixtureRoots, settle, writeFixtureRoot } from './viteFixtures';
 
 const STYLESHEET = '/stylex.css';
 
@@ -54,14 +56,50 @@ async function startServer(
 
 function createSheet({ isBundled = false, hasMarker = false, onBundledRefresh = () => {} } = {}) {
   return createViteDevSheet({
-    bundledDevCss: { enabled: isBundled, configureServer() {}, refresh: onBundledRefresh },
+    bundledDevCss: { enabled: isBundled, refresh: onBundledRefresh },
     cssPlaceholder: hasMarker ? placeholder : false,
+    hasRules: true,
     hasStyleX: () => true,
     hasValidExtension: () => true,
     isSelected: () => true,
     linkPath: () => STYLESHEET,
     rules: {},
   });
+}
+
+/** Holds the first read of a file. All other reads, also those of Vite, get to the disk. */
+function holdFirstRead(name: string) {
+  const start = Promise.withResolvers<true>();
+  const answer = Promise.withResolvers<string>();
+  const readFromDisk = promises.readFile;
+  let isHeld = false;
+  const readFile = vi.spyOn(promises, 'readFile').mockImplementation((file, options) => {
+    if (isHeld || typeof file !== 'string' || path.basename(file) !== name) {
+      return readFromDisk(file, options);
+    }
+
+    isHeld = true;
+    start.resolve(true);
+
+    return answer.promise;
+  });
+
+  return {
+    started: start.promise,
+    finish: answer.resolve,
+    restore: () => {
+      readFile.mockRestore();
+    },
+  };
+}
+
+/** The revision in the report of a stylesheet that is compiled now. */
+function revisionOf(sheet: ReturnType<typeof createSheet>, id: string): number | undefined {
+  const module = compiledModuleOf({}, id, undefined);
+
+  sheet.noteTransform(module);
+
+  return sheet.stylesheetRevisionOf(module);
 }
 
 type SendToPage = (payload: unknown) => void;
@@ -98,6 +136,24 @@ describe('the dev stylesheet', () => {
     await passTime();
 
     expect(send.mock.calls).toEqual([[[STYLESHEET]]]);
+  });
+
+  test('sends one message for two edits at the same time', async () => {
+    const send = vi.fn<(paths: string[]) => void>();
+    const sheet = createSheet();
+    const server = await startServer(send);
+    // The plugin of the framework compiles such a file, so the hook only sends the rules.
+    const edit = (file: string) =>
+      sheet.handleHotUpdate({ file, server, modules: [], read: () => '', timestamp: 0 });
+
+    sheet.configureServer(server);
+    sheet.recordRules('a', rulesOf('a'));
+    await Promise.all([edit('/a.vue'), edit('/b.vue')]);
+    expect(send.mock.calls).toEqual([[[STYLESHEET]]]);
+
+    sheet.recordRules('b', rulesOf('b'));
+    await edit('/b.vue');
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   test('sends the message again after a failure', async () => {
@@ -143,7 +199,7 @@ describe('the dev stylesheet', () => {
     sheet.recordRules('a', rulesOf('a'));
     sheet.configureServer(newServer);
     // Vite closes the old server after it starts the new one.
-    oldServer.watcher.emit('close');
+    await oldServer.close();
     await passTime();
 
     expect(sheet.server).toBe(newServer);
@@ -153,6 +209,67 @@ describe('the dev stylesheet', () => {
     sheet.recordRules('b', rulesOf('b'));
     await passTime();
     expect(sendNew.mock.calls).toEqual([[[STYLESHEET]]]);
+  });
+
+  test('ignores the end of a refresh that an old server started', async () => {
+    const root = await writeFixtureRoot('.stylex-dev-sheet-', { 'global.css': placeholder });
+    const send = vi.fn<(paths: string[]) => void>();
+    const [oldServer, server] = [await startServer(send, root), await startServer(() => {}, root)];
+    const sheet = createSheet({ hasMarker: true });
+    const read = holdFirstRead('global.css');
+
+    try {
+      await Promise.all(
+        [oldServer, server].map(({ moduleGraph }) => moduleGraph.ensureEntryFromUrl('/global.css'))
+      );
+      sheet.configureServer(oldServer);
+      sheet.recordRules('a', rulesOf('a'));
+      await read.started;
+      sheet.recordRules('b', rulesOf('b'));
+      sheet.configureServer(server);
+      read.finish(placeholder);
+      await settle();
+
+      expect(send).not.toHaveBeenCalled();
+      // No rule changed after the restart, so Vite must not update the stylesheet.
+      expect(
+        await sheet.handleHotUpdate({
+          file: '/a.js',
+          modules: [],
+          read: () => '',
+          server,
+          timestamp: 0,
+        })
+      ).toBeUndefined();
+    } finally {
+      read.restore();
+    }
+  });
+
+  // The first refresh waits for the disk, and the second one does not.
+  test('sends no message again when an older refresh ends last', async () => {
+    const root = await writeFixtureRoot('.stylex-dev-sheet-', { 'global.css': placeholder });
+    const send = vi.fn<(paths: string[]) => void>();
+    const server = await startServer(send, root);
+    const sheet = createSheet({ hasMarker: true });
+    const read = holdFirstRead('global.css');
+
+    try {
+      await server.moduleGraph.ensureEntryFromUrl('/global.css');
+      sheet.configureServer(server);
+      sheet.recordRules('a', rulesOf('a'));
+      await read.started;
+      sheet.recordRules('b', rulesOf('b'));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      read.finish(placeholder);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      // Longer than the time before the next refresh.
+      await settle();
+
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      read.restore();
+    }
   });
 
   test('refreshes again for rules that come during a refresh', async () => {
@@ -189,7 +306,7 @@ describe('the dev stylesheet', () => {
         server,
         sheet,
         ...page,
-        revision: sheet.stylesheetRevisionOf(id),
+        revision: revisionOf(sheet, id),
         /** Adds a module with StyleX and waits for the refresh. */
         addRules: async (name: string) => {
           const sent = vi.spyOn(server.ws, 'send');
@@ -224,7 +341,7 @@ describe('the dev stylesheet', () => {
 
       await addRules('a');
       sheet.noteStylesheetRules(id);
-      report({ id, revision: sheet.stylesheetRevisionOf(id) });
+      report({ id, revision: revisionOf(sheet, id) });
 
       expect(send).not.toHaveBeenCalled();
     });
@@ -239,6 +356,34 @@ describe('the dev stylesheet', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    // The message of the edit came too early for this page, and the refresh does not repeat it.
+    test.each(['imported', 'linked'])(
+      'sends the %s stylesheet to a page that missed the message of an edit',
+      async kind => {
+        const { id, report, reportPage, revision, send, server, sheet } = await startPage();
+        const page = sheet.notePage();
+
+        if (kind === 'linked') {
+          await server.transformRequest('/global.css?direct');
+          sheet.noteLinkedStylesheet(`${id}?direct`);
+        }
+
+        sheet.recordRules('a', rulesOf('a'));
+        await sheet.handleHotUpdate({
+          file: '/a.vue',
+          modules: [],
+          read: () => '',
+          server,
+          timestamp: Date.now(),
+        });
+
+        if (kind === 'linked') reportPage({ page, isRestored: false });
+        else report({ id, revision });
+
+        expect(send).toHaveBeenCalledTimes(1);
+      }
+    );
+
     test('sends an update to a page with old HTML only if a page links the stylesheet', async () => {
       const { addRules, id, reportPage, send, server, sheet } = await startPage();
       const oldPage = { page: sheet.notePage(), isRestored: false };
@@ -251,6 +396,21 @@ describe('the dev stylesheet', () => {
       sheet.noteLinkedStylesheet(`${id}?direct`);
       reportPage(oldPage);
       expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    test('sends no update of a linked stylesheet whose file is deleted', async () => {
+      const { addRules, id, reportPage, send, server, sheet } = await startPage();
+      const oldPage = { page: sheet.notePage(), isRestored: false };
+
+      await server.transformRequest('/global.css?direct');
+      sheet.noteLinkedStylesheet(`${id}?direct`);
+      server.watcher.emit('unlink', id);
+      // Vite sends its own message about the file.
+      await settle();
+      await addRules('a');
+      reportPage(oldPage);
+
+      expect(send).not.toHaveBeenCalled();
     });
 
     test('ignores a report that is not correct, or that comes after the server closes', async () => {
@@ -268,7 +428,7 @@ describe('the dev stylesheet', () => {
       ]) {
         report(data);
       }
-      server.watcher.emit('close');
+      await server.close();
       report({ id, revision });
 
       expect(send).not.toHaveBeenCalled();
@@ -345,9 +505,10 @@ describe('the dev stylesheet', () => {
     });
 
     // The browser can show old code and an old stylesheet from its cache.
-    test('loads a page again after a step back if the rules changed', async () => {
-      const { oldPage, reportPage, send, sheet } = await startPage();
+    test('loads a page again after a step back if an edit changed the rules', async () => {
+      const { oldPage, reportPage, send, server, sheet } = await startPage();
 
+      server.watcher.emit('change', '/a.js');
       reportPage({ page: sheet.notePage(), isRestored: true });
       expect(send).not.toHaveBeenCalled();
 
@@ -356,6 +517,20 @@ describe('the dev stylesheet', () => {
       reportPage({ ...oldPage, isRestored: true });
       expect(send).toHaveBeenCalledTimes(2);
       expect(send).toHaveBeenLastCalledWith({ type: 'full-reload', path: '*' });
+    });
+
+    // The modules of the first page compile after its HTML, and this also changes the rules.
+    test('sends only an update after a step back if no file changed', async () => {
+      const { oldPage, reportPage, send } = await startPage();
+
+      reportPage(oldPage);
+      reportPage({ ...oldPage, isRestored: true });
+
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1]?.[0]).toMatchObject({
+        type: 'update',
+        updates: [{ type: 'css-update', path: STYLESHEET }],
+      });
     });
 
     test('sends one update to the first page, which got no message before', async () => {
@@ -367,6 +542,21 @@ describe('the dev stylesheet', () => {
 
       expect(send).not.toHaveBeenCalled();
       expect(broadcast.mock.calls).toEqual([[[STYLESHEET]]]);
+    });
+
+    // Each load of a page adds one, and a dev server can run for days.
+    test('forgets the oldest pages if there are too many', async () => {
+      const { oldPage, reportPage, send, sheet } = await startPage();
+      const pages = Array.from({ length: 1000 }, () => sheet.notePage());
+
+      sheet.recordRules('b', rulesOf('b'));
+      await passTime();
+      reportPage(oldPage);
+      expect(send).not.toHaveBeenCalled();
+
+      reportPage({ page: pages[0], isRestored: false });
+      reportPage({ page: pages.at(-1), isRestored: false });
+      expect(send).toHaveBeenCalledTimes(2);
     });
 
     test('ignores a report that is not correct, or that comes after the server closes', async () => {
@@ -382,7 +572,7 @@ describe('the dev stylesheet', () => {
       ]) {
         reportPage(data);
       }
-      server.watcher.emit('close');
+      await server.close();
       reportPage(oldPage);
 
       expect(send).not.toHaveBeenCalled();
@@ -397,7 +587,7 @@ describe('the dev stylesheet', () => {
     await passTime();
 
     expect(sheet.server).toBeNull();
-    expect(sheet.noteCompile({}, 'a', false, undefined)).toBe(true);
+    expect(sheet.acceptCompile(compiledModuleOf({}, 'a', undefined), false)).toBe(true);
     expect(logged).not.toHaveBeenCalled();
   });
 });

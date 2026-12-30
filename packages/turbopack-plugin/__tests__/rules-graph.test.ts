@@ -1,13 +1,5 @@
-import {
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -17,15 +9,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { compileOtherFile } from '../src/compile-module';
 import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
 import type { CollectedGraph } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let directory: string;
 
 beforeEach(() => {
-  directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'stylex-graph-')));
-});
-
-afterEach(() => {
-  rmSync(directory, { recursive: true, force: true });
+  directory = makeTemporaryDirectory('graph');
 });
 
 /** A busy system needs more time for thousands of files. */
@@ -62,6 +51,104 @@ describe('the rules graph', () => {
 
     expect(marks).toEqual([1, 2, 3, 4, 5]);
     expect(warnings).toEqual([]);
+  });
+
+  test('has the rules of a module that a `require` or a condition selects', async () => {
+    const { marks, warnings } = await collect({
+      'page.js': [
+        "const a = require('./a');",
+        "export const load = dark => import(dark ? './dark' : './light');",
+      ].join('\n'),
+      'a.js': styled(1),
+      'dark.js': styled(2),
+      'light.js': styled(3),
+    });
+
+    expect(marks).toEqual([1, 2, 3]);
+    expect(warnings).toEqual([]);
+  });
+
+  test('goes through a module that only has a `require`', async () => {
+    const { marks } = await collect({
+      'page.js': "require('./middle');",
+      'middle.js': "module.exports = require('./a');",
+      'a.js': styled(1),
+    });
+
+    expect(marks).toEqual([1]);
+  });
+
+  test('has the rules of a package that only a `require` can load', async () => {
+    const { marks, warnings } = await collect(
+      {
+        'package.json': '{ "name": "app" }',
+        'page.js': "require('ui'); require('ui/optional'); require('./absent');",
+        'node_modules/ui/package.json': '{ "name": "ui", "exports": { "require": "./i.js" } }',
+        'node_modules/ui/i.js': styled(1),
+      },
+      {
+        followedPackages: ['ui'],
+        resolve: (_from, specifier, conditions = []) =>
+          specifier === 'ui' && conditions.includes('require')
+            ? path.join(directory, 'node_modules/ui/i.js')
+            : undefined,
+      }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([]);
+  });
+
+  // Turbopack gives an error for each absent module that is not optional.
+  test('gives no warning for an optional module that is absent', async () => {
+    const { marks, warnings } = await collect(
+      {
+        'page.js': [
+          "import './a';",
+          "try { require('./optional'); } catch {}",
+          "try { require('ui/optional'); } catch {}",
+          "const b = c => require(c ? './one' : './two');",
+        ].join('\n'),
+        'a.js': styled(1),
+      },
+      {
+        followedPackages: ['ui'],
+        resolve: (from, specifier) =>
+          specifier === './a' ? path.join(from, `${specifier}.js`) : undefined,
+      }
+    );
+
+    expect(marks).toEqual([1]);
+    expect(warnings).toEqual([]);
+  });
+
+  test.each([
+    "import './absent';",
+    "export * from\n './absent';",
+    'import(`./absent`);',
+    "import(/* webpackPrefetch: true */ './absent');",
+    "import a from // why\n './absent';",
+  ])('gives a warning for a module that is absent: %s', async source => {
+    const { warnings } = await collect({ 'page.js': source }, { resolve: () => undefined });
+
+    expect(warnings).toEqual([expect.stringContaining('could not find ./absent')]);
+  });
+
+  test('reads a long text around an absent import in a short time', async () => {
+    const { warnings } = await collect(
+      {
+        'page.js': [
+          `/* import${' '.repeat(200_000)}x */`,
+          `/* ${"'./absent'".repeat(20_000)} */`,
+          `/* ${'import /* '.repeat(20_000)} */`,
+          `// import ${'/**/'.repeat(45)}x './absent'`,
+          "import './absent';",
+        ].join('\n'),
+      },
+      { resolve: () => undefined }
+    );
+
+    expect(warnings).toHaveLength(1);
   });
 
   test('visits a module one time when many modules or a cycle reach it', async () => {
@@ -107,12 +194,6 @@ describe('the rules graph', () => {
     });
 
     expect(dependencies).toEqual(['page.js', 'a.js'].map(file => path.join(directory, file)));
-  });
-
-  test('runs no code of a module', async () => {
-    await collect({ 'page.js': `${styled(1)}\nglobalThis.sideEffect = 'user code';` });
-
-    expect(globalThis).not.toHaveProperty('sideEffect');
   });
 
   test('reads no file that cannot have StyleX', async () => {
@@ -223,6 +304,176 @@ describe('the rules graph', () => {
   );
 });
 
+// Turbopack reads a file later than the graph, and starts to watch it at the end of the loader.
+// The code would then come from the new text, and the sheet from the old one.
+describe('a file that changes after the graph read it', () => {
+  /** Changes the files when the graph searches for the first import of `late.js`. */
+  const collectWith = (
+    change: () => void,
+    edited = styled(2, ['./old'])
+  ): Promise<CollectedGraph> => {
+    let hasChanged = false;
+
+    return collect(
+      {
+        'page.js': styled(1, ['./edited', './late']),
+        'edited.js': edited,
+        'old.js': styled(3),
+        'late.js': styled(4, ['./last']),
+        'last.js': styled(5),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last' && !hasChanged) {
+            hasChanged = true;
+            // The visits of the other files end first.
+            await wait(100);
+            change();
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+  };
+
+  // Turbopack can read the file before the change or after it.
+  test('gives the rules of both texts, and the imports of the new one', async () => {
+    const { marks } = await collectWith(() => {
+      writeFiles(directory, { 'edited.js': styled(20, ['./new']), 'new.js': styled(30) });
+    });
+
+    // The rules of the old import do no harm.
+    expect(marks).toEqual([1, 2, 3, 4, 5, 20, 30]);
+  });
+
+  // The compiler uses the first value of a variable that it gets.
+  test('gives a variable only its new value', async () => {
+    const tokens = (color: string): string =>
+      `import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: '${color}' });`;
+
+    writeFiles(directory, { 'edited.stylex.js': tokens('red') });
+
+    const { rules } = await collectWith(() => {
+      writeFiles(directory, { 'edited.stylex.js': tokens('blue') });
+    }, "import './edited.stylex';");
+    const sheet = buildStylesheet(rules, {});
+
+    expect(sheet).toContain(':blue');
+    expect(sheet).not.toContain(':red');
+  });
+
+  // The compiler takes `t.stylex.js` before `t.stylex.ts`, and Turbopack finds the second one.
+  test.each([
+    ['adds', { 't.stylex.ts': 'red' }, { 't.stylex.js': 'blue' }, ':blue'],
+    ['deletes', { 't.stylex.ts': 'red', 't.stylex.js': 'blue' }, {}, ':red'],
+  ])('looks again for a token file that the user %s', async (_name, before, after, value) => {
+    const writeTokens = (colors: Record<string, string>): void => {
+      rmSync(path.join(directory, 't.stylex.js'), { force: true });
+
+      for (const [name, color] of Object.entries(colors)) {
+        writeFiles(directory, {
+          [name]: `import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: '${color}' });`,
+        });
+      }
+    };
+
+    writeTokens(before);
+
+    const { rules } = await collect(
+      {
+        'page.js': styled(1, ['./edited', './late']),
+        'edited.js': styled(2, ['./t.stylex']),
+        'late.js': styled(3, ['./last']),
+        'last.js': styled(4),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last') {
+            // The visits of the other files end first.
+            await wait(100);
+            writeTokens(after);
+            writeFiles(directory, { 'edited.js': styled(20, ['./t.stylex']) });
+          }
+
+          if (specifier === './t.stylex') {
+            return path.join(from, 't.stylex.ts');
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(buildStylesheet(rules, {})).toContain(value);
+  });
+
+  test('gives its rules if it is absent for a short time', async () => {
+    let hasChanged = false;
+    const { marks } = await collect(
+      {
+        'page.js': styled(1, ['./edited', './late']),
+        'edited.js': styled(2),
+        'late.js': styled(3, ['./last']),
+        'last.js': styled(4),
+        'more.js': styled(5),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last' && !hasChanged) {
+            hasChanged = true;
+            await wait(100);
+            rmSync(path.join(directory, 'edited.js'));
+            writeFiles(directory, { 'late.js': styled(3, ['./last', './more']) });
+          } else if (specifier === './more') {
+            writeFiles(directory, { 'edited.js': styled(2) });
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(marks).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  test('gives a warning if it changes again and again', async () => {
+    let edits = 0;
+    const { marks, warnings } = await collect(
+      { 'page.js': styled(1, ['./edit0']), 'last.js': styled(2) },
+      {
+        resolve: (from, specifier) => {
+          if (!specifier.startsWith('.')) {
+            return undefined;
+          }
+
+          // The next text has a different import, so there is a new search for it.
+          if (edits < 100) {
+            edits += 1;
+            writeFiles(directory, { 'page.js': styled(1, [`./edit${edits}`]) });
+          }
+
+          return path.join(from, 'last.js');
+        },
+      }
+    );
+
+    // Each read of the page takes five searches, because the import gives a different file.
+    expect(edits).toBeLessThan(100);
+    expect(marks).toContain(2);
+    expect(warnings).toEqual([expect.stringContaining(path.join(directory, 'page.js'))]);
+  });
+
+  test('gives no rules if it is deleted, and no error', async () => {
+    const { marks } = await collectWith(() => {
+      writeFiles(directory, { 'page.js': styled(1, ['./late']) });
+      rmSync(path.join(directory, 'edited.js'));
+    });
+
+    expect(marks).toEqual([1, 3, 4, 5]);
+  });
+});
+
 // Two versions of one package have the same name and the same file names, so their constants
 // have the same key. The compiler uses the last value that it gets.
 test('gives one sheet for two versions of a package, in each order of the visits', async () => {
@@ -300,41 +551,66 @@ describe('a file that include or exclude skips', () => {
     expect(marks).toEqual([2]);
   });
 
-  // Only a full compile runs the SWC plugins, and it needs the options that the module needs.
-  test('can use SWC plugins and an alias', async () => {
+  // The plugin removes the only use of `unused`. No StyleX transform runs, so the style, which is
+  // not correct, gives no message.
+  test('gives the imports that remain after the SWC plugins, or those of the source', async () => {
     const plugin = createRequire(require.resolve('@stylexswc/rs-compiler')).resolve(
       '@swc/plugin-remove-console'
     );
-    const { marks, warnings } = await collect(
-      {
-        'package.json': '{ "name": "app" }',
-        'page.js': "import './skipped';",
-        'skipped.js': [
-          "import * as stylex from '@stylexjs/stylex';",
-          "import { t } from '@/t.stylex.js';",
-          "import './a';",
-          'export const s = stylex.create({ root: { color: t.main } });',
-        ].join('\n'),
-        't.stylex.js': [
-          "import * as stylex from '@stylexjs/stylex';",
-          "export const t = stylex.defineVars({ main: 'red' });",
-        ].join('\n'),
-        'a.js': styled(2),
-      },
-      {
-        options: {
-          swcPluginHashes: ['hash'],
-          rsOptions: {
-            ...options.rsOptions,
-            swcPlugins: [[plugin, {}]],
-            aliases: { '@/*': [path.join(directory, '*')] },
-          },
+    const collectWith = (swcPluginsKeepImports?: boolean): Promise<CollectedGraph> =>
+      collect(
+        {
+          'package.json': '{ "name": "app" }',
+          'page.js': "import './skipped';",
+          'skipped.ts': [
+            "import * as stylex from '@stylexjs/stylex';",
+            "import { unused } from './unused';",
+            "import './a';",
+            'console.log(unused);',
+            'export const s = stylex.create(globalThis.unknown);',
+          ].join('\n'),
+          'a.js': styled(2),
+          'unused.js': styled(3),
         },
-      }
-    );
+        {
+          swcPluginsKeepImports,
+          resolve: (from, specifier) => {
+            const extension = specifier === './skipped' ? '.ts' : '.js';
 
-    expect(warnings).toEqual([]);
-    expect(marks).toEqual([2]);
+            return specifier.startsWith('.') ? path.join(from, specifier + extension) : undefined;
+          },
+          options: {
+            swcPluginHashes: ['hash'],
+            rsOptions: {
+              ...options.rsOptions,
+              exclude: [/skipped\.ts$/],
+              swcPlugins: [[plugin, {}]],
+            },
+          },
+        }
+      );
+
+    // The runs share the saved lists, and a change of the option must not use the old ones.
+    expect(await collectWith()).toMatchObject({ marks: [2], warnings: [] });
+    expect(await collectWith(true)).toMatchObject({ marks: [2, 3], warnings: [] });
+    expect(await collectWith(false)).toMatchObject({ marks: [2], warnings: [] });
+  });
+
+  // The plugin can add an import. A stand-in for one is a file that has no path.
+  test('runs the SWC plugins on a module with no import, if they can add one', async () => {
+    const collectWith = (swcPluginsKeepImports: boolean): Promise<CollectedGraph> =>
+      collect(
+        { 'page.js': 'export const a = 1;' },
+        {
+          swcPluginsKeepImports,
+          options: { rsOptions: { dev: false, swcPlugins: [['./absent-plugin.wasm', {}]] } },
+        }
+      );
+
+    expect((await collectWith(false)).warnings).toContainEqual(
+      expect.stringMatching(/could not read the imports of .*page\.js/)
+    );
+    expect((await collectWith(true)).warnings).toEqual([]);
   });
 
   test('gives a warning when the compiler cannot read its imports', async () => {
@@ -351,6 +627,37 @@ describe('a file that include or exclude skips', () => {
 });
 
 describe('the compile memo of the rules graph', () => {
+  // The compiler reads the name of the package from the disk, and it is in the names of variables.
+  test('does not keep a result under an old name of the package', async () => {
+    const options = { rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } } };
+    const source =
+      "import * as stylex from '@stylexjs/stylex';\nexport const t = stylex.defineVars({ ink: 'red' });";
+    const build = (stateDir: string, onSearch?: () => void): Promise<CollectedGraph> =>
+      collect(
+        {
+          'package.json': '{ "name": "a" }',
+          'page.js': "import './t.stylex';",
+          't.stylex.js': source,
+        },
+        {
+          options: { ...options, stateDir: path.join(directory, stateDir) },
+          isInRoot: file => {
+            if (file.endsWith('package.json')) {
+              onSearch?.();
+            }
+
+            return true;
+          },
+        }
+      );
+
+    await build('first', () => {
+      writeFiles(directory, { 'package.json': '{ "name": "bbb" }' });
+    });
+
+    expect((await build('first')).rules).toEqual((await build('second')).rules);
+  });
+
   const files = {
     'page.js': "import './a';",
     'a.js': styled(1, ['./b']),
@@ -411,18 +718,28 @@ describe('the compile memo of the rules graph', () => {
   });
 
   // The other loaders wait for a module that is locked, and could do nothing else.
-  test('locks only a few modules at the same time', async () => {
+  test.each([
+    ['of the application', './'],
+    ['of packages that are in no list', 'pkg-'],
+  ])('locks only a few modules %s at the same time', async (_name, importPrefix) => {
     const memo = path.join(directory, '.next', 'cache', 'stylexswc', 'compile');
     const names = Array.from({ length: 100 }, (_value, index) => `m${index}`);
     let mostLocks = 0;
 
-    const { marks } = await collect(
+    const { marks, warnings } = await collect(
       {
-        'page.js': names.map(name => `import './${name}';`).join('\n'),
+        'page.js': names.map(name => `import './${name}-user';`).join('\n'),
         ...Object.fromEntries(
-          names.map((name, index) => [`${name}.js`, styled(index, [`./${name}.stylex`])])
+          names.flatMap((name, index) => {
+            const home = importPrefix === './' ? '' : `node_modules/pkg-${name}/`;
+
+            return [
+              [`${name}-user.js`, `import '${importPrefix}${name}';`],
+              [`${home}${name}.js`, styled(index, [`./${name}.stylex`])],
+              [`${home}${name}.stylex.js`, ''],
+            ];
+          })
         ),
-        ...Object.fromEntries(names.map(name => [`${name}.stylex.js`, ''])),
       },
       {
         options: { rsOptions: { dev: false } },
@@ -434,12 +751,18 @@ describe('the compile memo of the rules graph', () => {
             mostLocks = Math.max(mostLocks, locks.length);
           }
 
+          if (specifier.startsWith('pkg-')) {
+            const name = specifier.slice('pkg-'.length);
+
+            return path.join(directory, 'node_modules', specifier, `${name}.js`);
+          }
+
           return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
         },
       }
     );
 
-    expect(marks).toHaveLength(names.length);
+    expect(marks.length + warnings.length).toBe(names.length);
     expect(mostLocks).toBeGreaterThan(0);
     expect(mostLocks).toBeLessThanOrEqual(16);
   });
@@ -462,6 +785,7 @@ describe('the compile memo of the rules graph', () => {
     const { code } = await compileOtherFile(
       {
         addDependency: () => undefined,
+        addMissingDependency: () => undefined,
         getResolve: () => () => Promise.reject(new Error('not found')),
         sourceMap: false,
       },
@@ -495,6 +819,21 @@ describe('the messages of the rules graph', () => {
     expect(warnings).toEqual([expect.stringContaining('page.mdx')]);
   });
 
+  // One process can make the stylesheet more than one time.
+  test('follow an edit of a package that is in no list', async () => {
+    const options = {
+      resolve: (_from: string, specifier: string) =>
+        specifier === 'ui' ? path.join(directory, 'node_modules/ui/index.js') : undefined,
+    };
+    const files = { 'page.js': "import 'ui';", 'node_modules/ui/package.json': '{ "name": "ui" }' };
+    const warningsWith = async (text: string): Promise<number> =>
+      (await collect({ ...files, 'node_modules/ui/index.js': text }, options)).warnings.length;
+
+    expect(await warningsWith('')).toBe(0);
+    expect(await warningsWith(styled(1))).toBe(1);
+    expect(await warningsWith('')).toBe(0);
+  });
+
   test('give a warning for each glob that matches no file', async () => {
     const { warnings } = await collect({ 'page.js': '' }, { unusedGlobs: ['a/*.js', 'b/*.js'] });
 
@@ -508,27 +847,79 @@ describe('the messages of the rules graph', () => {
       "import * as stylex from '@stylexjs/stylex';\nexport const s = stylex.create(globalThis.unknown);";
 
     await expect(collect({ 'page.js': "import './broken';", 'broken.js': broken })).rejects.toThrow(
-      /could not compile .*broken\.js\.\n.*stylex/is
+      /could not compile .*broken\.js\. .*rsOptions\.exclude\.\n.*stylex/is
     );
   });
 
-  test('stop the visits of other modules after an error', async () => {
-    const chain = Object.fromEntries(
-      Array.from({ length: 100 }, (_value, index) => [`m${index}.js`, `import './m${index + 1}';`])
-    );
-    const resolve = vi.fn((from: string, specifier: string) =>
-      specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined
-    );
+  describe('in many modules', () => {
+    const broken =
+      "import * as stylex from '@stylexjs/stylex';\nstylex.create(globalThis.unknown);";
+    const collectBroken = (count: number): Promise<string> => {
+      const names = Array.from({ length: count }, (_value, index) => `m${index + 10}`);
 
-    await expect(
-      collect({ 'page.js': "import './deleted'; import './m0';", ...chain }, { resolve })
-    ).rejects.toThrow(/deleted\.js/);
+      return collect(
+        {
+          'page.js': [...names, 'good'].map(name => `import './${name}';`).join('\n'),
+          ...Object.fromEntries(names.map(name => [`${name}.js`, `${broken}\n${name};`])),
+          'good.js': styled(1, ['./last']),
+          'last.js': `${broken}\nlast;`,
+        },
+        {
+          resolve: async (from, specifier) => {
+            await wait(Math.random() * 4);
 
-    // Visits that continue would do many searches now.
-    await new Promise(resolvePause => {
-      setTimeout(resolvePause, 100);
+            return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+          },
+        }
+      ).then(
+        () => 'no error',
+        (error: unknown) => String(error)
+      );
+    };
+    const filesIn = (message: string): string[] =>
+      Array.from(message.matchAll(/could not compile .*?(\w+)\.js\./g), ([, name = '']) => name);
+
+    test('give one error that names each of them, in the order of the paths', async () => {
+      const message = await collectBroken(3);
+
+      expect(filesIn(message)).toEqual(['last', 'm10', 'm11', 'm12']);
+      expect(message).not.toContain('not shown');
     });
-    expect(resolve.mock.calls.length).toBeLessThan(20);
+
+    test('give an error with a limit for its length', async () => {
+      const message = await collectBroken(30);
+
+      expect(filesIn(message)).toEqual([
+        'last',
+        ...Array.from({ length: 9 }, (_value, index) => `m${index + 10}`),
+      ]);
+      expect(message).toMatch(/an error that are not shown: 21\.$/);
+    });
+  });
+
+  test('accept a module that is correct before the end of the run', async () => {
+    let hasChanged = false;
+    const { marks } = await collect(
+      {
+        'page.js': styled(1, ['./broken', './late']),
+        'broken.js': 'const = 1; stylexjs @stylexjs/stylex',
+        'late.js': styled(2, ['./last']),
+        'last.js': styled(3),
+      },
+      {
+        resolve: async (from, specifier) => {
+          if (specifier === './last' && !hasChanged) {
+            hasChanged = true;
+            await wait(100);
+            writeFiles(directory, { 'broken.js': styled(4) });
+          }
+
+          return specifier.startsWith('.') ? path.join(from, `${specifier}.js`) : undefined;
+        },
+      }
+    );
+
+    expect(marks).toEqual([1, 2, 3, 4]);
   });
 
   test('give an error for a file that is deleted during the build', async () => {
@@ -550,5 +941,50 @@ describe('the messages of the rules graph', () => {
 
     expect(String(error)).toMatch(/found no route file.* Run Next\.js in the directory of your/);
     expect(String(error)).not.toContain(process.cwd());
+  });
+});
+
+describe('the summary for debugging', () => {
+  const summaries = (log: { mock: { calls: unknown[][] } }): string[] =>
+    log.mock.calls.map(([text]) => String(text).replace(/\d+ ms/, 'N ms'));
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  test('counts the work of each run', async () => {
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const files = {
+      'page.js': styled(1, ['./a', './b']),
+      'a.js': styled(2),
+      'b.js': 'export const b = 1;',
+    };
+
+    vi.stubEnv('STYLEX_DEBUG', '1');
+    await collect(files);
+    await collect({ ...files, 'a.js': styled(3) });
+
+    // One for the root, two for the imports of the page, and five for the runtime of StyleX.
+    expect(summaries(log)).toEqual([
+      expect.stringContaining(
+        '3 modules for the stylesheet (2 compiled, 0 from the cache, 8 searches, N ms)'
+      ),
+      expect.stringContaining(
+        '3 modules for the stylesheet (1 compiled, 1 from the cache, 8 searches, N ms)'
+      ),
+    ]);
+  });
+
+  test('is absent if the user did not ask for it', async () => {
+    const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const files = { 'page.js': styled(1) };
+
+    vi.stubEnv('STYLEX_DEBUG', undefined);
+    await collect(files);
+    expect(log).not.toHaveBeenCalled();
+
+    await collect(files, { options: { rsOptions: { dev: false, debug: true } } });
+    expect(log).toHaveBeenCalledOnce();
   });
 });

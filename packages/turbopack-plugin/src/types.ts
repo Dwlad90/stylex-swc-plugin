@@ -21,8 +21,8 @@ export type PathPattern = string | RegExp | RegExpJson;
 
 /** The compiler options in the form that a loader gets. */
 export type LoaderCompilerOptions = Omit<Partial<StyleXOptions>, 'include' | 'exclude'> & {
-  include?: PathPattern[];
-  exclude?: PathPattern[];
+  readonly include?: readonly PathPattern[];
+  readonly exclude?: readonly PathPattern[];
 };
 
 /** What each setup gives to the loader that compiles a module. */
@@ -30,8 +30,8 @@ export interface CompileOptions extends LoaderVersions {
   readonly stylexImports?: StyleXOptions['importSources'];
   readonly rsOptions?: LoaderCompilerOptions;
   /**
-   * A hash of the file of each SWC plugin in `rsOptions`. The file can change and keep its
-   * path, and the results of the old one are then not correct. Absent if a file was not found.
+   * A hash of the file of each SWC plugin in `rsOptions`, and of the version of SWC. The file
+   * can change and keep its path, and the results of the old one are then not correct. Absent if a file was not found.
    */
   readonly swcPluginHashes?: readonly string[];
 }
@@ -60,6 +60,8 @@ export interface LedgerLoaderOptions extends CompileOptions {
   readonly stateDir: string;
   /** The absolute path of the change stamp. */
   readonly changeStamp: string;
+  /** The hash of the options that made the rules in the ledger. */
+  readonly optionsHash: string;
 }
 
 /** The options of a loader in the carrier setup. */

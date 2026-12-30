@@ -1,7 +1,7 @@
 {
   "name": "@stylexswc/webpack-plugin",
   "description": "StyleX plugin for webpack powered by a Rust NAPI-RS/SWC compiler. Fast StyleX transforms and CSS extraction without Babel.",
-  "version": "0.20.4-rc.2",
+  "version": "0.20.4-rc.3",
   "private": false,
   "license": "MIT",
   "sideEffects": [
@@ -52,6 +52,9 @@
     "vitest": "catalog:testing",
     "webpack": "catalog:bundlers"
   },
+  "peerDependencies": {
+    "webpack": "catalog:peers"
+  },
   "bugs": "https://github.com/Dwlad90/stylex-swc-plugin/issues",
   "homepage": "https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/webpack-plugin#readme",
   "keywords": [
@@ -67,6 +70,11 @@
     "webpack-plugin"
   ],
   "main": "dist/index.js",
+  "peerDependenciesMeta": {
+    "webpack": {
+      "optional": true
+    }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Dwlad90/stylex-swc-plugin.git",

@@ -581,6 +581,41 @@ fn styles_registered_against_a_shape_the_walk_cannot_read_say_so() {
   assert_eq!(body_shapes(&body), vec!["import", "var", "var"]);
 }
 
+/// Without the option, a registration keeps the rules and queues no injection call. The
+/// warning does not depend on the option.
+#[test]
+fn a_registration_without_the_option_queues_no_injection() {
+  let mut state = state_with(None);
+
+  state.register_styles(
+    &call_expr("create"),
+    &regular_style("x1e2nbdu", ".x1e2nbdu{color:red}", None),
+    &object_expr(),
+    None,
+  );
+
+  assert!(state.pending_module_items.is_empty());
+  assert_eq!(state.metadata().values().flatten().count(), 1);
+
+  let messages = logged_at(Level::Warn, || {
+    state.register_styles(
+      &call_expr("create"),
+      &regular_style("x1t137rt", ".x1t137rt{display:block}", None),
+      &Expr::Ident(create_ident("elsewhere")),
+      None,
+    );
+  });
+
+  assert!(
+    messages
+      .iter()
+      .any(|message| message.contains("are not injected") && message.contains("Identifier")),
+    "the warning did not name the shape that cannot be found: {messages:?}"
+  );
+  assert!(state.pending_module_items.is_empty());
+  assert_eq!(state.metadata().values().flatten().count(), 2);
+}
+
 /// A hoisted call is the shape production hands over: the call site holds a
 /// reference to the declaration the object moved to, and the object reaches
 /// the state as the fallback hash. The reference names nothing the placement

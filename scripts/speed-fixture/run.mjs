@@ -58,7 +58,7 @@ async function measure(options) {
   const machine = [
     `next@${install.nextVersion}, react@${install.reactVersion}, Node.js ${process.versions.node}`,
     `${cpus()[0].model}, ${cpus().length} cores, ${Math.round(totalmem() / 2 ** 30)} GiB, ${process.platform}`,
-    `${options.modules} modules, seed ${options.seed}, ${options.runs} runs`,
+    `${options.modules} modules, ${options.tokenFiles} token files, seed ${options.seed}, ${options.runs} runs`,
   ];
 
   console.log(machine.join('\n'));

@@ -27,25 +27,15 @@ export function resolveSourceMapOptions(
   rsOptions: Partial<StyleXOptions>,
   sourceMapsEnabled?: boolean
 ): ResolvedSourceMapOptions {
-  // The bundler drops the emitted map when its own `devtool` is off, so
-  // building one is pure waste. Only an explicit `false` disables it:
-  // `undefined` means the host never told us — Turbopack's loader context is a
-  // partial webpack shim and may not define `this.sourceMap` — and treating
-  // that as "off" would silently strip source maps from every file.
+  // The bundler drops the map if its own `devtool` is off. `undefined` does not
+  // mean off: the loader context of Turbopack may not have `this.sourceMap`.
   const sourceMap =
     rsOptions.sourceMap ?? (sourceMapsEnabled === false ? SourceMaps.False : undefined);
 
-  // `sourcesContent` embeds the entire authored file in the map. That is what
-  // Chrome DevTools needs in development — without it, it re-fetches the source
-  // over `webpack-internal://` and fails — but in a production build it is pure
-  // payload, and it publishes the source to anyone who can reach the `.map`.
-  //
-  // Hence the default is the build mode rather than the compiler's own `true`.
-  // The asymmetry with `sourceMap` above is deliberate: a map with no
-  // `sourcesContent` still degrades gracefully — the bundler re-supplies the
-  // text from the module source, and a production `sources` URL is fetchable
-  // over http — whereas a missing map degrades to nothing at all. So "the host
-  // never told us" keeps the map and drops the inlined text.
+  // `sourcesContent` has the full source file. Chrome DevTools needs it in
+  // development, because it cannot get the source from `webpack-internal://`. In
+  // production it makes the map larger, and shows the source to each person who
+  // can get the map. The bundler can add the text from the module if necessary.
   const inlineSourcesContent =
     rsOptions.inlineSourcesContent ?? rsOptions.dev ?? process.env.NODE_ENV !== 'production';
 

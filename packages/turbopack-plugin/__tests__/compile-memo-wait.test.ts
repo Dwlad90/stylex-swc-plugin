@@ -1,13 +1,13 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 import type { StyleXTransformResult } from '@stylexswc/rs-compiler';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { memoizeCompile } from '../src/compile-memo';
 import type { MemoRequest } from '../src/compile-memo';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 // Counts the reads, which a spy on the module of Node.js cannot do.
 vi.mock('node:fs', async importOriginal => {
@@ -19,12 +19,8 @@ vi.mock('node:fs', async importOriginal => {
 let stateDir: string;
 
 beforeEach(() => {
-  stateDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-wait-'));
+  stateDir = makeTemporaryDirectory('memo-wait');
   vi.mocked(readFileSync).mockClear();
-});
-
-afterEach(() => {
-  rmSync(stateDir, { recursive: true, force: true });
 });
 
 const memoDirectory = (): string => path.join(stateDir, 'cache', 'stylexswc', 'compile');
@@ -107,20 +103,16 @@ describe('a loader that waits for the lock of the compile memo', () => {
     await wait(50);
 
     // A second memo makes the entry that the owner of the lock writes.
-    const owner = mkdtempSync(path.join(tmpdir(), 'stylex-memo-owner-'));
+    const owner = makeTemporaryDirectory('memo-owner');
 
-    try {
-      await memoizeCompile({ ...request('new', 'from the owner'), stateDir: owner });
+    await memoizeCompile({ ...request('new', 'from the owner'), stateDir: owner });
 
-      const [name = ''] = readdirSync(path.join(owner, 'cache', 'stylexswc', 'compile'));
+    const [name = ''] = readdirSync(path.join(owner, 'cache', 'stylexswc', 'compile'));
 
-      writeFileSync(
-        entry,
-        readFileSync(path.join(owner, 'cache', 'stylexswc', 'compile', name), 'utf8')
-      );
-    } finally {
-      rmSync(owner, { recursive: true, force: true });
-    }
+    writeFileSync(
+      entry,
+      readFileSync(path.join(owner, 'cache', 'stylexswc', 'compile', name), 'utf8')
+    );
 
     await expect(result).resolves.toHaveProperty('result.code', 'from the owner');
     expect(waiting.compile).not.toHaveBeenCalled();

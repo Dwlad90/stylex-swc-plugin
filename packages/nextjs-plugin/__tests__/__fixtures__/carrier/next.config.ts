@@ -18,6 +18,7 @@ export interface Settings {
   cacheComponents?: boolean;
   cleanBeforeBuild?: boolean;
   cleanDistDir?: boolean;
+  deploymentId?: string;
   extractionPackages?: string[];
   extractionRoots?: string[];
   loaderRuntime?: 'forceWorkerThreads';
@@ -29,6 +30,7 @@ export interface Settings {
   propertyValidationMode?: 'silent' | 'warn';
   resolveAlias?: Record<string, string>;
   rsOptions?: StyleXTurbopackOptions['rsOptions'];
+  transformCss?: string;
   transpilePackages?: string[];
   turbopackCache?: boolean;
   useCSSLayers?: StyleXTurbopackOptions['useCSSLayers'];
@@ -70,6 +72,7 @@ const nextConfig: NextConfig = {
   basePath: settings.basePath,
   cacheComponents: settings.cacheComponents,
   cleanDistDir: settings.cleanDistDir,
+  deploymentId: settings.deploymentId,
   distDir: settings.distDir,
   output: settings.output,
   pageExtensions: settings.pageExtensions,
@@ -107,6 +110,7 @@ export default settings.bundler === 'webpack'
   : withStyleX({
       ...sharedOptions,
       cssExtraction: 'carrier',
+      transformCss: settings.transformCss,
       cleanBeforeBuild: settings.cleanBeforeBuild,
       extractionPackages: settings.extractionPackages,
       extractionRoots: settings.extractionRoots,

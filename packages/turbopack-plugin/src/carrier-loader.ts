@@ -10,12 +10,16 @@ import { rulesOfLedger } from './ledger-rules';
 import type { LedgerContext } from './ledger-rules';
 import { rulesOfGraph } from './rules-graph';
 import type { RulesGraphOptions } from './rules-graph';
+import { transformRules } from './transform-css';
+import type { TransformModule } from './transform-css';
 import type { GraphLoaderOptions, LedgerLoaderOptions, LoaderVersions } from './types';
 
 export type CarrierLoaderOptions = LoaderVersions & {
-  /** The real path of the carrier stylesheet. */
-  readonly carrierPath: string;
+  /** The real path of each file that can be the carrier stylesheet. */
+  readonly carrierPaths: readonly string[];
   readonly sheetOptions: StylesheetOptions;
+  /** The module of the user that changes the rules. */
+  readonly transformCss?: TransformModule;
 } & (
     | {
         /** Where the rules graph starts, and where it stops. Present in a build. */
@@ -29,6 +33,7 @@ export type CarrierLoaderOptions = LoaderVersions & {
 type Context = Pick<
   LoaderContext<CarrierLoaderOptions>,
   | 'addDependency'
+  | 'addMissingDependency'
   | 'emitWarning'
   | 'getOptions'
   | 'getResolve'
@@ -43,7 +48,7 @@ export default async function carrierLoader(this: Context, source: string): Prom
 
   // The rule selects by file name, so a different file with this name gets here.
   // The path of the project can have a link in it, so the real paths are compared.
-  if (realpathSync(this.resourcePath) !== options.carrierPath) {
+  if (!options.carrierPaths.includes(realpathSync(this.resourcePath))) {
     return source;
   }
 
@@ -52,5 +57,11 @@ export default async function carrierLoader(this: Context, source: string): Prom
       ? await rulesOfLedger(this, options.moduleLoader)
       : await rulesOfGraph(this, options.moduleLoader, options.graph);
 
-  return `${source}\n${buildStylesheet(rulesPerModule, options.sheetOptions)}`;
+  const rules = buildStylesheet(rulesPerModule, options.sheetOptions);
+  const { transformCss } = options;
+
+  return [
+    source,
+    transformCss === undefined ? rules : await transformRules(this, transformCss, rules),
+  ].join('\n');
 }

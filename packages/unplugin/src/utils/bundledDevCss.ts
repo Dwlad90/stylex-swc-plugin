@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Connect, ResolvedConfig, ViteDevServer } from 'vite';
 
 import { replaceFirstMarker } from './cssPlaceholder';
+import { normalizePath } from './filePath';
 
 // The runtime id ends in `.js` so that no CSS pipeline, Vite's own included,
 // claims the module by its extension.
@@ -38,7 +39,10 @@ export interface BundledDevCss {
   /** Whether the current Vite config is a bundled dev server with a marker. */
   readonly enabled: boolean;
   configure: (config: ResolvedConfig) => void;
+  /** Adds the hooks to a server. It can still fail to start. */
   configureServer: (server: ViteDevServer) => void;
+  /** Sends the messages to this server, and watches files with it. */
+  useServer: (server: ViteDevServer) => void;
   resolveId: (
     this: ResolveContext,
     id: string,
@@ -47,12 +51,6 @@ export interface BundledDevCss {
   load: (id: string) => string | null;
   /** Asks every connected browser to refetch the stylesheet. */
   refresh: () => void;
-}
-
-// What Vite's `normalizePath` does: the watcher reports native paths, while
-// resolver ids and the CSS pipeline's dependency list use forward slashes.
-export function normalizePath(file: string): string {
-  return path.sep === '\\' ? file.replaceAll('\\', '/') : file;
 }
 
 // The browser side. Runs once per page: it adds one `<link>` where the
@@ -126,7 +124,7 @@ export default function createBundledDevCss(
 
   // Whether a stylesheet carries the marker, by absolute path. Both answers
   // are kept and an edit drops the entry, so a file is read once per version.
-  const carriesMarker = new Map<string, boolean>();
+  const cssMarkerCache = new Map<string, boolean>();
   // Only marker detection is shared; stylesheet rendering must stay fresh.
   const pendingReads = new Map<string, Promise<boolean>>();
   // Served marker files by absolute path, with the href each is served under,
@@ -151,7 +149,7 @@ export default function createBundledDevCss(
   // Bundled serve delegates graph watching to Rolldown. These stylesheets
   // are outside that graph, so register all known inputs with Vite's watcher.
   function watchedFiles(): string[] {
-    const files = new Set([...hrefByFile.keys(), ...carriesMarker.keys(), ...pendingReads.keys()]);
+    const files = new Set([...hrefByFile.keys(), ...cssMarkerCache.keys(), ...pendingReads.keys()]);
     for (const imports of importsByFile.values()) {
       for (const file of imports) files.add(file);
     }
@@ -162,7 +160,7 @@ export default function createBundledDevCss(
   // the bundle keeps linking it, and a file written back under the same
   // path is served again as if nothing happened.
   function forget(file: string): void {
-    carriesMarker.delete(file);
+    cssMarkerCache.delete(file);
     pendingReads.delete(file);
     importsByFile.delete(file);
     latestRender.delete(file);
@@ -274,18 +272,12 @@ export default function createBundledDevCss(
 
     configureServer(devServer) {
       if (!enabled) return;
-      server = devServer;
-
-      // A restarted server brings a fresh watcher, so everything learned on
-      // the previous one is registered again.
-      const known = watchedFiles();
-      if (known.length > 0) devServer.watcher.add(known);
 
       devServer.watcher.on('change', changed => {
         const file = normalizePath(changed);
         // An edit is the one thing that can change whether a file carries
         // the marker, so the cached answer goes; a served file is refetched.
-        carriesMarker.delete(file);
+        cssMarkerCache.delete(file);
         pendingReads.delete(file);
         if (hrefByFile.has(file) || isImported(file)) refresh();
       });
@@ -299,6 +291,15 @@ export default function createBundledDevCss(
         if (hrefByFile.has(file) || isImported(file)) refresh();
       });
       devServer.middlewares.use(serveStylesheet);
+    },
+
+    useServer(devServer) {
+      server = devServer;
+
+      // A restarted server brings a fresh watcher, so everything learned on
+      // the previous one is registered again.
+      const known = watchedFiles();
+      if (enabled && known.length > 0) devServer.watcher.add(known);
     },
 
     // Redirects the import of a stylesheet that carries the marker to the
@@ -323,7 +324,7 @@ export default function createBundledDevCss(
       if (!resolved || !path.isAbsolute(resolved.id)) return null;
 
       const file = normalizePath(resolved.id);
-      let holdsMarker = carriesMarker.get(file);
+      let holdsMarker = cssMarkerCache.get(file);
       while (holdsMarker === undefined) {
         let pending = pendingReads.get(file);
         if (!pending) {
@@ -331,7 +332,7 @@ export default function createBundledDevCss(
           server?.watcher.add(file);
           const read = readFile(file, 'utf8').then(source => {
             const answer = source.includes(marker);
-            if (pendingReads.get(file) === read) carriesMarker.set(file, answer);
+            if (pendingReads.get(file) === read) cssMarkerCache.set(file, answer);
             return answer;
           });
           pendingReads.set(file, read);
@@ -346,7 +347,7 @@ export default function createBundledDevCss(
         }
         // An invalidated read cannot publish its answer; retry or use the
         // answer of the newer read instead of resurrecting stale cache state.
-        holdsMarker = carriesMarker.get(file);
+        holdsMarker = cssMarkerCache.get(file);
       }
       if (!holdsMarker) return null;
 

@@ -430,3 +430,170 @@ mod ident_key_integration {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// rewritten_media_keys — the lists that the thread keeps
+// ---------------------------------------------------------------------------
+
+/// The names depend on the text and on the order of the keys, so each case compares the kept
+/// answer with a new one.
+#[cfg(test)]
+mod rewritten_media_keys_test {
+  use super::*;
+
+  fn min_width(width: usize) -> String {
+    format!("@media (min-width: {width}px)")
+  }
+
+  fn kept_lists() -> usize {
+    REWRITTEN_KEYS.with_borrow(FxHashMap::len)
+  }
+
+  fn forget_lists() {
+    REWRITTEN_KEYS.with_borrow_mut(FxHashMap::clear);
+  }
+
+  #[test]
+  fn gives_the_kept_names_of_the_same_list() {
+    forget_lists();
+    let keys = [min_width(100), min_width(200)];
+
+    let first = rewritten_media_keys(&keys);
+    let second = rewritten_media_keys(&keys);
+
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(second.to_vec(), rewrite_media_keys(&keys));
+    assert_eq!(kept_lists(), 1);
+  }
+
+  #[test]
+  fn tells_lists_apart_by_their_order_and_their_length() {
+    forget_lists();
+    let (a, b) = (min_width(100), min_width(200));
+    let lists = [
+      vec![a.clone(), b.clone()],
+      vec![b.clone(), a.clone()],
+      vec![a],
+      vec![b],
+    ];
+
+    for _ in 0..2 {
+      for keys in &lists {
+        assert_eq!(
+          rewritten_media_keys(keys).to_vec(),
+          rewrite_media_keys(keys)
+        );
+      }
+    }
+
+    assert_eq!(kept_lists(), lists.len());
+  }
+
+  #[test]
+  fn refuses_an_invalid_query_each_time() {
+    forget_lists();
+    let keys = [min_width(100), "@media (min-width: 100px".to_string()];
+
+    for _ in 0..2 {
+      assert!(std::panic::catch_unwind(|| rewritten_media_keys(&keys)).is_err());
+    }
+
+    assert_eq!(kept_lists(), 0);
+  }
+
+  #[test]
+  fn keeps_a_limited_number_of_lists() {
+    forget_lists();
+
+    for width in 1..=MAX_KEPT_LISTS + 1 {
+      let keys = [min_width(width)];
+
+      assert_eq!(
+        rewritten_media_keys(&keys).to_vec(),
+        rewrite_media_keys(&keys)
+      );
+      assert!(kept_lists() <= MAX_KEPT_LISTS);
+    }
+
+    assert_eq!(kept_lists(), 1);
+  }
+
+  #[test]
+  fn does_not_keep_a_list_with_very_long_names() {
+    forget_lists();
+    let conditions = (1..=1_000)
+      .map(|width| format!("(min-width: {width}px)"))
+      .collect::<Vec<_>>();
+    let keys = [format!("@media {}", conditions.join(", "))];
+
+    assert_eq!(
+      rewritten_media_keys(&keys).to_vec(),
+      rewrite_media_keys(&keys)
+    );
+    assert_eq!(kept_lists(), 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// has_media_query — the styles that the transform can change
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod has_media_query_test {
+  use super::*;
+
+  fn object(key: &str, props: Vec<PropOrSpread>) -> KeyValueProp {
+    KeyValueProp {
+      key: PropName::Ident(key.into()),
+      value: Box::new(Expr::Object(ObjectLit {
+        span: DUMMY_SP,
+        props,
+      })),
+    }
+  }
+
+  fn nested(prop: KeyValueProp) -> PropOrSpread {
+    PropOrSpread::Prop(Box::new(Prop::KeyValue(prop)))
+  }
+
+  #[test]
+  fn finds_a_media_key_at_each_depth_below_the_first() {
+    let mut style = object(
+      "color",
+      vec![
+        nested(num_kv(1.0, "red")),
+        nested(str_kv("@media print", "red")),
+      ],
+    );
+
+    for _ in 0..3 {
+      assert!(has_media_query(&[ident_kv("width", "1px"), style.clone()]));
+      style = object(":hover", vec![nested(style)]);
+    }
+  }
+
+  /// The transform gives these styles back as they are.
+  #[test]
+  fn finds_none_in_a_style_that_does_not_change() {
+    let shorthand = PropOrSpread::Prop(Box::new(Prop::Shorthand(Ident::from("print"))));
+
+    for style in [
+      ident_kv("color", "red"),
+      str_kv("@media print", "red"),
+      object("color", vec![]),
+      object(
+        "color",
+        vec![
+          shorthand,
+          nested(str_kv("@media", "red")),
+          nested(str_kv("@supports (color: red)", "red")),
+        ],
+      ),
+    ] {
+      let styles = [style];
+
+      assert!(!has_media_query(&styles));
+      assert_eq!(last_media_query_wins_transform(&styles), styles);
+    }
+  }
+}

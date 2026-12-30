@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { editMarkerOf, editModule } from '../application.mjs';
+import { editLogic, editMarkerOf, editModule } from '../application.mjs';
 import { measureBuild } from './build.mjs';
 import { measureDev } from './dev.mjs';
 import { startMonitor } from './monitor.mjs';
@@ -27,13 +27,16 @@ const percent = share => `${(share * 100).toFixed(0)}%`;
 
 /**
  * The application on the disk. `edit` writes a new marker in one component, and
- * `markers` has the markers that a complete sheet has at this time.
+ * `markers` has the markers that a complete sheet has at this time. `editLogic` changes the
+ * code of the same component, and no style. Both return the new value.
  */
 export function openApplication({ install, browser, root, routes, edited }) {
   const file = path.join(root, edited.file);
   let marker = edited.marker;
   let edits = 0;
+  let logicEdits = 0;
 
+  const change = apply => writeFileSync(file, apply(readFileSync(file, 'utf8')));
   const current = markers => markers.map(item => (item === edited.marker ? marker : item));
 
   return {
@@ -47,11 +50,17 @@ export function openApplication({ install, browser, root, routes, edited }) {
     edit() {
       const newMarker = editMarkerOf(edits);
 
-      writeFileSync(file, editModule(readFileSync(file, 'utf8'), marker, newMarker));
+      change(text => editModule(text, marker, newMarker));
       marker = newMarker;
       edits += 1;
 
       return marker;
+    },
+    editLogic() {
+      logicEdits += 1;
+      change(text => editLogic(text, logicEdits));
+
+      return logicEdits;
     },
   };
 }

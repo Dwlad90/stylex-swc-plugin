@@ -7,12 +7,19 @@ import { describe, expect, test, vi } from 'vitest';
 
 import type { UnpluginStylexRSOptions } from '../src/types';
 
-export type BuiltCssFile = { name: string; source: string };
+export interface BuiltCssFile {
+  name: string;
+  source: string;
+}
 
 export interface BuildSettings {
   /** A second build of the same fixture then starts from the disk cache. */
   keepsCache?: boolean;
   options?: UnpluginStylexRSOptions;
+  /** The file of the bundler config, for `cache.buildDependencies`. */
+  configFile?: string;
+  /** A file that only a child compiler builds. */
+  childEntry?: string;
 }
 
 /** The part of a compiler that both bundlers have. */
@@ -58,8 +65,8 @@ export function testWarmDiskCache({ build, createCompiler, writeFixture }: Bundl
     ['the marker', {}],
     ['a standalone stylesheet', { useCssPlaceholder: false, fileName: 'stylex.css' }],
   ])('when a build starts from the disk cache, with %s', { timeout: 60_000 }, (_name, options) => {
-    const cssOf = async (root: string) => {
-      const files = await build(root, { keepsCache: true, options });
+    const cssOf = async (root: string, settings: BuildSettings = {}) => {
+      const files = await build(root, { keepsCache: true, options, ...settings });
 
       return files.map(({ source }) => source).join('\n');
     };
@@ -71,6 +78,21 @@ export function testWarmDiskCache({ build, createCompiler, writeFixture }: Bundl
       expect(cold).toMatch(/color:\s*red/);
       expect(await cssOf(root)).toBe(cold);
       expect(await cssOf(root)).toBe(cold);
+    });
+
+    test('keeps the rules of a child compiler', async () => {
+      const root = await writeFixture('red');
+
+      await writeFile(
+        path.join(root, 'child.js'),
+        styled('green').replace("import './global.css';", '')
+      );
+
+      const cold = await cssOf(root, { childEntry: './child.js' });
+
+      expect(cold).toMatch(/color:\s*red/);
+      expect(cold).toMatch(/color:\s*green/);
+      expect(await cssOf(root, { childEntry: './child.js' })).toBe(cold);
     });
 
     test('keeps the rules of the modules that did not change', async () => {
@@ -148,6 +170,35 @@ export function testWarmDiskCache({ build, createCompiler, writeFixture }: Bundl
       expect(await cssWith(noCss)).not.toMatch(/color:\s*red/);
       expect(await cssWith(options)).toMatch(/color:\s*red/);
       expect(await cssWith(noCss)).not.toMatch(/color:\s*red/);
+    });
+
+    // The README tells users to set `cache.buildDependencies` for this.
+    test('has no old class names after a change of an option', async () => {
+      const root = await writeFixture('red');
+      const configFile = path.join(root, 'bundler.config.cjs');
+      const cssWithPrefix = async (classNamePrefix: string) => {
+        await writeFile(configFile, `module.exports = '${classNamePrefix}';\n`);
+
+        return cssOf(root, {
+          configFile,
+          options: {
+            ...options,
+            rsOptions: {
+              classNamePrefix,
+              dev: false,
+              unstable_moduleResolution: { type: 'commonJS' },
+            },
+          },
+        });
+      };
+
+      expect(await cssWithPrefix('old')).toMatch(/\.old\w+/);
+
+      const css = await cssWithPrefix('new');
+
+      expect(css).toMatch(/\.new\w+/);
+      expect(css).not.toContain('.old');
+      expect(await cssWithPrefix('new')).toBe(css);
     });
 
     test('has no rules of a module that the build does not use now', async () => {

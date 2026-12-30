@@ -24,633 +24,15 @@ fn get_root_dir(test_path: &Path) -> PathBuf {
   new_cwd
 }
 
-#[allow(dead_code)]
-fn fixture(test_path: &PathBuf, part: &str) -> PathBuf {
-  PathBuf::from(
-    env::var("original_root_dir").unwrap_or(env::current_dir().unwrap().display().to_string()),
-  )
-  .join("fixtures")
-  .join(test_path)
-  .join(part)
-  .clean()
-}
-
 #[cfg(test)]
-mod resolve_path_pnpm_tests {
+mod resolve_file_path_exports_tests {
   use serial_test::serial;
 
-  use crate::resolvers::{
-    resolve_path,
-    tests::{fixture, get_root_dir},
-  };
+  use stylex_utils::collections::Aliases;
 
-  use std::{collections::HashMap, path::PathBuf};
+  use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
-  #[test]
-  #[serial]
-  fn resolve_work_dir_packages() {
-    let test_path = PathBuf::from("workspace-pnpm");
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "test/index.js").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "test/index.js"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "index.js").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "index.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(expected = "Path resolution failed: index.jsx")]
-  fn resolve_work_dir_not_existed_packages() {
-    let test_path = PathBuf::from("workspace-pnpm");
-
-    resolve_path(
-      fixture(&test_path, "index.jsx").as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_with_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/@stylex/open-props/lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/@stylex/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Path resolution failed: node_modules/@stylex/open-props/lib/spaces.stylex.js"
-  )]
-  fn resolve_work_dir_not_existed_external_package_file_with_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/@stylex/open-props/lib/spaces.stylex.js",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Path resolution failed: node_modules/@stylex/close-props/lib/colors.stylex.js"
-  )]
-  fn resolve_work_dir_not_existed_external_package_with_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/@stylex/close-props/lib/colors.stylex.js",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_without_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "node_modules/stylex-lib/colors.stylex.js").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_pnpm_package_file() {
-    assert_eq!(
-      resolve_path(
-        fixture(& PathBuf::from("workspace-pnpm"), "../../node_modules/.pnpm/@stylexjs+open-props@0.7.5/node_modules/@stylexjs/open-props/lib/colors.stylex.js").as_path(),
-        get_root_dir(& PathBuf::from("workspace-pnpm")).as_path(),
-        &mut HashMap::default(),
-
-      ),
-      "node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_npm_package_file() {
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &PathBuf::from("workspace-pnpm"),
-          "../../node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&PathBuf::from("workspace-pnpm")).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_yarn_pnp_package_file() {
-    assert_eq!(
-      resolve_path(
-        fixture(& PathBuf::from("workspace-pnpm"), "../../app/node_modules/.yarn/__virtual__/swc-virtual-123123/node_modules/@stylexjs/open-props/lib/colors.stylex.js").as_path(),
-        get_root_dir(& PathBuf::from("workspace-pnpm")).as_path(),
-        &mut HashMap::default(),
-
-      ),
-      "node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_without_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_with_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/@stylex/theme-lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/@stylex/theme-lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_main_dist_with_namespace() {
-    let test_path = PathBuf::from("workspace-pnpm");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/@stylex/theme-lib-main-dist/dist/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/@stylex/theme-lib-main-dist/dist/colors.stylex.js"
-    );
-  }
-}
-
-#[cfg(test)]
-mod resolve_path_npm_tests {
-  use serial_test::serial;
-
-  use crate::resolvers::{
-    resolve_path,
-    tests::{fixture, get_root_dir},
-  };
-
-  use std::{collections::HashMap, path::PathBuf};
-
-  #[test]
-  #[serial]
-  fn resolve_work_dir_packages() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "test/index.js").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "test/index.js"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "index.js").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "index.js"
-    );
-
-    assert!(get_root_dir(&test_path).join("node_modules").exists());
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(expected = "Path resolution failed: index.jsx")]
-  fn resolve_work_dir_not_existed_packages() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-
-    resolve_path(
-      fixture(&test_path, "index.jsx").as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_with_namespace() {
-    let test_path = PathBuf::from("workspace-npm");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/@stylex/open-props/lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/@stylex/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Path resolution failed: node_modules/@stylex/open-props/lib/spaces.stylex.js"
-  )]
-  fn resolve_work_dir_not_existed_external_package_file_with_namespace() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/@stylex/open-props/lib/spaces.stylex.js",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Path resolution failed: node_modules/@stylex/close-props/lib/colors.stylex.js"
-  )]
-  fn resolve_work_dir_not_existed_external_package_with_namespace() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/@stylex/close-props/lib/colors.stylex.js",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_without_namespace() {
-    let test_path = PathBuf::from("workspace-npm");
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "node_modules/stylex-lib/colors.stylex.js").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_pnpm_package_file() {
-    assert_eq!(
-      resolve_path(
-        fixture(& PathBuf::from("workspace-npm/apps/web"), "../../node_modules/.pnpm/@stylexjs+open-props@0.7.5/node_modules/@stylexjs/open-props/lib/colors.stylex.js").as_path(),
-        get_root_dir(& PathBuf::from("workspace-pnpm")).as_path(),
-        &mut HashMap::default(),
-
-      ),
-      "node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_npm_package_file() {
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &PathBuf::from("workspace-npm/apps/web"),
-          "../../node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&PathBuf::from("workspace-npm/apps/web")).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_yarn_pnp_package_file() {
-    assert_eq!(
-      resolve_path(
-        fixture(& PathBuf::from("workspace-npm/apps/web"), "../../app/node_modules/.yarn/__virtual__/swc-virtual-123123/node_modules/@stylexjs/open-props/lib/colors.stylex.js").as_path(),
-        get_root_dir(& PathBuf::from("workspace-npm/apps/web")).as_path(),
-        &mut HashMap::default(),
-
-      ),
-      "node_modules/@stylexjs/open-props/lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_without_namespace() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "../../node_modules/stylex-lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_with_namespace() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/@stylex/theme-lib/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "../../node_modules/@stylex/theme-lib/colors.stylex.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_main_dist_with_namespace() {
-    let test_path = PathBuf::from("workspace-npm/apps/web");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/@stylex/theme-lib-main-dist/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "../../node_modules/@stylex/theme-lib-main-dist/dist/colors.stylex.js"
-    );
-  }
-}
-
-#[cfg(test)]
-mod resolve_path_exports_tests {
-  use serial_test::serial;
-
-  use crate::resolvers::{
-    Aliases, resolve_file_path, resolve_path,
-    tests::{fixture, get_root_dir},
-  };
-
-  use std::{collections::HashMap, path::PathBuf};
-
-  #[test]
-  #[serial]
-  fn external_package_main_exports() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-main/dist/index.jsx"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-main/dist/index.jsx"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_module_exports() {
-    let test_path = PathBuf::from("exports");
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-module/dist/index.jsx"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-module/dist/index.jsx"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_exports() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports/dist/index.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports/dist/index.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_commonjs_and_esm_exports() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/colors.stylex.cjs"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/colors.stylex.cjs"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_exports_with_main() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn external_package_exports_with_wildcard() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-with-wildcard/src/index.ts"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-with-wildcard/src/index.ts"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-with-wildcard/src/colors.stylex.ts"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-with-wildcard/src/colors.stylex.ts"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-with-wildcard/src/icons/arrow-right.tsx"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-with-wildcard/src/icons/arrow-right.tsx"
-    );
-  }
+  use std::path::PathBuf;
 
   #[test]
   #[serial]
@@ -672,7 +54,6 @@ mod resolve_path_exports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -692,7 +73,6 @@ mod resolve_path_exports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -712,7 +92,6 @@ mod resolve_path_exports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -720,350 +99,18 @@ mod resolve_path_exports_tests {
       expected_icon
     );
   }
-
-  #[test]
-  #[serial]
-  fn workspace_package_main_exports() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib-dist-main-local/dist/index.jsx"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-main-local/dist/index.jsx"
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/packages/stylex-lib-dist-main-local"
-  )]
-  fn resolve_work_dir_not_existed_workspace_package_main_exports() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    resolve_path(
-      fixture(
-        &local_package_test_path,
-        "packages/stylex-lib-dist-main-local",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_module_exports() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib-dist-module-local/dist/index.jsx"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-module-local/dist/index.jsx"
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn workspace_package_exports() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports/dist/index.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports/dist/index.js"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &test_path,
-          "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib-dist-exports-local/dist/index.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-local/dist/index.js"
-    );
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib-dist-exports-local/dist/colors.stylex.js"
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-local/dist/colors.stylex.js",
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/packages/stylex-lib-dist-module-local"
-  )]
-  fn resolve_path_not_a_file_workspace_package_module_exports() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    resolve_path(
-      fixture(
-        &local_package_test_path,
-        "packages/stylex-lib-dist-module-local",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/packages/stylex-lib-dist-exports/colors.stylex"
-  )]
-  fn resolve_work_dir_not_existed_workspace_package_exports() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    resolve_path(
-      fixture(
-        &local_package_test_path,
-        "packages/stylex-lib-dist-exports/colors.stylex",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/packages/stylex-lib-dist-exports-with-main/colors.stylex"
-  )]
-  fn resolve_work_dir_not_existed_workspace_package_exports_with_main() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    resolve_path(
-      fixture(
-        &local_package_test_path,
-        "packages/stylex-lib-dist-exports-with-main/colors.stylex",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/exports/node_modules/stylex-lib-dist-exports/colors.stylex"
-  )]
-  fn resolve_work_dir_not_existed_external_package_exports() {
-    let test_path = PathBuf::from("exports");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/stylex-lib-dist-exports/colors.stylex",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/exports/node_modules/stylex-lib-dist-exports-with-main/colors.stylex"
-  )]
-  fn resolve_work_dir_not_existed_external_package_exports_with_main() {
-    let test_path = PathBuf::from("exports");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/stylex-lib-dist-exports-with-main/colors.stylex",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/exports/node_modules/stylex-lib-dist-exports"
-  )]
-  fn failed_resolve_root_package_path() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "node_modules/stylex-lib-dist-exports").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports/dist/index.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/exports/node_modules/stylex-lib-dist-exports"
-  )]
-  fn failed_resolve_root_package_path_with_main() {
-    let test_path = PathBuf::from("exports");
-
-    assert_eq!(
-      resolve_path(
-        fixture(&test_path, "node_modules/stylex-lib-dist-exports-with-main").as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      "node_modules/stylex-lib-dist-exports-with-main/dist/index.js"
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/exports/node_modules/stylex-lib-dist-exports/colors.stylex"
-  )]
-  fn failed_resolve_package_exports_dir_path() {
-    let test_path = PathBuf::from("exports");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/stylex-lib-dist-exports/colors.stylex",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/exports/node_modules/stylex-lib-dist-exports-with-main/colors.stylex"
-  )]
-  fn failed_resolve_package_exports_dir_path_with_main() {
-    let test_path = PathBuf::from("exports");
-
-    resolve_path(
-      fixture(
-        &test_path,
-        "node_modules/stylex-lib-dist-exports-with-main/colors.stylex",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  #[should_panic(
-    expected = "Resolve path must be a file, but got: fixtures/packages/stylex-lib-dist-exports-local"
-  )]
-  fn failed_resolve_local_package_root_dir_path() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    resolve_path(
-      fixture(
-        &local_package_test_path,
-        "packages/stylex-lib-dist-exports-local",
-      )
-      .as_path(),
-      get_root_dir(&test_path).as_path(),
-      &mut HashMap::default(),
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn resolve_work_dir_existed_local_package_exports_path() {
-    let test_path = PathBuf::from("exports");
-    let local_package_test_path = PathBuf::from("");
-
-    let expected_result = "node_modules/stylex-lib-dist-exports-local/dist/colors.stylex.js";
-
-    assert_eq!(
-      resolve_path(
-        fixture(
-          &local_package_test_path,
-          "packages/stylex-lib-dist-exports-local/colors.stylex.js",
-        )
-        .as_path(),
-        get_root_dir(&test_path).as_path(),
-        &mut HashMap::default(),
-      ),
-      expected_result
-    );
-  }
 }
+
 #[cfg(test)]
 mod resolve_path_application_pnpm_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
   use path_clean::PathClean;
+  use stylex_utils::collections::Aliases;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
-  use std::{collections::HashMap, path::PathBuf};
+  use std::path::PathBuf;
 
   #[test]
   #[serial]
@@ -1087,7 +134,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1118,7 +164,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1150,7 +195,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1180,7 +224,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1212,7 +255,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1244,7 +286,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1291,7 +332,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1325,7 +365,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1358,7 +397,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1393,7 +431,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1428,7 +465,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1463,7 +499,6 @@ mod resolve_path_application_pnpm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1477,12 +512,12 @@ mod resolve_path_application_pnpm_tests {
 mod resolve_path_application_npm_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
   use path_clean::PathClean;
+  use stylex_utils::collections::Aliases;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
-  use std::{collections::HashMap, path::PathBuf};
+  use std::path::PathBuf;
 
   #[test]
   #[serial]
@@ -1506,7 +541,6 @@ mod resolve_path_application_npm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1537,7 +571,6 @@ mod resolve_path_application_npm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1569,7 +602,6 @@ mod resolve_path_application_npm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1616,7 +648,6 @@ mod resolve_path_application_npm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1651,7 +682,6 @@ mod resolve_path_application_npm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1688,7 +718,6 @@ mod resolve_path_application_npm_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1698,114 +727,11 @@ mod resolve_path_application_npm_tests {
   }
 }
 #[cfg(test)]
-mod resolve_path_aliases_tests {
-  use serial_test::serial;
-
-  use crate::resolvers::Aliases;
-
-  use crate::resolvers::possible_aliased_paths;
-
-  use std::path::PathBuf;
-
-  #[test]
-  #[serial]
-  fn get_import_path_when_no_aliases() {
-    assert_eq!(
-      possible_aliased_paths("@stylexjs/stylex", &Aliases::default()),
-      vec![PathBuf::from("@stylexjs/stylex")]
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn get_import_path_when_right_aliase() {
-    assert_eq!(
-      possible_aliased_paths(
-        "@/components/button",
-        &[("#/app/*".to_string(), vec![format!("{}/src/*", "root")])]
-          .iter()
-          .cloned()
-          .collect::<Aliases>()
-      ),
-      vec![PathBuf::from("@/components/button")]
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn get_import_path_with_aliases() {
-    assert_eq!(
-      possible_aliased_paths(
-        "@/components/button",
-        &[("@/*".to_string(), vec!["/src/*".to_string()])]
-          .iter()
-          .cloned()
-          .collect::<Aliases>()
-      ),
-      vec![
-        PathBuf::from("@/components/button"),
-        PathBuf::from("/src/components/button"),
-      ]
-    );
-
-    assert_eq!(
-      possible_aliased_paths(
-        "@/components/button",
-        &[("@/*".to_string(), vec!["../../buttons/*".to_string()])]
-          .iter()
-          .cloned()
-          .collect::<Aliases>()
-      ),
-      vec![
-        PathBuf::from("@/components/button"),
-        PathBuf::from("../../buttons/components/button"),
-      ]
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn get_import_path_with_aliases_with_ext() {
-    assert_eq!(
-      possible_aliased_paths(
-        "@/components/button.js",
-        &[("@/*".to_string(), vec!["/src/*".to_string()])]
-          .iter()
-          .cloned()
-          .collect::<Aliases>()
-      ),
-      vec![
-        PathBuf::from("@/components/button.js"),
-        PathBuf::from("/src/components/button.js"),
-      ]
-    );
-  }
-
-  #[test]
-  #[serial]
-  fn get_import_path_with_aliases_with_stylex_ext() {
-    assert_eq!(
-      possible_aliased_paths(
-        "@/colors.stylex",
-        &[("@/*".to_string(), vec!["/src/*".to_string()])]
-          .iter()
-          .cloned()
-          .collect::<Aliases>()
-      ),
-      vec![
-        PathBuf::from("@/colors.stylex"),
-        PathBuf::from("/src/colors.stylex"),
-      ]
-    );
-  }
-}
-
-#[cfg(test)]
 mod resolve_file_path_aliases_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
-  use std::{collections::HashMap, path::PathBuf};
+  use std::path::PathBuf;
+  use stylex_utils::collections::Aliases;
 
   use crate::resolvers::{resolve_file_path, tests::get_root_dir};
 
@@ -1833,7 +759,6 @@ mod resolve_file_path_aliases_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1865,7 +790,6 @@ mod resolve_file_path_aliases_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1898,7 +822,6 @@ mod resolve_file_path_aliases_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1912,14 +835,14 @@ mod resolve_file_path_aliases_tests {
 mod resolve_nested_external_imports_tests {
   use serial_test::serial;
 
-  use crate::resolvers::Aliases;
+  use stylex_utils::collections::Aliases;
 
   use crate::{
     package_json::find_closest_node_modules,
     resolvers::{resolve_file_path, tests::get_root_dir},
   };
 
-  use std::{collections::HashMap, path::PathBuf};
+  use std::path::PathBuf;
 
   #[test]
   #[serial]
@@ -1949,7 +872,6 @@ mod resolve_nested_external_imports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -1986,7 +908,6 @@ mod resolve_nested_external_imports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -2037,7 +958,6 @@ mod resolve_nested_external_imports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()
@@ -2078,7 +998,7 @@ mod resolve_nested_external_imports_tests {
 
     let expected_result = format!(
       "{}/{}",
-      root_path, "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.cjs"
+      root_path, "node_modules/stylex-lib-dist-exports-commonjs-esm/dist/index.js"
     );
 
     assert_eq!(
@@ -2088,7 +1008,6 @@ mod resolve_nested_external_imports_tests {
         root_path.as_str(),
         &aliases,
         None,
-        &mut HashMap::default(),
       )
       .unwrap_or_default()
       .display()

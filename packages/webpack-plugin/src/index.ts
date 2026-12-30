@@ -11,26 +11,74 @@ import {
   stylexLoaderPath,
   stylexVirtualCssLoaderPath,
 } from '@stylexswc/plugin-shared';
+import type { StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { exportAsCommonJs } from '@stylexswc/plugin-shared/cjs-interop';
 import type webpack from 'webpack';
 
 export const STYLEX_CHUNK_NAME = '_stylex-webpack-generated';
 
 const PACKAGE_NAME = '@stylexswc/webpack-plugin';
+/** The name of the loader hash among the values that webpack compares for a cached module. */
+const LOADER_HASH_KEY = `${PACKAGE_NAME} loader`;
 const DEFAULT_CARRIER_PATH = require.resolve('./stylex.css');
 
-export default class StyleXPlugin extends StyleXPluginCore {
+type LoaderItem = webpack.NormalModule['loaders'][number];
+
+/** The loader of each dummy import. It has no options, so all compilers use one item. */
+const VIRTUAL_CSS_LOADER: LoaderItem = {
+  loader: stylexVirtualCssLoaderPath,
+  options: {},
+  ident: null,
+  type: null,
+};
+
+/**
+ * Adds a loader to a module that does not have it. In a rebuild, the unsafe cache of webpack
+ * gives the same module again, with the loaders that the build before it added.
+ */
+function addLoaderOnce(
+  { loaders }: webpack.NormalModule,
+  loader: LoaderItem,
+  insertMethod: 'push' | 'unshift'
+): void {
+  if (!loaders.includes(loader)) {
+    loaders[insertMethod](loader);
+  }
+}
+
+export default class StyleXPlugin {
+  constructor(private readonly options: StyleXPluginOption = {}) {}
+
   apply(compiler: webpack.Compiler) {
-    this.resolveCarrier(compiler.context, DEFAULT_CARRIER_PATH);
-    const chunkName = this.getChunkName(STYLEX_CHUNK_NAME);
-    this.assertAndInstallCacheGroup(compiler.options.optimization, PACKAGE_NAME, chunkName);
-    this.resolveDevOption(compiler.options.mode);
+    // One instance can be in more than one config, and each compiler has its own
+    // rules, mode and carrier path.
+    const core = new StyleXPluginCore(this.options);
 
-    const carrierPattern = this.getCarrierPattern();
+    core.resolveCarrier(compiler.context, DEFAULT_CARRIER_PATH);
+    const chunkName = core.getChunkName(STYLEX_CHUNK_NAME);
+    core.assertAndInstallCacheGroup(compiler.options.optimization, PACKAGE_NAME, chunkName);
+    core.resolveDevOption(compiler.options.mode);
 
-    // The carrier stylesheet has no imports of its own, so force
-    // "sideEffects" to keep it from being tree shaken out of the graph.
+    const carrierPattern = core.getCarrierPattern();
+    const updateChunkHash = core.createChunkHashUpdater(PACKAGE_NAME, chunkName);
+    const loaderHash = core.buildLoaderHash();
+    // Without a name, webpack writes the options as JSON for each module, and
+    // stops at an option that JSON cannot hold.
+    const optionsName = `stylex-${loaderHash}`;
+    const stylexLoader: LoaderItem = {
+      loader: stylexLoaderPath,
+      options: core.loaderOption,
+      ident: optionsName,
+      type: null,
+    };
+
     compiler.hooks.normalModuleFactory.tap(PLUGIN_NAME, nmf => {
+      // A pitch loader can import the other loaders again by their request, which
+      // has the name of the options. webpack finds the options here.
+      nmf.ruleSet.references.set(optionsName, core.loaderOption);
+
+      // The carrier stylesheet has no imports of its own, so force
+      // "sideEffects" to keep it from being tree shaken out of the graph.
       nmf.hooks.createModule.tap(PLUGIN_NAME, createData => {
         const modPath = createData.matchResource ?? createData.resourceResolveData?.path;
 
@@ -41,15 +89,14 @@ export default class StyleXPlugin extends StyleXPluginCore {
       });
     });
 
-    const { Compilation, NormalModule, sources } = compiler.webpack;
-    const { ConcatSource, RawSource } = sources;
+    const { Compilation, NormalModule } = compiler.webpack;
 
     compiler.hooks.make.tap(PLUGIN_NAME, compilation => {
+      compilation.valueCacheVersions.set(LOADER_HASH_KEY, loaderHash);
+
       // Plugin options change the generated CSS without any module changing;
       // mix them into chunk hashes so long-term caching notices.
-      compilation.hooks.chunkHash.tap(PLUGIN_NAME, (_chunk, hash) => {
-        hash.update(this.buildChunkHashMeta(PACKAGE_NAME));
-      });
+      compilation.hooks.chunkHash.tap(PLUGIN_NAME, updateChunkHash);
 
       // Apply loader to JS modules.
       NormalModule.getCompilationHooks(compilation).loader.tap(
@@ -61,28 +108,25 @@ export default class StyleXPlugin extends StyleXPluginCore {
           const extname = path.extname(modResource);
 
           if (INCLUDE_REGEXP.test(extname)) {
+            // The loader is not in the request of the module, so the disk cache
+            // does not see its options. With this value webpack builds the module
+            // again after a change. A module without the loader needs it too,
+            // because different filters can select it.
+            if (mod.buildInfo) {
+              mod.buildInfo.valueDependencies ??= new Map();
+              mod.buildInfo.valueDependencies.set(LOADER_HASH_KEY, loaderHash);
+            }
+
             // Add path filtering check, including the node_modules allowlist
-            if (!this.shouldProcessFile(mod.resource.split('?', 1)[0] ?? '')) {
+            if (!core.shouldProcessFile(mod.resource.split('?', 1)[0] ?? '')) {
               return;
             }
 
             // Webpack runs loaders in reverse order, so `push` makes the
             // stylex-loader run before anything else ('first').
-            const insertMethod = this.loaderOrder === 'last' ? 'unshift' : 'push';
-
-            mod.loaders[insertMethod]({
-              loader: stylexLoaderPath,
-              options: this.loaderOption,
-              ident: null,
-              type: null,
-            });
+            addLoaderOnce(mod, stylexLoader, core.loaderOrder === 'last' ? 'unshift' : 'push');
           } else if (VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN.test(modResource)) {
-            mod.loaders.push({
-              loader: stylexVirtualCssLoaderPath,
-              options: {},
-              ident: null,
-              type: null,
-            });
+            addLoaderOnce(mod, VIRTUAL_CSS_LOADER, 'push');
           }
         }
       );
@@ -91,8 +135,8 @@ export default class StyleXPlugin extends StyleXPluginCore {
       // restored from the filesystem cache together with the module, so this
       // also sees rules of modules whose loaders didn't re-run.
       compilation.hooks.finishModules.tap(PLUGIN_NAME, modules => {
-        this.collectFromBuildInfo(modules);
-        this.publishNextjsRegistry(compiler.context, compiler.name);
+        core.collectFromBuildInfo(modules);
+        core.publishNextjsRegistry(compiler.context, compiler.name);
       });
 
       compilation.hooks.processAssets.tapPromise(
@@ -100,31 +144,8 @@ export default class StyleXPlugin extends StyleXPluginCore {
           name: PLUGIN_NAME,
           stage: Compilation.PROCESS_ASSETS_STAGE_PRE_PROCESS,
         },
-        async assets => {
-          this.mergeNextjsRegistry(compiler.context, compiler.name);
-
-          await this.finalizeStylexAsset({
-            assets,
-            chunkName,
-            compilerName: compiler.name,
-            carrierHint: this.carrierCss
-              ? `import '${this.carrierCss}'`
-              : `import '${PACKAGE_NAME}/stylex.css'`,
-            getNamedChunk: name => compilation.namedChunks.get(name),
-            appendCssToAsset: (name, css) =>
-              compilation.updateAsset(
-                name,
-                source => new ConcatSource(source, '\n', new RawSource(css)),
-                { minimized: false }
-              ),
-            // compilation warnings surface in stats and the dev overlay,
-            // unlike the infrastructure logger
-            warn: message =>
-              compilation.warnings.push(
-                new compiler.webpack.WebpackError(`${PACKAGE_NAME}: ${message}`)
-              ),
-          });
-        }
+        assets =>
+          core.emitSheet({ compiler, compilation, assets, chunkName, packageName: PACKAGE_NAME })
       );
     });
   }

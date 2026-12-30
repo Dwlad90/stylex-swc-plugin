@@ -1,6 +1,6 @@
 # @stylexswc/webpack-plugin
 
-A thin webpack subclass of `StyleXPluginCore` from
+A thin webpack wrapper of `StyleXPluginCore` from
 [@stylexswc/plugin-shared](../plugin-shared/CONTEXT.md), which owns the loaders
 and the extraction.
 

@@ -11,10 +11,8 @@ import {
 } from './constants';
 import { escapeRegExp } from './regexp';
 
-export function stringifyRequest(loaderContext: webpack.LoaderContext<unknown>, request: string) {
-  return JSON.stringify(
-    loaderContext.utils.contextify(loaderContext.context || loaderContext.rootContext, request)
-  );
+export function stringifyRequest(loader: webpack.LoaderContext<unknown>, request: string) {
+  return JSON.stringify(loader.utils.contextify(loader.context || loader.rootContext, request));
 }
 
 export function isAllowlistedPackage(resourcePath: string, stylexPackages: string[]) {
@@ -65,31 +63,35 @@ export function shouldProcessFile(
  * Rspack module identifiers are `|`-separated segments
  * (e.g. `css|/path/to/stylex-virtual.css?from=...&stylex=[...]|<runtime>`),
  * so the query has to be isolated from the segment containing the dummy
- * css request before parsing. This is the rspack rule transport: rspack
- * loaders can't persist `module.buildInfo` across the native boundary, but
- * identifiers survive caching and carry the rules across compilations.
+ * css request before parsing. This is the rspack rule transport, because the
+ * identifiers survive caching. The loader tells why it is not `buildInfo`.
  */
 export function parseStylexRulesFromIdentifier(identifier: string): StyleXRule[] | null {
-  if (!VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN.test(identifier)) {
-    return null;
-  }
+  const query = dummyImportQueryOf(identifier);
 
-  const queryMatch = identifier.match(/stylex-virtual\.css\?([^|]*)/);
-  const query = queryMatch?.[1];
+  return query === undefined ? null : parseStylexRulesFromQuery(query);
+}
 
-  if (!query) {
-    return null;
-  }
+/** Gives the query of the dummy import in a module identifier, which has the rules. */
+export function dummyImportQueryOf(identifier: string): string | undefined {
+  return /stylex-virtual\.css\?([^|]+)/.exec(identifier)?.[1];
+}
 
-  const params = new URLSearchParams(query);
-  const stylex = params.get('stylex');
+/**
+ * Reads the rules from the query of a dummy import. A different tool can make a query that has
+ * no list of rules, and such a query gives `null`.
+ */
+export function parseStylexRulesFromQuery(query: string): StyleXRule[] | null {
+  const stylex = new URLSearchParams(query).get('stylex');
 
   if (stylex == null) {
     return null;
   }
 
   try {
-    return JSON.parse(stylex) as StyleXRule[];
+    const rules: unknown = JSON.parse(stylex);
+
+    return Array.isArray(rules) && rules.every(Array.isArray) ? (rules as StyleXRule[]) : null;
   } catch {
     return null;
   }

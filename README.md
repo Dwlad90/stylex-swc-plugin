@@ -53,17 +53,17 @@ while this toolchain stays on the fast SWC path.
 
 ## Which package do I need?
 
-| Your setup                                | Install                                                      | Notes                                                     |
-| ----------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
-| Next.js (Webpack, Rspack, Turbopack)      | [`@stylexswc/nextjs-plugin`](./packages/nextjs-plugin)       | One config surface for all three bundlers                 |
-| Vite, esbuild, Farm, Rsbuild, Nuxt, Astro | [`@stylexswc/unplugin`](./packages/unplugin)                 | Universal plugin with per-bundler entry points            |
-| webpack (standalone)                      | [`@stylexswc/webpack-plugin`](./packages/webpack-plugin)     | Loader ordering and cache-group control                   |
-| Rspack (standalone)                       | [`@stylexswc/rspack-plugin`](./packages/rspack-plugin)       | Native Rspack rule registration                           |
-| Rollup                                    | [`@stylexswc/rollup-plugin`](./packages/rollup-plugin)       | Lightning CSS post-processing built in                    |
-| Turbopack (raw loader)                    | [`@stylexswc/turbopack-plugin`](./packages/turbopack-plugin) | Usually driven via `nextjs-plugin`                        |
-| PostCSS pipeline / Turbopack CSS          | [`@stylexswc/postcss-plugin`](./packages/postcss-plugin)     | Replaces an `@stylex;` directive with generated CSS       |
-| Jest                                      | [`@stylexswc/jest`](./packages/jest)                         | Transformer so StyleX components run in tests             |
-| Custom tooling                            | [`@stylexswc/rs-compiler`](./crates/stylex-rs-compiler)      | The compiler itself: `transform()`, metadata, source maps |
+| Your setup                                | Install                                                      | Notes                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Next.js (Webpack, Rspack, Turbopack)      | [`@stylexswc/nextjs-plugin`](./packages/nextjs-plugin)       | webpack: add `webpack-plugin`. Rspack: add `rspack-plugin` and `next-rspack` |
+| Vite, esbuild, Farm, Rsbuild, Nuxt, Astro | [`@stylexswc/unplugin`](./packages/unplugin)                 | Universal plugin with per-bundler entry points                               |
+| webpack (standalone)                      | [`@stylexswc/webpack-plugin`](./packages/webpack-plugin)     | Loader ordering and cache-group control                                      |
+| Rspack (standalone)                       | [`@stylexswc/rspack-plugin`](./packages/rspack-plugin)       | Native Rspack rule registration                                              |
+| Rollup                                    | [`@stylexswc/rollup-plugin`](./packages/rollup-plugin)       | Lightning CSS post-processing built in                                       |
+| Turbopack (raw loader)                    | [`@stylexswc/turbopack-plugin`](./packages/turbopack-plugin) | Usually driven via `nextjs-plugin`                                           |
+| PostCSS pipeline / Turbopack CSS          | [`@stylexswc/postcss-plugin`](./packages/postcss-plugin)     | Replaces an `@stylex;` directive with generated CSS                          |
+| Jest                                      | [`@stylexswc/jest`](./packages/jest)                         | Transformer so StyleX components run in tests                                |
+| Custom tooling                            | [`@stylexswc/rs-compiler`](./crates/stylex-rs-compiler)      | The compiler itself: `transform()`, metadata, source maps                    |
 
 Every plugin drives the same Rust compiler under the hood, so options like
 `rsOptions`, `include`/`exclude` filtering, and CSS extraction behave
@@ -74,7 +74,7 @@ consistently across build tools.
 ### Next.js
 
 ```bash
-npm install --save-dev @stylexswc/nextjs-plugin
+npm install --save-dev @stylexswc/nextjs-plugin @stylexswc/webpack-plugin
 npm install @stylexjs/stylex
 ```
 
@@ -83,16 +83,32 @@ npm install @stylexjs/stylex
 const stylexPlugin = require('@stylexswc/nextjs-plugin');
 
 module.exports = stylexPlugin({
-  rsOptions: {
-    dev: process.env.NODE_ENV !== 'production',
-  },
+  // StyleX options
 })({
   // Next.js config
 });
 ```
 
-Using Turbopack? Import from `@stylexswc/nextjs-plugin/turbopack` instead, and
-set `cssExtraction: 'carrier'` or add `@stylexswc/postcss-plugin` for CSS
+This configuration is for webpack. Next.js 16 uses Turbopack by default, so add
+the flag `--webpack` to the commands. Next.js 15 uses webpack by default and does
+not know this flag.
+
+```json
+{
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack"
+  }
+}
+```
+
+Using Rspack? Install `@stylexswc/rspack-plugin` and `next-rspack` in the place
+of `@stylexswc/webpack-plugin`, and import from
+`@stylexswc/nextjs-plugin/rspack`.
+
+Using Turbopack? You do not need `@stylexswc/webpack-plugin`. Import from
+`@stylexswc/nextjs-plugin/turbopack` instead, and set
+`cssExtraction: 'carrier'` or add `@stylexswc/postcss-plugin` for CSS
 extraction — see the
 [plugin README](./packages/nextjs-plugin/README.md#using-with-turbopack).
 

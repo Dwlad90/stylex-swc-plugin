@@ -1,6 +1,7 @@
 import { getHashDigest } from 'loader-utils';
 import type { LoaderContext } from 'webpack';
 
+import { isProductionMode } from './constants';
 import { runLoader } from './run-loader';
 import type { InputCode, LoaderOutput, SourceMap } from './types';
 
@@ -9,16 +10,20 @@ function transform(
   inputCode: InputCode,
   inputSourceMap?: SourceMap
 ): LoaderOutput {
-  if (loader._compiler?.options.mode === 'production') {
-    // In production the real CSS replaces the chunk asset during
-    // processAssets; the pass-through content is stable and cacheable.
+  if (isProductionMode(loader._compiler?.options.mode)) {
+    // The mark is only for hot updates. The plugin adds the real CSS to the
+    // asset during processAssets.
     return [inputCode, inputSourceMap];
   }
 
-  // Development only: the dummy content depends on the rules of the importing
-  // module, which change without this module's resource changing — never
-  // cache it, so HMR and Next.js navigation pick up style edits.
-  loader.cacheable(false);
+  // The rules are in the query, so an edit of a style makes a new module, and the
+  // old ones can stay in the cache. With hot updates they cannot: all rules are in
+  // one stylesheet, and the browser loads it again only if a module that it has
+  // changes. The extract loader writes the time into each module that it builds, so
+  // this build is the change. Without it, a page that opens later has no styles.
+  if (loader.hot) {
+    loader.cacheable(false);
+  }
 
   const stylex = new URLSearchParams(loader.resourceQuery.slice(1)).get('stylex');
 

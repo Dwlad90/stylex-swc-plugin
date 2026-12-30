@@ -1,13 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs';
 import { SourceMap } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, onTestFinished, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import stylexTurbopackLoader from '../src/turbopack-loader';
 import type { CarrierSetupLoaderOptions, CompileOptions } from '../src/types';
 import { loaderContext } from './loader-context';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 type Context = ThisParameterType<typeof stylexTurbopackLoader>;
 type LoaderOptions = CompileOptions | CarrierSetupLoaderOptions;
@@ -32,9 +31,9 @@ async function runLoaderForOutput(
 
   const context = loaderContext<Context>({
     sourceMap: undefined,
+    resourcePath: '/project/src/styles.js',
     ...carrierContext,
     context: '/project/src',
-    resourcePath: '/project/src/styles.js',
     getOptions: () => options,
     async: () => (error, code, map) => {
       if (error) {
@@ -142,6 +141,24 @@ describe('stylexTurbopackLoader', () => {
     expect(code).not.toContain('css.create');
   });
 
+  // Next.js has thousands of files, and some of them have a text that looks like StyleX.
+  test.each([
+    ['/project/node_modules/next/dist/client/a.js', false],
+    ['C:\\project\\node_modules\\next\\dist\\client\\a.js', false],
+    ['/p/node_modules/.pnpm/next@16.4.6/node_modules/next/dist/a.js', false],
+    ['/project/node_modules/next-ui/dist/a.js', true],
+    ['/project/node_modules/@scope/next/dist/a.js', true],
+    ['/project/next/dist/a.js', true],
+  ])('compiles %s: %s', async (resourcePath, isCompiled) => {
+    const code = await runLoader(
+      { stylexImports: ['design-system'], rsOptions },
+      CUSTOM_SOURCE_MODULE,
+      { resourcePath }
+    );
+
+    expect(code !== CUSTOM_SOURCE_MODULE).toBe(isCompiled);
+  });
+
   test('returns a module that mentions no import source unchanged', async () => {
     const sourceCode = 'export const answer = 42;';
 
@@ -149,11 +166,7 @@ describe('stylexTurbopackLoader', () => {
   });
 
   const ledgerOptions = (): LoaderOptions => {
-    const directory = mkdtempSync(path.join(tmpdir(), 'stylex-loader-'));
-
-    onTestFinished(() => {
-      rmSync(directory, { recursive: true, force: true });
-    });
+    const directory = makeTemporaryDirectory('loader');
 
     return {
       rsOptions,
@@ -180,13 +193,19 @@ describe('stylexTurbopackLoader', () => {
         ? Promise.resolve('/project/src/a.stylex.js')
         : Promise.reject(new Error('no'))
     );
-    const context = { addDependency: () => undefined, getResolve: () => resolve };
+    const context = {
+      addDependency: () => undefined,
+      addMissingDependency: () => undefined,
+      getResolve: () => resolve,
+    };
 
     const code = await runLoader(ledgerOptions(), source, context);
 
     expect(resolve.mock.calls.map(([, specifier]) => specifier).sort()).toEqual([
       './a.stylex',
       './missing.stylex',
+      // With the conditions of Babel, and then with the other ones of the compiler.
+      'package/b.stylex.const',
       'package/b.stylex.const',
     ]);
     // The default setup has no such function, so a call would throw.
@@ -243,6 +262,7 @@ describe('stylexTurbopackLoader', () => {
     const context: Partial<Context> = {
       sourceMap: true,
       addDependency: () => undefined,
+      addMissingDependency: () => undefined,
       getResolve: () => () => Promise.reject(new Error('no')),
     };
     const source = [

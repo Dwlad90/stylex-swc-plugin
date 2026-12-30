@@ -301,18 +301,20 @@ test(
           "import dynamic from 'next/dynamic';",
           "const Lazy = dynamic(() => import('../modules/lazy'));",
           'export const load = name => import(`../modules/computed/${name}.js`);',
-          "export const required = () => require('../modules/required.js');",
+          'export const required = name => require(`../modules/required/${name}.js`);',
+          "export const constant = () => require('../modules/constant.js');",
           styled(1),
           'export const element = <Lazy />;',
         ].join('\n'),
         'modules/lazy.js': styled(2),
         'modules/computed/one.js': styled(3),
         'modules/computed/two.js': styled(4),
-        'modules/required.js': styled(5),
+        'modules/required/one.js': styled(5),
+        'modules/constant.js': styled(6),
       },
       async result => {
         assertBuilt(result);
-        expect(marksIn(emittedCss(result))).toEqual([1, 2]);
+        expect(marksIn(emittedCss(result))).toEqual([1, 2, 6]);
 
         writeFileSync(
           path.join(result.projectDir, 'settings.json'),
@@ -322,7 +324,7 @@ test(
               './modules/computed/*.js',
               // It removes no route file.
               '!**/{two,page}.js',
-              path.join(result.projectDir, 'modules', 'required.js'),
+              path.join(result.projectDir, 'modules', 'required', 'one.js'),
               'no-such-directory/**/*.js',
             ],
           })
@@ -331,7 +333,7 @@ test(
         const second = await result.rebuild();
 
         assertBuilt(second);
-        expect(marksIn(emittedCss(second))).toEqual([1, 2, 3, 5]);
+        expect(marksIn(emittedCss(second))).toEqual([1, 2, 3, 5, 6]);
         expect(second.output).toContain(
           'The extractionRoots glob "no-such-directory/**/*.js" matches no file'
         );

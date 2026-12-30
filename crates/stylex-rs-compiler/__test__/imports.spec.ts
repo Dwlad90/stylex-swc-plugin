@@ -1,5 +1,5 @@
 // The import list as a caller of the built addon reads it. Which specifiers
-// are in the list is pinned in Rust, in `src/tests/imports_tests.rs`. These
+// are in the list is pinned in Rust, in `src/utils/tests/imports_tests.rs`. These
 // tests hold only what the boundary decides: that the field reaches
 // JavaScript, that it describes the source and not the emitted code, and what
 // the wrapper answers for a file that it does not compile.

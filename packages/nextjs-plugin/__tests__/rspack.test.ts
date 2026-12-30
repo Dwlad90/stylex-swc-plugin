@@ -1,11 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { NextConfig, WebpackConfigContext } from 'next/dist/server/config-shared';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type webpack from 'webpack';
 
+import withStyleXWebpack from '../src/index';
 import withStyleX from '../src/rspack';
 import type { StyleXNextRspackPluginOption } from '../src/rspack';
 
@@ -30,16 +32,22 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 vi.mock('next/dist/build/output/log', () => ({ warn }));
-vi.mock('next-rspack', () => ({
-  default: (config: NextConfig) => config,
-}));
-vi.mock('@stylexswc/rspack-plugin', () => ({
-  default: function (options: Record<string, unknown>) {
+
+// The entry loads the plugin with `require`, which `vi.mock` does not change.
+const pluginModule = createRequire(__filename)('@stylexswc/rspack-plugin') as {
+  default: unknown;
+};
+const RealPlugin = pluginModule.default;
+
+beforeAll(() => {
+  pluginModule.default = function (options: Record<string, unknown>) {
     rspackPluginOptions.push(options);
-  },
-  DEFAULT_STYLEX_PACKAGES: ['@stylexjs/stylex'],
-  buildVirtualCssPattern: vi.fn(),
-}));
+  };
+});
+
+afterAll(() => {
+  pluginModule.default = RealPlugin;
+});
 
 const originalNextRspack = process.env.NEXT_RSPACK;
 const temporaryDirectories: string[] = [];
@@ -129,7 +137,8 @@ afterEach(() => {
   }
 });
 
-describe('@stylexswc/nextjs-plugin/rspack persistent cache', () => {
+// `rspack-cache-build.test.ts` tests the installed Next.js, which has the cache in a different field.
+describe('the persistent cache with the config of Next.js 16.1 and 16.2', () => {
   test('uses the normalized Next.js page extensions when detecting a proxy entry', () => {
     const projectDirectory = createProject('proxy.custom');
     const config = applyRspackConfig(
@@ -298,4 +307,29 @@ describe('@stylexswc/nextjs-plugin/rspack persistent cache', () => {
     expect(config.experiments?.cache).toBe(false);
     expect(warn).toHaveBeenCalledOnce();
   });
+});
+
+test('the dev server keeps a memory cache when the option stops the persistent one', () => {
+  const { webpack: configure } = withStyleX({
+    extractCSS: false,
+    rspackServerPersistentCache: false,
+  })({});
+  const context = createContext(createProject('app.ts'), { dev: true });
+  const config = configure?.({ cache: { type: 'persistent' } }, context) as webpack.Configuration;
+
+  expect(config.cache).toEqual({ type: 'memory' });
+});
+
+// Next.js then stops with its own error.
+test.each([
+  ['webpack', withStyleXWebpack],
+  ['Rspack', withStyleX],
+])('a webpack function that returns nothing gets to Next.js: %s', (_name, withPlugin) => {
+  for (const result of [undefined, null]) {
+    const userFunction = vi.fn().mockReturnValue(result);
+    const { webpack: configure } = withPlugin({})({ webpack: userFunction });
+
+    expect(configure?.({}, createContext(tmpdir()))).toBe(result);
+    expect(userFunction).toHaveBeenCalledOnce();
+  }
 });

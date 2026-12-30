@@ -472,7 +472,7 @@ Include only specific directories:
 ```ts
 StylexRsPlugin({
   rsOptions: {
-    include: ['src/**/*.tsx', 'app/**/*.tsx'],
+    include: ['src/**/*.{ts,tsx}', 'app/**/*.{ts,tsx}'],
   },
 });
 ```
@@ -547,9 +547,43 @@ CSS pipeline.
 
 ### Can I use the disk cache of webpack or Rspack?
 
-Yes. The plugin keeps the rules of each module in the cache of the bundler. Rspack
-must be version 1.4.0 or later. Delete the cache one time if a version of this
-plugin before 0.20.4 made it, because it has no rules.
+Yes, but tell the bundler which file has the options of this plugin. The bundler
+does not know them, so without this setting a build after a change of an option
+keeps the old code and the old rules.
+
+With webpack:
+
+```js
+module.exports = {
+  cache: {
+    type: 'filesystem',
+    buildDependencies: { config: [__filename] },
+  },
+};
+```
+
+With Rspack:
+
+```js
+module.exports = {
+  cache: {
+    type: 'persistent',
+    buildDependencies: [__filename],
+  },
+};
+```
+
+In Rspack 1, write the same object in `experiments.cache`, because `cache` is only
+`true` or `false` there.
+
+If an option comes from a different place, for example an environment variable,
+put its value in the `version` of the same object.
+
+Delete the cache one time after an update of this plugin with Rspack, and also if
+a version of this plugin before 0.20.4 made the cache.
+
+Rspack must be version 1.4.0 or later. An older version does not keep the rules,
+so a build from its cache has no styles.
 
 ### Does hot module replacement work?
 
@@ -559,12 +593,41 @@ style changes update through the dev server like any other module.
 With Vite, a hot update also uses the output of the plugins that run before this
 one. Thus you can edit a file that has compile-time macros.
 
-The stylesheet usually has the new rules before the browser hears of the edit. In
-these cases, the rules come when the browser asks for the module:
+After an edit, the dev server first compiles the new rules, and then it tells the
+browser about the edit. Thus the page does not show an element without its style.
+In these cases, the server gets the new rules only when the browser asks for the
+edited module, so the new style can come a moment later:
 
 - The edited file is a Vue, Svelte or Astro file.
 - A macro adds the first StyleX code of a file.
 - The edited file is only an input of a macro.
+
+On the first load of a page, a marker stylesheet waits for the modules of the
+page. Thus a plugin that asks for this stylesheet from its own `load` or
+`transform` hook must use `?inline` in the URL, or the two wait for each other. The
+answer then has the text of the file with the marker, and not the rules.
+
+The dev server also adds a small script, `/@stylexswc/page-report`, to the HTML. A
+page that starts while the rules change, or that comes back after a step back,
+uses it to get the newest styles. These pages do not have the script, so you can
+have to load them again:
+
+- A page whose HTML does not go through `transformIndexHtml` of Vite, for example
+  from your own server.
+- A page of a bundled dev server (`experimental.bundledDev`). There, an edited
+  element can also lose its style for a moment if the stylesheet is slow. This
+  server needs `vite` in the dependencies of your project. Astro and Nuxt install
+  Vite themselves, so add it there.
+
+Older versions of Vite have these limits:
+
+- Before Vite 6.3, the browser does not wait for the stylesheet before it updates
+  the component. If the stylesheet is slow, an edited element can lose its style
+  for a moment. This occurs with the standalone stylesheet, and with a marker
+  stylesheet behind a `<link>`. It does not occur with a marker stylesheet that
+  JavaScript imports.
+- In Vite 4 and 5, a marker stylesheet keeps the old rules of an edit until the
+  rules change again. No element uses them, so they do no harm.
 
 ### Is this an official StyleX package?
 

@@ -2,6 +2,8 @@ import type { LoaderContext } from 'webpack';
 
 import type { LoaderOutput } from './types';
 
+export type { LoaderOutput } from './types';
+
 /**
  * Runs the work of a loader, and gives the result or the error to the callback one time.
  *

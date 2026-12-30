@@ -1,6 +1,8 @@
-/** Runs `next build` and `next dev`. */
+/** Runs `next build` and `next dev`, and reads which Next.js is installed. */
 
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -32,6 +34,19 @@ export const buildProject = (
     env: nextEnv(env),
     timeoutMs,
   });
+
+/** The versions and the command of the Next.js that is installed in a directory. */
+export function readInstalledNext(root) {
+  const packageDir = name => path.join(root, 'node_modules', name);
+  const versionOf = name =>
+    JSON.parse(readFileSync(path.join(packageDir(name), 'package.json'), 'utf8')).version;
+
+  return {
+    nextVersion: versionOf('next'),
+    reactVersion: versionOf('react'),
+    nextBin: path.join(packageDir('next'), 'dist', 'bin', 'next'),
+  };
+}
 
 async function freePort() {
   const server = createServer();

@@ -11,11 +11,11 @@ A rule pushed onto `module.rules` up front, as against webpack's per-module
 loader injection: Rspack computes loader lists natively. `loaderOrder` is
 expressed through `enforce` instead, where `'last'` becomes `'post'` and
 everything else, the default `'first'` included, becomes `'pre'`.
-`sideEffects: true` is pinned by rule too.
+`sideEffects: true` is pinned by rule too. It also covers the token files,
+because Rspack does not build a module that has no side effects and no used
+export, and the rules of the file would then be missing.
 _Avoid_: loader config, rule injection
 
 **Chunk name**:
-`_stylex-rspack-generated`, which is not webpack's name. The rules that reach
-the emitted asset are re-read off module identifiers in `processAssets`, a
-second pass webpack has no counterpart for.
+`_stylex-rspack-generated`, which is not webpack's name.
 _Avoid_: bundle, asset name

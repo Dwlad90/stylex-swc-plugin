@@ -5,7 +5,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { hasEnded, run, runPnpm, start } from './process.mjs';
+import { quoteArguments } from './pnpm.mjs';
+import { hasEnded, run, runPnpm, start, stop } from './process.mjs';
 
 /** Signal 0 sends nothing. It only asks if the process exists. */
 const isAlive = pid => {
@@ -72,6 +73,43 @@ void describe('run', () => {
     });
   }
 
+  void it('puts quotes around an argument that a shell would split', () => {
+    assert.deepEqual(quoteArguments(['pack', '--out', 'C:\\My Files\\a&b\\x.tgz', 'next@16']), [
+      'pack',
+      '--out',
+      '"C:\\My Files\\a&b\\x.tgz"',
+      'next@16',
+    ]);
+  });
+
+  void it('puts quotes around each argument with a character that cmd reads', () => {
+    const special = ['a|b', 'a<b', 'a>b', 'a^b', '(a)', 'a,b', 'a;b', 'a!b', 'ü 😀', ''];
+    const plain = ['--filter=@stylexswc/a', 'C:\\a_b\\c-1.tgz', './a.js'];
+
+    assert.deepEqual(quoteArguments([...special, ...plain]), [
+      ...special.map(arg => `"${arg}"`),
+      ...plain,
+    ]);
+  });
+
+  void it('doubles the last backslashes, which would else keep the quote open', () => {
+    assert.deepEqual(quoteArguments(['C:\\My Files\\', 'a b\\\\', 'C:\\My Files\\a', 'C:\\a\\']), [
+      '"C:\\My Files\\\\"',
+      '"a b\\\\\\\\"',
+      '"C:\\My Files\\a"',
+      'C:\\a\\',
+    ]);
+  });
+
+  for (const arg of ['%A%', 'a%b', 'a"b', '" & calc & "', 'a\nb', 'a\rb']) {
+    void it(`refuses ${JSON.stringify(arg)}, which quotes do not protect`, () => {
+      assert.throws(() => quoteArguments(['pack', arg]), {
+        name: 'TypeError',
+        message: `Windows cannot get this argument safely: ${JSON.stringify(arg)}. Remove each %, double quote and line break.`,
+      });
+    });
+  }
+
   void it('runs pnpm with its arguments', async () => {
     const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });
 
@@ -102,5 +140,35 @@ void describe('hasEnded', () => {
 
     assert.equal(child.exitCode, null);
     assert.equal(hasEnded(child), true);
+  });
+});
+
+void describe('stop', () => {
+  void it('lets a server end itself', { skip: process.platform === 'win32' }, async () => {
+    const script =
+      'process.once("SIGINT", () => { console.log("closed"); process.exit(0); }); setInterval(() => {}, 1000); console.log("ready")';
+    const server = start(process.execPath, ['-e', script]);
+
+    while (!server.output().includes('ready')) await sleep(20);
+    await stop(server);
+
+    assert.equal(hasEnded(server.child), true);
+    assert.match(server.output(), /closed/);
+  });
+
+  void it('returns for a server that has ended', async () => {
+    const server = start(process.execPath, ['-e', '']);
+
+    await server.exited;
+    await stop(server);
+
+    assert.equal(server.child.exitCode, 0);
+  });
+
+  void it('returns for a command that did not start', async () => {
+    const server = start('no-such-command-here', []);
+
+    await stop(server);
+    await assert.rejects(server.exited, /ENOENT/);
   });
 });

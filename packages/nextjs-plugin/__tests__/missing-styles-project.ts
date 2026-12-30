@@ -64,4 +64,4 @@ export const expectMissing = ({ succeeded, output }: BuildResult, modules: strin
 
 export const WIDGETS = ['modules/widgets/one.js', 'modules/widgets/two.js'];
 
-export const CARRIER_LAYOUT = `import '@stylexswc/turbopack-plugin/stylex.css';\n${PLAIN_LAYOUT}`;
+export const CARRIER_LAYOUT = `import '@stylexswc/nextjs-plugin/stylex.css';\n${PLAIN_LAYOUT}`;

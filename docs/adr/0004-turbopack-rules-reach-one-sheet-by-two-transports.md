@@ -50,6 +50,17 @@ documents and needs a generated App Router route.
 **A sheet that is written after the compile.** Rejected. The stylesheet keeps a
 name that is a hash of the placeholder, and browsers keep it as immutable.
 
+**A carrier loader that watches each source file in dev.** Rejected. The CSS then
+arrives together with the JavaScript, and with one open route a style edit takes
+64 ms and not 81 ms. But each edit of code also makes the stylesheet again. With
+5,000 modules compiled, such an edit takes 148 ms and not 62 ms, and a style edit
+is not faster: 164 ms and 162 ms. These are medians of 3 runs on Next.js 16.5.3.
+
+**An index of the rules graph for warm builds.** Rejected. The carrier loader
+needs about 1.2 s of a 3.5 s warm build with 5,000 modules, but an index that is
+wrong one time loses styles with no message. Each search must also go to
+Turbopack, or it does not run the loader again when a file moves.
+
 **PostCSS with globs.** It stays as the default setup, but it compiles each
 module two times. The carrier setup exists to remove that.
 
@@ -60,6 +71,10 @@ module two times. The carrier setup exists to remove that.
 - The build must agree with Turbopack about the file of each import, so it asks
   Turbopack for each one.
 - In dev, the CSS arrives after the JavaScript, in a second pass.
+- Turbopack does not say when it uses its cache and runs no loader. The ledger
+  can then have rules from a different text or from different options. Each entry
+  thus has a hash of its source text, and the id of the ledger has a hash of the
+  options. The carrier loader compiles a file itself if the text is different.
 - The sheet has the rules of each module that a route reaches, also if no page
   uses them. It can thus have more rules than the sheet of the webpack plugin.
 - A module that the graph does not reach has no styles in a build. A check after

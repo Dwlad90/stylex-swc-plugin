@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, test } from 'vitest';
 import webpack from 'webpack';
-import type { Configuration } from 'webpack';
+import type { Configuration, WebpackPluginInstance } from 'webpack';
 
 import stylexWebpack from '../src/webpack';
 import { readBuiltCss, testWarmDiskCache } from './warmDiskCache';
@@ -69,10 +69,31 @@ async function writePlaceholderFixture(color: string): Promise<string> {
   return root;
 }
 
-function createCompiler(root: string, { keepsCache = false, options }: BuildSettings = {}) {
+/** Builds one more entry in a child compiler, as plugins for HTML or workers do. */
+const buildInChild = (entry: string): WebpackPluginInstance => ({
+  apply(compiler) {
+    compiler.hooks.make.tapAsync('child-build', (compilation, done) => {
+      const child = compilation.createChildCompiler('child-build', { filename: 'child.js' });
+
+      new compiler.webpack.EntryPlugin(compiler.context, entry, { name: 'child' }).apply(child);
+      child.runAsChild(error => done(error));
+    });
+  },
+});
+
+function createCompiler(
+  root: string,
+  { childEntry, configFile, keepsCache = false, options }: BuildSettings = {}
+) {
   const config: Configuration = {
     context: root,
-    cache: keepsCache ? { type: 'filesystem', cacheDirectory: path.join(root, 'cache') } : false,
+    cache: keepsCache
+      ? {
+          type: 'filesystem',
+          cacheDirectory: path.join(root, 'cache'),
+          buildDependencies: configFile ? { config: [configFile] } : {},
+        }
+      : false,
     entry: { main: path.join(root, 'main.js') },
     // Native CSS output, which is what emits a stylesheet asset for the
     // injection to find without a separate extraction plugin.
@@ -93,6 +114,7 @@ function createCompiler(root: string, { keepsCache = false, options }: BuildSett
         rsOptions: { dev: false, unstable_moduleResolution: { type: 'commonJS' } },
         ...options,
       }),
+      ...(childEntry ? [buildInChild(childEntry)] : []),
     ],
     target: 'web',
   };

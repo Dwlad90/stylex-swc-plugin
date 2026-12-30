@@ -551,12 +551,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cbor4ii"
-version = "1.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "faed1a83001dc2c9201451030cc317e35bef36c84d3781d7c5bb9f343c397da8"
-
-[[package]]
 name = "cc"
 version = "1.2.61"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -900,41 +894,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "darling"
-version = "0.20.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc7f46116c46ff9ab3eb1597a45688b6715c6e628b5c133e288e709a29bcb4ee"
-dependencies = [
- "darling_core",
- "darling_macro",
-]
-
-[[package]]
-name = "darling_core"
-version = "0.20.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d00b9596d185e565c2207a0b01f8bd1a135483d02d9b7b0a54b11da8d53412e"
-dependencies = [
- "fnv",
- "ident_case",
- "proc-macro2",
- "quote",
- "strsim",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "darling_macro"
-version = "0.20.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc34b93ccb385b40dc71c6fceac4b2ad23662c7eeb248cf10d529b7e055b6ead"
-dependencies = [
- "darling_core",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "dashmap"
 version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -969,37 +928,6 @@ name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
-
-[[package]]
-name = "derive_builder"
-version = "0.20.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "507dfb09ea8b7fa618fcf76e953f4f5e192547945816d5358edffe39f6f94947"
-dependencies = [
- "derive_builder_macro",
-]
-
-[[package]]
-name = "derive_builder_core"
-version = "0.20.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d5bcf7b024d6835cfb3d473887cd966994907effbe9227e8c8219824d06c4e8"
-dependencies = [
- "darling",
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "derive_builder_macro"
-version = "0.20.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab63b0e2bf4d5928aff72e83a7dace85d7bba5fe12dcc3c5a572d78caffd3f3c"
-dependencies = [
- "derive_builder_core",
- "syn 2.0.117",
-]
 
 [[package]]
 name = "derive_more"
@@ -1268,12 +1196,6 @@ dependencies = [
  "cfg-if",
  "rustc_version",
 ]
-
-[[package]]
-name = "fnv"
-version = "1.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "foldhash"
@@ -1740,12 +1662,6 @@ dependencies = [
  "zerotrie",
  "zerovec",
 ]
-
-[[package]]
-name = "ident_case"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
 name = "idna"
@@ -2308,18 +2224,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "package-json"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c6bbc867371379f20d5d80c84d9b9fe09eb3ce035cbb3abbef958dbd806dc1e"
-dependencies = [
- "anyhow",
- "derive_builder",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "page_size"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2587,7 +2491,7 @@ dependencies = [
 
 [[package]]
 name = "postcss_value_parser"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "swc_malloc",
@@ -3184,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_ast"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "ctor",
@@ -3199,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_atoms"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "pretty_env_logger",
@@ -3211,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_constants"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "once_cell",
@@ -3222,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_css"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "ctor",
@@ -3241,7 +3145,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_css_parser"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "cssparser",
@@ -3257,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_diagnostics"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "ctor",
@@ -3277,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_enums"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "rustc-hash",
@@ -3288,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_evaluator"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "boa_engine",
@@ -3317,7 +3221,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_js"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "rustc-hash",
@@ -3331,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_logs"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "colored",
  "ctor",
@@ -3343,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_macros"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "colored",
  "log",
@@ -3352,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_nested_config"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "indexmap",
@@ -3366,15 +3270,13 @@ dependencies = [
 
 [[package]]
 name = "stylex_path_resolver"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
- "fancy-regex",
  "indexmap",
  "log",
  "once_cell",
  "oxc_resolver",
- "package-json",
  "path-clean",
  "pathdiff",
  "pretty_env_logger",
@@ -3383,11 +3285,12 @@ dependencies = [
  "serde_json",
  "serial_test",
  "stylex_macros",
+ "stylex_utils",
 ]
 
 [[package]]
 name = "stylex_regex"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "fancy-regex",
  "once_cell",
@@ -3396,7 +3299,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_rs_compiler"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "log",
@@ -3430,7 +3333,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_state"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "criterion",
@@ -3459,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_state_index"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "pretty_env_logger",
@@ -3471,7 +3374,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_structures"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "once_cell",
@@ -3487,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_styleq"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "indexmap",
@@ -3501,7 +3404,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_stylesheet"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "aho-corasick",
  "criterion",
@@ -3521,7 +3424,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_test_parser"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "clap",
  "color-backtrace",
@@ -3538,7 +3441,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_transform"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "ctor",
@@ -3577,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_types"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "derive_more",
@@ -3591,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_utils"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "murmur2",
@@ -3621,7 +3524,6 @@ version = "10.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c70a493080ceb12dabddb96905a3ddac679fbe9c71ddc81a2a769126e8cde7c4"
 dependencies = [
- "cbor4ii",
  "hstr 4.0.0",
  "once_cell",
  "serde",
@@ -3648,7 +3550,6 @@ dependencies = [
  "ast_node 7.0.0",
  "better_scoped_tls 1.0.1",
  "bytes-str",
- "cbor4ii",
  "either",
  "from_variant 3.0.0",
  "num-bigint 0.4.6",
@@ -3771,10 +3672,6 @@ dependencies = [
  "swc_ecma_transforms_typescript",
  "swc_ecma_utils",
  "swc_ecma_visit",
- "swc_plugin",
- "swc_plugin_macro",
- "swc_plugin_proxy",
- "swc_transform_common",
 ]
 
 [[package]]
@@ -3784,7 +3681,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2839d2cf4e611b944438c304ec59396221b3db4580acd172fcd70522bb450ee9"
 dependencies = [
  "bitflags",
- "cbor4ii",
  "is-macro",
  "num-bigint 0.4.6",
  "once_cell",
@@ -4136,40 +4032,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "swc_plugin"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92b27449420554de6ad8d49004ad3d36e6ac64ecb51d1b0fe1002afcd7a45d85"
-dependencies = [
- "once_cell",
-]
-
-[[package]]
-name = "swc_plugin_macro"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "584f7e74ca311c843d67e143331d9fb17bd5468f6216f3feac0b012d7cc268c0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "swc_plugin_proxy"
-version = "30.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b13ffe2fc1fb9b1936f6ceaf21d8e2e68f23ac9f0022db414e5f30c5fc52a966"
-dependencies = [
- "better_scoped_tls 1.0.1",
- "cbor4ii",
- "rustc-hash",
- "swc_common 26.0.0",
- "swc_ecma_ast",
- "tracing",
-]
-
-[[package]]
 name = "swc_sourcemap"
 version = "10.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4186,18 +4048,6 @@ dependencies = [
  "serde_json",
  "unicode-id-start",
  "url",
-]
-
-[[package]]
-name = "swc_transform_common"
-version = "20.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "693ff873dd31f50c44f5c05182631715bc03f7e1123e7805279b25d1db2bed20"
-dependencies = [
- "better_scoped_tls 1.0.1",
- "rustc-hash",
- "serde",
- "swc_common 26.0.0",
 ]
 
 [[package]]

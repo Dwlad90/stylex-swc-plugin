@@ -175,10 +175,8 @@ pub(super) fn resolve_reference(
     if let Some(imported) = imported
       && !state.functions.disable_imports
     {
-      let abs_path = traversal_state.import_path_resolver(
-        convert_atom_to_str_ref(&import_path.src.value),
-        &mut FxHashMap::default(),
-      );
+      let import_path_src = convert_atom_to_string(&import_path.src.value);
+      let abs_path = traversal_state.resolve_import_path(&import_path_src);
 
       let imported_name = match imported {
         ModuleExportName::Ident(ident) => ident.sym.to_string(),
@@ -213,8 +211,6 @@ pub(super) fn resolve_reference(
       // It comes back the day this compiler evaluates an imported file in its
       // own right, which is the same capability the globals step's cross-file
       // gap waits on.
-      let import_path_src = convert_atom_to_string(&import_path.src.value);
-
       if !state.added_imports.contains(&import_path_src)
         && traversal_state.get_treeshake_compensation()
       {

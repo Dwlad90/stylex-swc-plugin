@@ -70,6 +70,14 @@ was found; with the placeholder off, the plugin emits a standalone asset at
 `buildEnd` instead.
 _Avoid_: target file, output css, main stylesheet
 
+**Replaced rule**:
+A rule that a module had before an edit. The Vite dev server keeps it in the
+stylesheet, because the browser runs the new stylesheet before the component
+renders its new classes. The rule goes away a short time after the server
+compiles the new code of the module for the browser. Variables on `:root` are
+never kept.
+_Avoid_: stale rule, previous rule, orphan
+
 **Stylesheet href**:
 The URL written into the injected `<link>` tag, as opposed to the path the CSS
 asset is emitted at. The emitted path stays root-relative while the href is
@@ -105,8 +113,8 @@ _Avoid_: ack, ping, handshake
 The message that a script in the dev HTML sends when the socket of the page
 opens, with the number of that HTML. It is for a stylesheet behind a `<link>`,
 which runs no code. The server knows the rules revision of each number. If the
-rules are old, it answers with an update, or with a page reload after a step
-back in the browser. HTML that does not go through `transformIndexHtml` has no
+rules are old, it answers with an update, or with a page reload if the user steps
+back in the browser after an edit. HTML that does not go through `transformIndexHtml` has no
 script, and a bundled dev server has none.
 _Avoid_: link report, page ping, handshake
 

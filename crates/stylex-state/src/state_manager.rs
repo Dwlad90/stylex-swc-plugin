@@ -2,13 +2,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 use std::collections::{VecDeque, hash_map::Entry};
 use std::{borrow::Cow, env, option::Option, path::Path, rc::Rc, sync::Arc};
-use stylex_macros::{stylex_panic, stylex_unimplemented};
+use stylex_macros::stylex_unimplemented;
 
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, warn};
 use stylex_path_resolver::{
-  package_json::{PackageJsonExtended, find_closest_package_json_folder, get_package_json},
-  resolvers::{Aliases, EXTENSIONS, resolve_file_path},
+  package_json::{PackageJsonExtended, find_closest_package_json, get_package_json},
+  resolvers::{EXTENSIONS, resolve_file_path},
   utils::relative_path,
 };
 use swc_core::{
@@ -63,6 +63,7 @@ use stylex_structures::{
   style_vars_to_keep::StyleVarsToKeep, top_level_expression::TopLevelExpression,
 };
 use stylex_utils::{
+  collections::Aliases,
   hash::{stable_hash_unspanned, stable_hash_unspanned_call, stable_hash_unspanned_member},
   swc::get_expr_node_kind,
 };
@@ -532,6 +533,13 @@ impl CallExpressionState {
 pub(crate) struct CacheState {
   css_property_seen: FxHashMap<String, String>,
   short_filename_cache: FxHashMap<String, String>,
+  /// What each import of variables resolved to, by its source. A module can read many names
+  /// of one file, and each search reads the disk.
+  import_paths: FxHashMap<String, ImportPathResolution>,
+  /// The manifests that these searches read. Only [`StateManager::resolve_import_path`] uses
+  /// them. A caller that names the module itself brings its own map, because it can have the
+  /// state for reading only.
+  package_json_seen: FxHashMap<String, PackageJsonExtended>,
   default_marker_values: Option<Rc<FlatCompiledStyles>>,
   /// The function maps the `keyframes`, `positionTry` and `viewTransitionClass`
   /// calls evaluate their argument with, built on the first call of the module
@@ -1779,10 +1787,9 @@ impl StateManager {
 
   /// The directory the compilation runs in, where there is one.
   ///
-  /// The compiler states it on the pass, so a reader takes it from here rather
-  /// than from the process: one source of truth for what a path is relative to,
-  /// and no system call for each file named. A pass that states none is
-  /// answered by the process, which is where the compiler itself reads it.
+  /// The addon states none, because only the debug data needs it. The process then
+  /// answers, one time for each file that the module names. A reader takes the directory
+  /// from here, so there is one source of truth for what a path is relative to.
   ///
   /// Nothing stands in for a directory that cannot be read. An empty path is
   /// not a directory every path lies outside -- it is one the naming below
@@ -2080,30 +2087,15 @@ impl StateManager {
     filepath: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
   ) -> Option<(Option<String>, String)> {
-    let folder = Path::new(filepath).parent()?;
     // The search starts at the folder that holds the path, not at the path.
     // A directory, such as the working directory, is then read as an entry of
     // its parent, so its own package.json is not found.
-    let package_json_path = find_closest_package_json_folder(folder);
+    let package_json_path = find_closest_package_json(Path::new(filepath).parent()?)?;
+    let package_json = get_package_json(&package_json_path, package_json_seen);
 
-    if let Some(package_json_path) = package_json_path {
-      let (package_json, _) = get_package_json(&package_json_path, package_json_seen);
-      // Try to read and parse package.json
-      Some((
-        package_json.name,
-        package_json_path.to_string_lossy().into_owned(),
-      ))
-    } else {
-      // Recursively check parent directory if not at root
-      if folder.parent().is_some() && !folder.as_os_str().is_empty() {
-        StateManager::get_package_name_and_path(
-          folder.to_string_lossy().as_ref(),
-          package_json_seen,
-        )
-      } else {
-        None
-      }
-    }
+    package_json_path
+      .parent()
+      .map(|folder| (package_json.name, folder.to_string_lossy().into_owned()))
   }
   pub(crate) fn get_canonical_file_path(
     &self,
@@ -2144,7 +2136,27 @@ impl StateManager {
     format!("_unknown_path_:{}", file_name)
   }
 
-  pub fn import_path_resolver(
+  /// The path that the names of the imported variables are made from. It is found one time for
+  /// each source.
+  pub fn resolve_import_path(&mut self, import_path: &str) -> ImportPathResolution {
+    if let Some(resolution) = self.cache.import_paths.get(import_path) {
+      return resolution.clone();
+    }
+
+    let mut package_json_seen = std::mem::take(&mut self.cache.package_json_seen);
+    let resolution = self.find_import_path(import_path, &mut package_json_seen);
+
+    self.cache.package_json_seen = package_json_seen;
+    self
+      .cache
+      .import_paths
+      .insert(import_path.to_owned(), resolution.clone());
+
+    resolution
+  }
+
+  /// Finds the answer of [`Self::resolve_import_path`] on the disk.
+  fn find_import_path(
     &self,
     import_path: &str,
     package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
@@ -2175,28 +2187,30 @@ impl StateManager {
 
     match &self.options.unstable_module_resolution {
       CheckModuleResolution::CommonJs { .. } => {
-        let filename = self.get_filename();
-
-        let (_, root_dir) = StateManager::get_package_name_and_path(filename, package_json_seen)
-          .unwrap_or_else(|| stylex_panic!("Cannot get package name and path for: {}", filename));
+        let root_dir = self.options.unstable_module_resolution.root_dir();
+        let package_dir =
+          StateManager::get_package_name_and_path(source_file_path, package_json_seen)
+            .map(|(_, package_dir)| package_dir);
+        // A file can be outside every package. The search then starts at the root directory of
+        // the options, or at the folder of the file.
+        let root_path = package_dir.as_deref().or(root_dir).unwrap_or_else(|| {
+          Path::new(source_file_path)
+            .parent()
+            .and_then(Path::to_str)
+            .unwrap_or_default()
+        });
 
         let no_aliases = Aliases::default();
         let aliases = self.options.aliases.as_ref().unwrap_or(&no_aliases);
 
-        let resolved_file_path = match file_path_resolver(
-          import_path,
-          source_file_path,
-          &root_dir,
-          aliases,
-          self.options.unstable_module_resolution.root_dir(),
-          package_json_seen,
-        ) {
-          Ok(resolved_file_path) => resolved_file_path,
-          Err(err) => {
-            debug!("Could not resolve import path {}: {}", import_path, err);
-            return ImportPathResolution::Unresolved;
-          },
-        };
+        let resolved_file_path =
+          match file_path_resolver(import_path, source_file_path, root_path, aliases, root_dir) {
+            Ok(resolved_file_path) => resolved_file_path,
+            Err(err) => {
+              debug!("Could not resolve import path {}: {}", import_path, err);
+              return ImportPathResolution::Unresolved;
+            },
+          };
 
         debug!("Resolved import path: {}", resolved_file_path);
 
@@ -2586,16 +2600,25 @@ impl StateManager {
 
     // One metadata per rule, so a style map that holds rules yields metadata.
     let metadatas = MetaData::convert_from_injected_styles_map(style);
-    let inject_var_ident = self.setup_injection_imports();
 
-    // The keys are the same for every rule of one call, so they are read once
-    // here rather than once per metadata in the loop.
-    let keys = placement_keys(ast, fallback_ast_hash);
-    let registration = self.injection.next_registration();
+    warn_of_lost_rules(ast, fallback_ast_hash);
+
+    // Without the option, the flush drops each injection call, so none is built. The keys
+    // are the same for each rule of one call, so they are read one time.
+    let injection = self.options.runtime_injection.is_some().then(|| {
+      (
+        self.setup_injection_imports(),
+        placement_keys(ast, fallback_ast_hash),
+        self.injection.next_registration(),
+      )
+    });
 
     for metadata in metadatas {
       self.add_style(&metadata);
-      self.add_style_to_inject(&metadata, &inject_var_ident, &keys, registration);
+
+      if let Some((inject_var_ident, keys, registration)) = &injection {
+        self.add_style_to_inject(&metadata, inject_var_ident, keys, *registration);
+      }
     }
 
     // Update all references to this call expression with the new AST
@@ -3114,24 +3137,34 @@ pub fn flush_pending_insertions(
 /// or `viewTransitionClass` answered with. [`RegisteredObjects`] looks for
 /// those two and nothing else, so anything else here is not a key.
 ///
-/// Anything else, with no fallback beside it, is a producer whose rules cannot
-/// be placed, and the module is printed without them. No producer does that
-/// today -- a hoisted `create` is the one that hands over something else, and
-/// it hands the fallback over with it -- so the warning is for the producer
-/// written next, which would otherwise lose its rules in silence.
+/// Anything else gives no key of its own. A hoisted `create` is such a producer,
+/// and it hands over the fallback.
 fn placement_keys(ast: &Expr, fallback_ast_hash: Option<u128>) -> Vec<u128> {
   let mut keys = Vec::with_capacity(2);
 
-  if matches!(
-    normalize_expr(ast),
-    Expr::Object(_) | Expr::Lit(Lit::Str(_))
-  ) {
+  if is_placement_object(ast) {
     keys.push(stable_hash_unspanned(ast));
   }
 
   keys.extend(fallback_ast_hash);
 
-  if keys.is_empty() {
+  keys
+}
+
+/// Whether the placement walk can find `ast` in a statement.
+fn is_placement_object(ast: &Expr) -> bool {
+  matches!(
+    normalize_expr(ast),
+    Expr::Object(_) | Expr::Lit(Lit::Str(_))
+  )
+}
+
+/// Warns if [`placement_keys`] finds no key. The rules of the call cannot be placed, and the
+/// module is printed without them. No producer does that today, so the warning is for the
+/// producer that is written next. It does not depend on the injection option, and it needs no
+/// hash of the object.
+fn warn_of_lost_rules(ast: &Expr, fallback_ast_hash: Option<u128>) {
+  if fallback_ast_hash.is_none() && !is_placement_object(ast) {
     // The kind is read off the same expression the guard above read, so the
     // message names what was registered rather than a parenthesis around it.
     warn!(
@@ -3140,8 +3173,6 @@ fn placement_keys(ast: &Expr, fallback_ast_hash: Option<u128>) -> Vec<u128> {
       get_expr_node_kind(normalize_expr(ast))
     );
   }
-
-  keys
 }
 
 /// The injection calls one registration queued for one object.
@@ -3421,7 +3452,6 @@ fn file_path_resolver(
   root_path: &str,
   aliases: &Aliases,
   root_dir: Option<&str>,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> anyhow::Result<String> {
   let resolved_path = resolve_file_path(
     relative_file_path,
@@ -3429,7 +3459,6 @@ fn file_path_resolver(
     root_path,
     aliases,
     root_dir,
-    package_json_seen,
   )?;
 
   Ok(resolved_path.display().to_string())

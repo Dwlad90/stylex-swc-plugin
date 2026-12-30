@@ -18,7 +18,7 @@ This is a community project and is not affiliated with Meta. It tracks the
 official StyleX releases
 <!-- stylex-compatibility:start -->(currently compatible with StyleX v0.19.2)<!-- stylex-compatibility:end -->
 
-and requires Node.js 20 or newer. For Next.js projects, use
+and requires Node.js 20 or newer and webpack 5.27 or newer. For Next.js projects, use
 [`@stylexswc/nextjs-plugin`](https://www.npmjs.com/package/@stylexswc/nextjs-plugin)
 instead — it wires this plugin into the Next.js build for you.
 
@@ -256,6 +256,15 @@ new StylexPlugin({
 });
 ```
 
+In a watch build, the plugin calls this function again only if the StyleX CSS
+changed.
+
+With `[chunkhash]` in the file name, a change of the source of this function gives
+the stylesheet a new name. A change of a value that the function reads from
+outside, such as a different version of a PostCSS plugin, does not. Use
+`[contenthash]` with `optimization.realContentHash`, which is on in production,
+to get a new name for each change of the CSS.
+
 #### `cacheGroup`
 
 - Type: `CacheGroupOptions` (webpack cache group configuration)
@@ -394,6 +403,15 @@ them.
 
 Yes — through the `transformCss` option. The StyleX CSS is produced after the
 regular loader pipeline, so `postcss-loader` alone will not see it.
+
+### Can I use the disk cache of the bundler?
+
+Yes, with `cache: { type: 'filesystem' }`. After a change of the plugin options, or
+of the version of the plugin or the compiler, the bundler compiles the modules
+again. A function in the options is compared by its source text. If the result of
+such a function depends on a value from outside, for example an environment
+variable, add that value to `cache.version`. Also change `cache.version` if you
+build a `.wasm` file of `swcPlugins` again at the same path.
 
 ### Is this an official StyleX package?
 

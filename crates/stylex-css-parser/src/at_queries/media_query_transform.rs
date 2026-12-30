@@ -10,11 +10,13 @@ This implementation provides media query transformation:
 3. Use pure AST manipulation, not range-based logic
 */
 
+use std::{cell::RefCell, rc::Rc};
+
 use super::media_query::{
   MediaAndRules, MediaNotRule, MediaOrRules, MediaQuery, MediaQueryRule, validate_media_query,
 };
 use stylex_macros::stylex_panic;
-use stylex_utils::collections::{FxBuildHasher, FxIndexMap, IndexMapEntry};
+use stylex_utils::collections::{FxBuildHasher, FxHashMap, FxIndexMap, IndexMapEntry};
 use swc_core::{
   atoms::Wtf8Atom,
   common::DUMMY_SP,
@@ -39,6 +41,30 @@ fn key_value_str(key_value: &KeyValueProp) -> Option<&str> {
 /// Main entry point for the last-media-query-wins transform
 pub fn last_media_query_wins_transform(styles: &[KeyValueProp]) -> Vec<KeyValueProp> {
   dfs_process_queries(styles, 0)
+}
+
+/// Whether [`last_media_query_wins_transform`] can change `styles`: a key of a nested object
+/// is a media query. The transform does not read the keys of the first level.
+pub fn has_media_query(styles: &[KeyValueProp]) -> bool {
+  styles.iter().any(|style| {
+    let Expr::Object(object) = &*style.value else {
+      return false;
+    };
+
+    object.props.iter().any(|prop| {
+      prop
+        .as_prop()
+        .and_then(|prop| prop.as_key_value())
+        .is_some_and(|nested| {
+          key_value_str(nested).is_some_and(is_media_key)
+            || has_media_query(std::slice::from_ref(nested))
+        })
+    })
+  })
+}
+
+fn is_media_key(key: &str) -> bool {
+  key.starts_with("@media ")
 }
 
 /// Helper function to create ObjectLit from key-value pairs
@@ -153,16 +179,82 @@ fn property_key(key_value: &KeyValueProp, index: usize) -> PropertyKey {
   }
 }
 
-/// One `@media` key at this level, with everything its rewrite needs.
+/// The rewritten names of one ordered list of `@media` keys.
+type RewrittenKeys = Rc<[String]>;
+
+/// How many lists [`REWRITTEN_KEYS`] holds. A project has few different lists, so this is a
+/// limit for the memory and not a size that a build reaches.
+const MAX_KEPT_LISTS: usize = 256;
+
+/// The longest text that one kept list can have. A long ladder of queries can give names of
+/// hundreds of kilobytes.
+const MAX_KEPT_BYTES: usize = 16 * 1024;
+
+thread_local! {
+  /// The lists that this thread rewrote.
+  ///
+  /// Many properties, in many files, have the same queries. The new names depend only on the
+  /// list of the keys: on their text, and on their order.
+  static REWRITTEN_KEYS: RefCell<FxHashMap<Vec<String>, RewrittenKeys>> = RefCell::default();
+}
+
+/// The new name of each media key of one level, in the order of the keys.
 ///
-/// These travelled as parallel vectors indexed in lockstep, which is one
-/// off-by-one away from combining a key with another key's negations -- a
-/// mistake that would not fail to compile and would emit a plausible query.
-struct MediaEntry {
-  /// The authored key, exactly as it appears in the map.
-  key: String,
-  /// That key, parsed.
-  query: MediaQuery,
+/// A list with an invalid query stops the build. It is not kept, so each use reports it.
+fn rewritten_media_keys(media_keys: &[String]) -> RewrittenKeys {
+  if let Some(kept) = REWRITTEN_KEYS.with_borrow(|lists| lists.get(media_keys).cloned()) {
+    return kept;
+  }
+
+  let rewritten: RewrittenKeys = rewrite_media_keys(media_keys).into();
+  let bytes: usize = media_keys
+    .iter()
+    .chain(rewritten.iter())
+    .map(String::len)
+    .sum();
+
+  if bytes <= MAX_KEPT_BYTES {
+    REWRITTEN_KEYS.with_borrow_mut(|lists| {
+      if lists.len() >= MAX_KEPT_LISTS {
+        lists.clear();
+      }
+
+      lists.insert(media_keys.to_vec(), Rc::clone(&rewritten));
+    });
+  }
+
+  rewritten
+}
+
+/// Adds to each query the negation of all queries after it.
+fn rewrite_media_keys(media_keys: &[String]) -> Vec<String> {
+  // Validated rather than merely parsed, because the tokenizer synthesizes a
+  // closing parenthesis at end of input: `(min-width: 100px` parses cleanly
+  // here and would reach the stylesheet as a query the author never wrote.
+  // The reference implementation's tokenizer synthesizes nothing, so its
+  // parse fails outright on the same input -- the balanced-parenthesis check
+  // is how the two arrive at the same refusal.
+  let queries = media_keys
+    .iter()
+    .map(|key| match validate_media_query(key) {
+      Ok(query) => query,
+      // An unparseable query is a hard error, not something to pass through:
+      // no later phase rejects it, so returning here emitted the broken query
+      // verbatim into the stylesheet. The caller catches this and reports it
+      // as invalid media query syntax.
+      Err(_) => stylex_panic!("Invalid media query: {}", key),
+    })
+    .collect::<Vec<_>>();
+
+  // What each key negates is the run of queries declared after it, so the runs
+  // are the suffixes of one list.
+  queries
+    .iter()
+    .enumerate()
+    .map(|(index, query)| {
+      combine_media_query_with_negations(query.clone(), queries[index + 1..].to_vec()).to_string()
+    })
+    .collect()
 }
 
 /// Rewrite the `@media` keys of one object level so that a later query wins.
@@ -203,8 +295,6 @@ struct MediaEntry {
 // rather than an `FxHashMap` -- it stands in for the plain JavaScript object
 // `dfsProcessQueries` builds in `@stylexjs/babel-plugin` 0.19.0.
 fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueProp> {
-  let is_media_key = |key: &str| key.starts_with("@media ");
-
   // Bail out before building the map so that a level with no media key is
   // handed back exactly as it arrived.
   if !result
@@ -227,72 +317,25 @@ fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueP
     .map(str::to_owned)
     .collect::<Vec<_>>();
 
-  let mut media_entries: Vec<MediaEntry> = Vec::with_capacity(media_keys.len());
-  for key in media_keys {
-    // Validated rather than merely parsed, because the tokenizer synthesizes a
-    // closing parenthesis at end of input: `(min-width: 100px` parses cleanly
-    // here and would reach the stylesheet as a query the author never wrote.
-    // The reference implementation's tokenizer synthesizes nothing, so its
-    // parse fails outright on the same input -- the balanced-parenthesis check
-    // is how the two arrive at the same refusal.
-    match validate_media_query(&key) {
-      Ok(query) => media_entries.push(MediaEntry { key, query }),
-      Err(_) => {
-        // An unparseable query is a hard error, not something to pass through:
-        // no later phase rejects it, so returning here emitted the broken query
-        // verbatim into the stylesheet. The caller catches this and reports it
-        // as invalid media query syntax.
-        stylex_panic!("Invalid media query: {}", key);
-      },
-    }
-  }
-
-  // What each key negates is the run of queries declared after it, so the runs
-  // are the suffixes of one list. Held as that list and sliced where it is
-  // consumed rather than materialized per entry: the combined query embeds its
-  // negations by value, so the same number of clones is paid either way, but
-  // only one entry's suffix is alive at a time instead of all of them at once.
-  let declared_queries: Vec<MediaQuery> = media_entries
-    .iter()
-    .map(|entry| entry.query.clone())
-    .collect();
+  let rewritten_keys = rewritten_media_keys(&media_keys);
 
   // `shift_remove` keeps the surviving entries in order, which is the whole
   // point, and costs a shift each time -- so this loop is quadratic in the
   // number of properties at one level. That is the right trade at the sizes a
-  // style object reaches; the expensive thing here is the expansion below, not
+  // style object reaches; the expensive thing here is the rewrite above, not
   // the bookkeeping.
-  for (index, entry) in media_entries.into_iter().enumerate() {
-    // Every key here came from this map and this line is the only thing that
-    // removes one, so the lookup cannot miss. The rewrite is computed through
-    // the option rather than branched on, so the impossible case needs no arm
-    // of its own -- an arm no test could ever reach.
-    //
+  for (key, new_media_key) in media_keys.into_iter().zip(rewritten_keys.iter()) {
     // The value is read here, at the moment this key is rewritten, rather than
     // collected up front: an earlier rewrite that landed on a later key is what
     // that later key then carries.
-    let rewritten = entries
-      .shift_remove(&PropertyKey::Named(entry.key))
-      .map(|current| {
-        // Consumed rather than cloned: an entry is read once and dead
-        // afterwards.
-        let later_queries = declared_queries[index + 1..].to_vec();
-        let combined_query = combine_media_query_with_negations(entry.query, later_queries);
-        (combined_query.to_string(), current.value)
-      });
-
-    // Iterated rather than branched on, which is what keeps the impossible
-    // `None` from becoming an arm no test can reach -- see the note above the
-    // lookup. A one-or-zero-iteration loop is the price of not having an
-    // uncoverable branch here.
-    for (new_media_key, value) in rewritten.into_iter() {
-      // The atom is taken off the text before the key is moved into the map, so
-      // the rewritten name is copied once rather than twice. On a distributed
-      // ladder one of these names is hundreds of kilobytes, which is not a copy
-      // to make for nothing.
-      let key_atom = Wtf8Atom::from(new_media_key.as_str());
-
-      match entries.entry(PropertyKey::Named(new_media_key)) {
+    //
+    // Every key here came from this map and this line is the only thing that
+    // removes one, so the lookup cannot miss. It is iterated rather than
+    // branched on, which keeps the impossible `None` from becoming an arm no
+    // test can reach.
+    for current in entries.shift_remove(&PropertyKey::Named(key)).into_iter() {
+      let value = current.value;
+      match entries.entry(PropertyKey::Named(new_media_key.clone())) {
         // The key is already there: it keeps its position and takes this value,
         // and the declaration that put it there is gone from the output.
         IndexMapEntry::Occupied(mut occupied) => occupied.get_mut().value = value,
@@ -300,7 +343,7 @@ fn transform_media_queries_in_result(result: Vec<KeyValueProp>) -> Vec<KeyValueP
           vacant.insert(KeyValueProp {
             key: PropName::Str(Str {
               span: DUMMY_SP,
-              value: key_atom,
+              value: Wtf8Atom::from(new_media_key.as_str()),
               raw: None,
             }),
             value,

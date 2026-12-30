@@ -21,16 +21,17 @@ pnpm exec playwright install --only-shell chromium # one time
 pnpm speed:fixture measure --next 16.5.3 --output result.json
 ```
 
-| Option         | Value                                           | Default |
-| -------------- | ----------------------------------------------- | ------- |
-| `--next`       | A version or a dist-tag. Required.              |         |
-| `--leg`        | `webpack`, `postcss` or `carrier`               | all     |
-| `--runs`       | The number of runs of each leg, 2 or more       | 5       |
-| `--modules`    | The number of StyleX modules, from 10 to 90,000 | 5000    |
-| `--seed`       | An integer from 0 to 4294967295                 | 1       |
-| `--output`     | A file that gets the values of each run, JSON   | no file |
-| `--keep`       | Keeps the temporary directory                   | off     |
-| `--allow-load` | Also accepts runs on a busy machine             | off     |
+| Option          | Value                                                    | Default |
+| --------------- | -------------------------------------------------------- | ------- |
+| `--next`        | A version or a dist-tag. Required.                       |         |
+| `--leg`         | `webpack`, `postcss` or `carrier`                        | all     |
+| `--runs`        | The number of runs of each leg, 2 or more                | 5       |
+| `--modules`     | The number of StyleX modules, from 10 to 90,000          | 5000    |
+| `--token-files` | The number of them that only have tokens, from 2 to 1000 | 2       |
+| `--seed`        | An integer from 0 to 4294967295                          | 1       |
+| `--output`      | A file that gets the values of each run, JSON            | no file |
+| `--keep`        | Keeps the temporary directory                            | off     |
+| `--allow-load`  | Also accepts runs on a busy machine                      | off     |
 
 To measure each leg on each Next.js version of the speed gate, give a directory
 for the results. A version that fails does not stop the next one. Other options
@@ -70,12 +71,16 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
 | First load                     | The request of the first route                                 | Each component of the route has its own style   |
 | Style edit                     | The write of the file                                          | The browser shows the new style, with no reload |
 | New JavaScript without its CSS | The browser runs the new JavaScript                            | The browser shows the new style                 |
+| Edit of code                   | The write of the file, with no change of a style               | The browser runs the new code                   |
 | Peak memory                    | All processes of the cold build or dev                         | The largest sum of their resident memory (`ps`) |
 
 - Each module has a rule that no other module has: an `order` with a number, the
   marker. A build fails the measurement if a marker is not in the sheet, because
   a build that loses rules is fast for the wrong reason.
-- The two edit times are the medians of 7 edits of one client component.
+- The edit times are the medians of 7 edits of one client component.
+- With `--token-files`, each more token file is in the workspace package, and
+  some components import it. The `carrier` leg reads each token file again after
+  a style edit, so this option shows the cost of many token files.
 - Each component also imports one module that does not use StyleX and has an
   import of its own, because a real application has many of them. `--modules`
   does not count these.
@@ -85,7 +90,7 @@ pnpm speed:fixture measure --next 16.5.3 --modules 60 --runs 2 --allow-load
 - "Ready" of Next.js is not the end of the start, because Next.js writes it
   before it loads the config.
 
-The two edit times and the memory of dev are measured two times: after one route
+The edit times and the memory of dev are measured two times: after one route
 is open, and again after the server compiled each route. The second time, the
 page must have the rule of each module, so the sheet of dev has its full size.
 The `webpack` leg does not do the second part, because its dev server takes too
@@ -103,6 +108,30 @@ other leg.
 The exception: in a cold build, the median of the `carrier` leg can be at most
 10% above the median of the `postcss` leg. Both legs compile each module there,
 so a clear difference is not expected.
+
+## Results
+
+The median of 5 runs, with 5,000 StyleX modules and Next.js 16.5.3. The README of
+`@stylexswc/nextjs-plugin` links to this table.
+
+| Measure                                 | webpack plugin | PostCSS setup | Carrier setup |
+| --------------------------------------- | -------------- | ------------- | ------------- |
+| Cold build                              | 54.48 s        | 9.45 s        | 9.60 s        |
+| Warm build after one style edit         | 36.48 s        | 3.94 s        | 3.29 s        |
+| First load of a route in dev            | 3.19 s         | 3.80 s        | 1.36 s        |
+| Style edit to the browser               | 679 ms         | 178 ms        | 79 ms         |
+| Style edit, all routes compiled         | not measured   | 192 ms        | 154 ms        |
+| New JavaScript without its CSS          | 74 ms          | 2 ms          | 22 ms         |
+| The same, all routes compiled           | not measured   | 2 ms          | 100 ms        |
+| Dev start                               | 0.99 s         | 0.69 s        | 0.71 s        |
+| Peak memory of dev, all routes compiled | not measured   | 3.71 GiB      | 3.66 GiB      |
+
+The cold builds of the `postcss` and `carrier` legs are equal here, because their
+ranges overlap. On Next.js 16.4.6, a cold build of the `carrier` leg was 6%
+slower than one of the `postcss` leg, at commit `982025dd5`: 12.33 s and 11.67 s.
+
+Measured on 2026-12-24, at commit `510bfe917`, with an Apple M1 Max (10 cores, 64
+GiB), Node.js 24.22.1 and React 19.3.1.
 
 ## A quiet machine
 

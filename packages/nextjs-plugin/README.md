@@ -5,287 +5,372 @@
 > [StyleX SWC Plugin](https://github.com/Dwlad90/stylex-swc-plugin#readme)
 > workspace.
 
-This plugin integrates [StyleX](https://stylexjs.com) into Next.js using
+This plugin adds [StyleX](https://stylexjs.com) to Next.js with
 [`@stylexswc/rs-compiler`](https://www.npmjs.com/package/@stylexswc/rs-compiler),
-a Rust implementation of the StyleX transform, instead of the official Babel
-plugin. That means you keep Next.js's fast SWC toolchain — no `.babelrc`, no
-Babel fallback — and your StyleX code stays exactly the same. Per-file
-transforms are 5x to 10x faster than with Babel — see
+a Rust implementation of the StyleX transform. You need no `.babelrc` and no
+`@stylexjs/babel-plugin`, so Next.js keeps its fast SWC toolchain. Your StyleX
+code stays the same. The transform of one file is 5 to 10 times faster than with
+Babel: see
 [performance](https://github.com/Dwlad90/stylex-swc-plugin#performance).
 
 This is a community project and is not affiliated with Meta. It tracks the
 official StyleX releases
 <!-- stylex-compatibility:start -->(currently compatible with StyleX v0.19.2)<!-- stylex-compatibility:end -->,
 
-requires Node.js 20 or newer, and supports Next.js 15+ (App Router and Pages
-Router).
+requires Node.js 20 or newer, and supports Next.js 15 or later, with the App
+Router and the Pages Router.
 
-## Installation
+## Choose a setup
 
-```bash
-npm install --save-dev @stylexswc/nextjs-plugin
-```
+Find the row of your project, and follow only that section.
 
-Your application still needs the StyleX runtime:
+| Your project                             | Setup                                      | Next.js |
+| ---------------------------------------- | ------------------------------------------ | ------- |
+| Turbopack, the default of Next.js 16     | [Turbopack: carrier setup](#carrier-setup) | 16.4.6+ |
+| Turbopack, and an older Next.js version  | [Turbopack: PostCSS setup](#postcss-setup) | 15.3+   |
+| webpack                                  | [webpack](#using-with-webpack)             | 15+     |
+| Rspack, which is experimental in Next.js | [Rspack](#using-with-rspack)               | 15.3+   |
+
+webpack is the oldest setup here and has each option for it, but Next.js 17
+removes webpack. To move a project from one setup to a different one,
+see [Change the setup](#change-the-setup).
+
+All setups need these packages:
 
 ```bash
 npm install @stylexjs/stylex
+npm install --save-dev @stylexswc/nextjs-plugin
 ```
 
-## Usage
+webpack and Rspack each need one more package. Their sections name it.
 
-The plugin supports all three Next.js bundlers. Pick the export that matches
-your setup.
+## Using with Turbopack
 
-For the Webpack and Rspack integrations, import the carrier stylesheet **once**
-at your app entrypoint — the root layout (`app/layout.tsx`) for the App Router,
-or `pages/_app.tsx` for the Pages Router:
-
-```tsx
-// App Router: app/layout.tsx (Webpack)
-import '@stylexswc/webpack-plugin/stylex.css';
-// or for the /rspack export:
-import '@stylexswc/rspack-plugin/stylex.css';
-```
-
-The plugin replaces this asset's content with the extracted StyleX CSS during
-the build.
-
-The carrier import is a **recommendation, not a hard requirement**. The plugin
-also appends tiny per-module CSS imports to every StyleX module, so any route
-that renders a StyleX component — statically imported, behind `next/dynamic`, or
-a Server Component — links the stylesheet on its own. What the carrier in the
-root layout adds is a guarantee that doesn't depend on the module graph:
-**every** route links the stylesheet, including routes that render no StyleX
-component at all (a plain 404 page, for example). Without the carrier, such
-routes omit the stylesheet — harmless if they truly consume nothing from it,
-broken if they consume StyleX output indirectly: plain CSS reading `defineVars`
-custom properties (`var(--x…)`), or injected markup carrying StyleX class names.
-If styles would actually be lost (no CSS asset exists to receive them at all),
-the build raises a compilation warning; it stays silent as long as the output is
-correct, carrier or not.
-
-> [!IMPORTANT]
-> **Migrating from 0.17.x**: version 0.18.0 replaces the
-> auto-injected `stylex.virtual.css` imports with the carrier contract above —
-> add the carrier import to your root layout / `_app` (recommended; see above
-> for when you can skip it). The App Router cross-compiler rule registry is now
-> enabled by default (`nextjsAppRouterMode: true`), so styles authored in Server
-> Components reach the client CSS; pass `nextjsAppRouterMode: false` when using
-> the Pages Router. `experimental.webpackBuildWorker` is force-disabled because
-> the registry requires all compilers to share one process.
-
-### Using with Webpack
-
-For standard Next.js Webpack builds, use the default import:
-
-```js
-// next.config.js
-const stylexPlugin = require('@stylexswc/nextjs-plugin');
-
-module.exports = stylexPlugin({
-  // StyleX options here
-})({
-  // Next.js config here
-});
-```
-
-### Using with Rspack
-
-For Next.js with [Rspack](https://rspack.rs), use the `/rspack` export. It
-applies the experimental
-[`next-rspack`](https://www.npmjs.com/package/next-rspack) adapter for you — no
-manual `withRspack` composition needed:
-
-```ts
-import stylexPlugin from '@stylexswc/nextjs-plugin/rspack';
-
-module.exports = stylexPlugin({
-  // StyleX options here
-})({
-  // Next.js config here
-});
-```
-
-> [!NOTE]
-> Run `next dev` and `next build` without the `--webpack`/`--turbopack`
-> flags. For `next start`, set `NEXT_RSPACK=true` in the environment (the
-> production server only serves prebuilt output, but it still evaluates the
-> config).
-
-The Rspack integration extracts StyleX CSS from both Server and Client
-Components, with the same options as the Webpack plugin, plus `stylexPackages`
-from
-[`@stylexswc/rspack-plugin`](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/rspack-plugin).
-
-> [!NOTE]
-> Packages listed in `transpilePackages` are automatically added to the
-> `stylexPackages` allowlist, so StyleX source shipped in `node_modules` (e.g.
-> `@stylexjs/open-props`) is picked up without extra configuration.
-
-### Using with Turbopack
-
-Use the `/turbopack` export. Turbopack does not support webpack plugins ([see
-Next.js
+Turbopack does not support webpack plugins ([see the Next.js
 docs](https://nextjs.org/docs/app/api-reference/turbopack#webpack-plugins)), so
-there are two other ways to make the stylesheet. The
-[`cssExtraction`](#cssextraction) option selects one:
+this plugin has two setups for it. The [`cssExtraction`](#cssextraction) option
+selects one.
 
-| Setup             | Who makes the stylesheet                            | Compiles each module | Source globs                           | Next.js |
-| ----------------- | --------------------------------------------------- | -------------------- | -------------------------------------- | ------- |
-| PostCSS (default) | `@stylexswc/postcss-plugin`, in your PostCSS config | two times            | found automatically, or your `include` | 15.3+   |
-| Carrier           | the loaders of this plugin                          | one time             | none                                   | 16.4.6+ |
+### Carrier setup
 
-#### Carrier setup
+The loaders of this plugin compile each module one time, and add the CSS to one
+stylesheet: the carrier stylesheet.
 
-Set `cssExtraction: 'carrier'`:
+1. Set `cssExtraction: 'carrier'`:
 
-```ts
-// next.config.ts
-import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
+   ```ts
+   // next.config.ts
+   import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
 
-export default withStylexTurbopack({
-  cssExtraction: 'carrier',
-  // Packages with StyleX that are not in `transpilePackages`
-  extractionPackages: ['@my-org/design-system'],
-})({
-  transpilePackages: ['@stylexjs/open-props'],
-  // Next.js config here
-});
-```
+   export default withStylexTurbopack({
+     cssExtraction: 'carrier',
+   })({
+     // Next.js config here
+   });
+   ```
 
-Import the carrier stylesheet one time in each root layout, or in `pages/_app`
-for the Pages Router:
+2. Import the carrier stylesheet one time in each root layout, or in
+   `pages/_app` for the Pages Router:
 
-```tsx
-// app/layout.tsx
-import '@stylexswc/turbopack-plugin/stylex.css';
-```
+   ```tsx
+   // app/layout.tsx
+   import '@stylexswc/nextjs-plugin/stylex.css';
+   ```
 
-The plugin adds the StyleX CSS to this file. You do not need a PostCSS config or
-`@stylexswc/postcss-plugin`. If you have a PostCSS config, it processes the
-finished stylesheet, so `autoprefixer` still works.
+3. Run `next dev` or `next build`. A build stops with an error if a page uses a
+   style that no stylesheet has.
 
-Add `@stylexswc/turbopack-plugin` to your `devDependencies` if the import does
-not resolve. You can also use a stylesheet of your own with
-[`carrierCss`](#carriercss).
+You do not need a PostCSS config. If you have one, it processes the finished
+stylesheet, so `autoprefixer` still works.
 
-Make this plugin the outermost one. In this setup, it returns a function,
-because Next.js gives the phase only to a function. A different plugin around it
-that expects an object loses your config.
+Styles from `node_modules` or from a workspace package need the name of the
+package in `transpilePackages`, or in
+[`extractionPackages`](#extractionpackages) if Next.js does not have to
+transpile it. The packages of the scope `@stylexjs/`, such as
+`@stylexjs/open-props`, do not need this.
 
-A build gives all rules of the webpack plugin, in the same order. It can have
-some more, for example those of a module that webpack removes as dead code. In
-`next dev`, the stylesheet has the styles of the modules that are compiled so
-far. The plugin then keeps files in the directory `.stylexswc` of your project.
-Git ignores this directory.
+Make this plugin the outermost one. In this setup it returns a function, because
+Next.js gives the phase only to a function. If your config is a function too,
+write `phase => withStylexTurbopack(options)(config(phase))(phase)`. If that
+function is async, wait for its result first:
+`async phase => withStylexTurbopack(options)(await config(phase))(phase)`.
+
+In `next dev`, the stylesheet has the styles of the modules that are compiled so
+far. The plugin then keeps files in the directory `.stylexswc` of your project,
+which Git ignores. If no module imports the stylesheet, you get a warning 10 to
+20 seconds after the last compile.
 
 The [carrier
 example](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/apps/nextjs-turbopack-carrier-example)
-uses this setup.
+uses this setup. Read also the [limits](#limits-of-the-carrier-setup).
 
-#### PostCSS setup
+### PostCSS setup
 
-Install `@stylexswc/postcss-plugin` and add it to `postcss.config.js`:
+This plugin compiles the JavaScript, and `@stylexswc/postcss-plugin` compiles the
+same modules again for the CSS.
 
-```js
-// postcss.config.js
-module.exports = {
-  plugins: {
-    '@stylexswc/postcss-plugin': {
-      rsOptions: {
-        dev: process.env.NODE_ENV === 'development',
-      },
-    },
-    autoprefixer: {},
-  },
-};
-```
+1. Install the PostCSS plugin:
 
-```ts
-// next.config.ts
-import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
+   ```bash
+   npm install --save-dev @stylexswc/postcss-plugin
+   ```
 
-export default withStylexTurbopack({
-  // The same compiler options as in postcss.config.js
-  rsOptions: {
-    dev: process.env.NODE_ENV === 'development',
-  },
-})({
-  // Next.js config here
-});
-```
+2. Add it to the PostCSS config:
 
-The [PostCSS
-example](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/apps/nextjs-turbopack-example)
-uses this setup.
+   ```js
+   // postcss.config.js
+   module.exports = {
+     plugins: {
+       '@stylexswc/postcss-plugin': {
+         rsOptions: {
+           dev: process.env.NODE_ENV === 'development',
+         },
+       },
+     },
+   };
+   ```
+
+3. Add this plugin to the Next.js config, with the same `rsOptions`. The class
+   names in the JavaScript and in the CSS are different if the options are
+   different.
+
+   ```ts
+   // next.config.ts
+   import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
+
+   export default withStylexTurbopack({
+     rsOptions: {
+       dev: process.env.NODE_ENV === 'development',
+     },
+   })({
+     // Next.js config here
+   });
+   ```
+
+4. Make a CSS file with the `@stylex` directive. The PostCSS plugin replaces the
+   directive with the CSS:
+
+   ```css
+   /* app/stylex.css */
+   @stylex;
+   ```
+
+5. Import that file in each root layout, or in `pages/_app` for the Pages
+   Router:
+
+   ```tsx
+   // app/layout.tsx
+   import './stylex.css';
+   ```
+
+This plugin accepts the Next.js config only as an object. If your config is a
+function, write `phase => withStylexTurbopack(options)(config(phase))`. If that
+function is async, wait for its result first:
+`async phase => withStylexTurbopack(options)(await config(phase))`.
+
+The PostCSS plugin finds your source files and your direct dependencies that use
+StyleX. If you set its `include` option, add the files of your packages there
+too.
 
 Next.js searches for the loader in the `node_modules` of your project. Add
 `@stylexswc/turbopack-plugin` to your `devDependencies` if Next.js does not find
 it.
 
-In this setup, `useCSSLayers` and `carrierCss` have no effect. Set
-`useCSSLayers` in the PostCSS config.
+The [PostCSS
+example](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/apps/nextjs-turbopack-example)
+uses this setup.
 
-> [!NOTE]
-> The `/turbopack` export does not have the options `nextjsMode`,
-> `nextjsAppRouterMode`, `transformCss`, `extractCSS`, `cacheGroup` and
-> `stylexPackages`. The carrier setup stops with an error if you set one of
-> them. The PostCSS setup ignores them.
+## Using with Webpack
 
-#### Move from the PostCSS setup to the carrier setup
+1. Install the plugin for webpack, in the same version as this package:
+
+   ```bash
+   npm install --save-dev @stylexswc/webpack-plugin
+   ```
+
+   If you upgrade from version 0.20.3 or older, do this too: it was installed
+   with this package before, and is not now.
+
+2. Add the plugin to the Next.js config:
+
+   ```js
+   // next.config.js
+   const stylexPlugin = require('@stylexswc/nextjs-plugin');
+
+   module.exports = stylexPlugin({
+     // StyleX options here
+   })({
+     // Next.js config here
+   });
+   ```
+
+3. Next.js 16 uses Turbopack by default, so add the flag `--webpack` to the
+   commands. Next.js 15 uses webpack by default and does not know this flag. In
+   a custom server, use `next({ webpack: true })`. The plugin gives a warning if
+   Turbopack compiles the project.
+
+   ```json
+   {
+     "scripts": {
+       "dev": "next dev --webpack",
+       "build": "next build --webpack"
+     }
+   }
+   ```
+
+4. Import the [carrier stylesheet](#the-carrier-stylesheet-of-webpack-and-rspack)
+   one time in the root layout, or in `pages/_app` for the Pages Router:
+
+   ```tsx
+   // app/layout.tsx
+   import '@stylexswc/webpack-plugin/stylex.css';
+   ```
+
+With the Pages Router only, set `nextjsAppRouterMode: false`.
+
+## Using with Rspack
+
+1. Install the plugin for Rspack, in the same version as this package, and
+   [`next-rspack`](https://www.npmjs.com/package/next-rspack), the adapter of
+   Next.js, in the version of your Next.js, for example:
+
+   ```bash
+   npm install --save-dev @stylexswc/rspack-plugin next-rspack@16.4.3
+   ```
+
+   If you upgrade from version 0.20.3 or older, do this too: these packages were
+   installed with this package before, and are not now.
+
+2. Add the plugin to the Next.js config. It applies the adapter for you, so do
+   not add `withRspack` yourself:
+
+   ```ts
+   // next.config.ts
+   import stylexPlugin from '@stylexswc/nextjs-plugin/rspack';
+
+   export default stylexPlugin({
+     // StyleX options here
+   })({
+     // Next.js config here
+   });
+   ```
+
+3. Run `next dev` and `next build` without the flags `--webpack` and
+   `--turbopack`. For `next start`, set `NEXT_RSPACK=true` in the environment:
+   it compiles nothing, but it reads the config.
+
+4. Import the [carrier stylesheet](#the-carrier-stylesheet-of-webpack-and-rspack)
+   one time in the root layout, or in `pages/_app` for the Pages Router:
+
+   ```tsx
+   // app/layout.tsx
+   import '@stylexswc/rspack-plugin/stylex.css';
+   ```
+
+The options are the same as for webpack. The CSS has the styles of the Server
+Components and of the Client Components.
+
+## The carrier stylesheet of webpack and Rspack
+
+The plugin adds the CSS to the end of the carrier stylesheet. This import is
+recommended, and not necessary: the plugin also adds a small CSS import to each
+module with StyleX, so a route that renders a StyleX component links the
+stylesheet itself.
+
+With the import in the root layout, **each** route links the stylesheet. Without
+it, a route with no StyleX component, such as a simple 404 page, does not link
+it. That route has a problem only if it uses the CSS indirectly: a plain CSS
+file that reads a variable of `defineVars`, or inserted HTML with StyleX class
+names.
+
+If no CSS file of the build can get the styles, the build gives a warning.
+
+## Change the setup
+
+### From webpack or Rspack to Turbopack
+
+Change the import path in `next.config` to `@stylexswc/nextjs-plugin/turbopack`,
+and then each row that applies to you:
+
+| webpack or Rspack                                  | [Carrier setup](#carrier-setup)                                             | [PostCSS setup](#postcss-setup)                                    |
+| -------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| The flag `--webpack`                               | Remove it                                                                   | Remove it                                                          |
+| `import '@stylexswc/webpack-plugin/stylex.css'`    | `import '@stylexswc/nextjs-plugin/stylex.css'`                              | Import your CSS file with `@stylex;`                               |
+| `rsOptions.dev` comes from Next.js                 | The same                                                                    | Set it in both configs                                             |
+| `rsOptions.enableFontSizePxToRem` is on by default | The same                                                                    | It is off by default. Set `true` in both configs to keep the names |
+| A function in `rsOptions.env` or `debugFilePath`   | An error. See [`rsOptions`](#rsoptions)                                     | A warning, and the loader does not get the function                |
+| `useCSSLayers`                                     | The same                                                                    | Move it to the PostCSS config                                      |
+| `carrierCss`                                       | The same                                                                    | Put `@stylex;` in that file                                        |
+| `transformCss`                                     | The path of a module with the function. See [`transformCss`](#transformcss) | Move its work to your PostCSS config                               |
+| `stylexPackages`                                   | [`extractionPackages`](#extractionpackages), with names such as `@my-org/*` | `include` of the PostCSS plugin, if you use it                     |
+| `extractCSS: false`                                | Use the PostCSS setup                                                       | Remove it                                                          |
+| `cacheGroup`, `nextjsMode`, `nextjsAppRouterMode`  | Remove it                                                                   | Remove it                                                          |
+| `loaderOrder: 'last'`                              | Not possible. See [SWC plugins](#run-a-swc-plugin-before-stylex)            | The same                                                           |
+| Your own `webpack()` function                      | Move its work to `turbopack.rules`                                          | Move its work to `turbopack.rules`                                 |
+
+You can then remove `@stylexswc/webpack-plugin` or `@stylexswc/rspack-plugin`
+and `next-rspack` from your project.
+
+The way back: use the import path `@stylexswc/nextjs-plugin`, the flag
+`--webpack`, the package `@stylexswc/webpack-plugin` and the first column again.
+
+### From the PostCSS setup to the carrier setup
+
+The carrier setup is the fastest choice for Turbopack in dev, and its cold build
+takes the same time. See [the numbers](#speed-under-turbopack).
 
 1. Update Next.js to 16.4.6 or later.
-2. Set `cssExtraction: 'carrier'` in `next.config.ts`. Make this plugin the
-   outermost one. If your config is a function, call this plugin in it, and
-   return `withStylexTurbopack(options)(config)(phase)`.
+2. Do the steps of the [carrier setup](#carrier-setup). Put the import of the
+   carrier stylesheet at the position that the import of your `@stylex;` file
+   had. If you use cascade layers, the first stylesheet has the layers with the
+   lowest priority. An import after your reset styles thus keeps StyleX above
+   them, if the reset styles are in a layer.
 3. Copy `useCSSLayers` and the `rsOptions` of `@stylexswc/postcss-plugin` to the
    options of this plugin. Do not copy `dev`: it now comes from Next.js.
-   Remove the options that the `/turbopack` export does not have, such as
-   `extractCSS`.
-4. Remove `@stylexswc/postcss-plugin` from the PostCSS config. Its `include`
-   globs are not necessary. Add each package that has StyleX to
-   `transpilePackages` or to [`extractionPackages`](#extractionpackages). Do
-   this also if you had no `include`, because the PostCSS plugin then finds the
-   packages itself.
-5. Remove the `@stylex;` directive from your CSS file.
-6. Import the carrier stylesheet, as shown above. Put the import at the position
-   that the directive had. If you use cascade layers, the first stylesheet has
-   the layers with the lowest priority. An import after your reset styles thus
-   keeps StyleX above them, if the reset styles are in a layer.
-7. Examine your font sizes. `enableFontSizePxToRem` is on by default in this
-   setup, as in the webpack plugin, and changes `fontSize: '16px'` to `1rem`. To
-   keep `px`, set `rsOptions.enableFontSizePxToRem: false`.
-8. Run `next build`, and read its warnings. It stops if a page uses a style that
-   is not in the stylesheet, or if no page has the stylesheet. It gives only a
-   warning if some pages do not have the stylesheet.
+4. Remove `@stylexswc/postcss-plugin` from the PostCSS config, and the
+   `@stylex;` directive from your CSS. If they stay, the page can get each rule
+   two times.
+5. Add each package that has StyleX to `transpilePackages` or to
+   [`extractionPackages`](#extractionpackages). Do this also if you had no
+   `include`, because the PostCSS plugin then found the packages itself.
+6. Examine your font sizes. `enableFontSizePxToRem` is on by default in this
+   setup, and changes `fontSize: '16px'` to `1rem`. To keep `px`, set
+   `rsOptions.enableFontSizePxToRem: false`.
+7. Run `next build`, and read its warnings.
 
-#### Limits of the carrier setup
+The way back: undo steps 2 to 5, and set
+`rsOptions.enableFontSizePxToRem: true` in both configs to keep the font sizes.
 
-| Limit                                                                                                                                                                                                      | What to do                                                                                            |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| The build follows only imports with a constant path. It does not follow `import(variable)`, `require`, the imports of an MDX file, or an import that another loader adds.                                  | Add the module that is not found to [`extractionRoots`](#extractionroots).                            |
-| The build does not find the styles of a package that is not in `transpilePackages`. This includes a workspace package that also has an alias with its name.                                                | Add the package to [`extractionPackages`](#extractionpackages).                                       |
-| A compile error in one module stops the full stylesheet. The module can be a file for a runtime that you do not use.                                                                                       | Correct the module, or skip it with `rsOptions.exclude`.                                              |
-| `loaderOrder: 'last'` gives an error, because StyleX must read the source before other loaders change it.                                                                                                  | Use `'first'`. For a SWC plugin, see [below](#run-a-swc-plugin-before-stylex).                        |
-| With the Pages Router, import the carrier only in `pages/_app` of the app. Turbopack ignores CSS in `_document`, and Next.js refuses global CSS from a shared package.                                     | Move the import to `pages/_app`.                                                                      |
-| In `next dev`, a new class can show for a moment before its rule.                                                                                                                                          | There is no remedy. A build does not have this effect.                                                |
-| In `next dev`, Next.js sometimes keeps the old version of a page after an edit, if the system is busy. The page then has a class with no rule.                                                             | Save the file again. If this occurs frequently, set `experimental.turbopackServerFastRefresh: false`. |
-| In `next dev` with the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                                                    | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`.    |
-| In `next dev` with the Pages Router, this request stops about 2 seconds after the load, or later if a stylesheet loads slowly, and `_app.mdx` does not have it. A slow first load can then have no styles. | Load the page again, or use `_app.js` or `_app.tsx`.                                                  |
-| In `next dev`, a style can be absent if you delete single files in `.next/dev/cache/stylexswc`.                                                                                                            | Delete the full `.next/dev` directory and start again.                                                |
-| On Windows, a relative glob in `extractionRoots` finds no file if the project is on a network path, such as `\\server\share`.                                                                              | Map the network path to a drive letter.                                                               |
-| From a different directory, `next build <dir>` stops with an error, and `next dev <dir>` keeps its state in the current directory.                                                                         | Start Next.js in the directory of the project.                                                        |
-| The saved state of a module that is deleted or has a new path stays, and each build reads it. A CI that restores `.next/cache` to a different path has this.                                               | Set [`cleanBeforeBuild`](#cleanbeforebuild).                                                          |
+### From version 0.17 to 0.18 or later
 
-A package can have different files for the browser, for Node.js, for the edge
-runtime and for the server components, for example with the `react-server`
-export condition. The stylesheet has the rules of all of them. There is one
-exception: if an alias in `turbopack.resolveAlias` has conditions, the
-stylesheet has only the rules of the browser file, and there is no message. If
-the server file has other styles, add it to `extractionRoots`.
+The plugin no longer adds imports of `stylex.virtual.css`. Add the import of the
+[carrier stylesheet](#the-carrier-stylesheet-of-webpack-and-rspack). The option
+`nextjsAppRouterMode` is now on by default, so set it to `false` if you use only
+the Pages Router.
 
-The check for missing styles does not find these cases:
+## Turbopack in detail
+
+### Limits of the carrier setup
+
+A build has all rules of the webpack plugin, in the same order. It can have some
+more, for example those of a module that webpack removes as dead code.
+
+#### Can lose styles or stop a build
+
+| Limit                                                                                                                                                                                                                                       | What to do                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| The build follows only imports with a constant path. It does not follow `import(variable)`, `require(variable)`, `require.context`, `require.resolve`, `module.require`, the imports of an MDX file, or an import that another loader adds. | Add the module that is not found to [`extractionRoots`](#extractionroots). |
+| If a package has one file for `import` and a different one for `require`, the build reads only the first one, also for a `require`.                                                                                                         | If the second file has other styles, add it to `extractionRoots`.          |
+| The build does not find the styles of a package that is not in `transpilePackages`. This includes a workspace package that also has an alias with its name.                                                                                 | Add the package to [`extractionPackages`](#extractionpackages).            |
+| If an alias in `turbopack.resolveAlias` has conditions, the stylesheet has only the rules of the browser file, and there is no message.                                                                                                     | If the server file has other styles, add it to `extractionRoots`.          |
+| If an alias goes to a directory of the application, and the `package.json` there has one file for the browser and one for the server, the build reads only the first one.                                                                   | If the server file has other styles, add it to `extractionRoots`.          |
+| With the Pages Router, Turbopack ignores CSS in `_document`, and Next.js refuses global CSS from a shared package.                                                                                                                          | Import the carrier stylesheet only in `pages/_app` of the app.             |
+| A compile error in one module stops the full stylesheet. The module can be a file for a runtime that you do not use, or a file whose `require` or `import()` Turbopack removes from the build.                                              | Correct the module, or skip it with `rsOptions.exclude`.                   |
+| From a different directory, `next build <dir>` stops with an error, and `next dev <dir>` keeps its state in the current directory.                                                                                                          | Start Next.js in the directory of the project.                             |
+
+The build looks for missing styles after the compile, and
+[`missingStyles`](#missingstyles) selects an error or a warning. The check does
+not find these cases:
 
 - `app/global-error` imports the carrier stylesheet, and a root layout does not.
 - A package has a file with `defineVars`, you use the variables only in
@@ -296,7 +381,42 @@ The check for missing styles does not find these cases:
 - `cleanDistDir: false` keeps a stylesheet of an older build. If no module
   imports the carrier now, you get a warning and not an error.
 
-#### Run a SWC plugin before StyleX
+#### Only in `next dev`
+
+| Limit                                                                                                                                                                 | What to do                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| There is no warning if you remove the import of the carrier stylesheet later.                                                                                         | Run `next build`, which gives an error for this.                                                      |
+| A new class can show for a moment before its rule.                                                                                                                    | There is no remedy.                                                                                   |
+| Next.js sometimes keeps the old version of a page after an edit, if the system is busy. The page then has a class with no rule.                                       | Save the file again. If this occurs frequently, set `experimental.turbopackServerFastRefresh: false`. |
+| With the Pages Router, code in `_app` requests the stylesheet again after the first load.                                                                             | If you have a Content Security Policy, permit this request, for example with `connect-src 'self'`.    |
+| This request stops about 2 seconds after the load, or later if a stylesheet loads slowly, and `_app.mdx` does not have it. A slow first load can then have no styles. | Load the page again, or use `_app.js` or `_app.tsx`.                                                  |
+| A style can be absent if you delete single files in `.next/dev/cache/stylexswc`.                                                                                      | Delete the full `.next/dev` directory and start again.                                                |
+
+#### Rare
+
+| Limit                                                                                                                                                        | What to do                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| On Windows, a relative glob in `extractionRoots` finds no file if the project is on a network path, such as `\\server\share`.                                | Map the network path to a drive letter.                     |
+| The saved state of a module that is deleted or has a new path stays, and each build reads it. A CI that restores `.next/cache` to a different path has this. | Set [`cleanBeforeBuild`](#cleanbeforebuild).                |
+| The plugin compiles a module more than one time with `propertyValidationMode: 'warn'`, or if it does not find the file of a SWC plugin.                      | Use a different value, or give the full path of the plugin. |
+
+A package can have different files for the browser, for Node.js, for the edge
+runtime and for the server components, for example with the `react-server` export
+condition. The stylesheet has the rules of all of them.
+
+### Path aliases
+
+StyleX reads the token files that you import, so it needs your aliases in
+`rsOptions.aliases`. Turbopack takes its aliases from `tsconfig.json`. The two
+lists must agree, or StyleX and Turbopack can take different files.
+
+They select in different ways if two aliases match one import, for example `@/*`
+and `@/ui/*`: `tsconfig.json` takes the longest prefix, and StyleX takes the
+first alias that finds a file. The official Babel plugin does the same. Write the
+longer alias first in `rsOptions.aliases`, and do not have a file with the same
+name in both places.
+
+### Run a SWC plugin before StyleX
 
 Some projects use a SWC plugin that changes the values in `stylex.create`, for
 example to expand macros. Such a plugin must run before StyleX. In the carrier
@@ -321,59 +441,35 @@ the plugin gets code that it already changed, and it must accept this code. The
 plugin runs with the `@swc/core` of your project, so add that package to your
 `devDependencies`.
 
-In the PostCSS setup, `@stylexswc/postcss-plugin` reads the source files itself.
-Set the same `rsOptions.swcPlugins` in the PostCSS config too.
+If the plugin adds no imports, also set
+[`swcPluginsKeepImports`](#swcpluginskeepimports). A build with no cache is then
+faster.
 
-Start Next.js in the directory of the project. If you run `next build <dir>` from a
+In the PostCSS setup, set the same `rsOptions.swcPlugins` in the PostCSS config
+too, because `@stylexswc/postcss-plugin` reads the source files itself. This
+setup then also writes files into the directory `.stylexswc` of your project.
+Start Next.js in the directory of the project: with `next build <dir>` from a
 different directory, a new version of the plugin does not update the stylesheet
 until you delete `.next`.
 
-#### Speed under Turbopack
-
-Median of 5 runs, with 5,000 StyleX modules and Next.js 16.5.3:
-
-| Measure                                 | webpack plugin | PostCSS setup | Carrier setup |
-| --------------------------------------- | -------------- | ------------- | ------------- |
-| Cold build                              | 54.48 s        | 9.45 s        | 9.60 s        |
-| Warm build after one style edit         | 36.48 s        | 3.94 s        | 3.29 s        |
-| First load of a route in dev            | 3.19 s         | 3.80 s        | 1.36 s        |
-| Style edit to the browser               | 679 ms         | 178 ms        | 79 ms         |
-| Style edit, all routes compiled         | not measured   | 192 ms        | 154 ms        |
-| New JavaScript without its CSS          | 74 ms          | 2 ms          | 22 ms         |
-| The same, all routes compiled           | not measured   | 2 ms          | 100 ms        |
-| Dev start                               | 0.99 s         | 0.69 s        | 0.71 s        |
-| Peak memory of dev, all routes compiled | not measured   | 3.71 GiB      | 3.66 GiB      |
-
-The cold builds of the PostCSS setup and of the carrier setup are equal here,
-because their ranges overlap. On Next.js 16.4.6, a cold build of the carrier
-setup was 6% slower than one of the PostCSS setup, at commit `982025dd5`:
-12.33 s and 11.67 s.
-
-Measured on 2026-12-24, at commit `510bfe917`, with an Apple M1 Max (10 cores,
-64 GiB), Node.js 24.22.1 and React 19.3.1. The [speed
-fixture](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/scripts/speed-fixture)
-has the application and the command.
-
-#### Your own Turbopack rules
+### Your own Turbopack rules
 
 <!-- stylex:include-extensions -->
 
-The plugin adds one rule for each module extension it compiles: `js`, `jsx`,
-`mjs`, `cjs`, `ts`, `tsx`, `mts` and `cts`.
+The plugin compiles modules with the extensions `js`, `jsx`, `mjs`, `cjs`, `ts`,
+`tsx`, `mts` and `cts`.
 
 You can also write rules of your own in `turbopack.rules`. Turbopack applies
 every rule that matches a module, in the order of your config, and gives each
 rule the output of the one before it. A `type` stops the rules after it. The
 plugin places StyleX so that it runs one time on a module, also when none of
-your conditions agree.
+your conditions agree. [`loaderOrder`](#loaderorder) selects the side.
 
-`loaderOrder` selects the place. With `'first'`, the default, StyleX runs before
-your loaders. With `'last'`, it runs after them.
-
-The plugin adds the StyleX loader to your rule if that rule always applies and
-the place is correct. Turbopack then passes the source map between the loaders.
-In other cases StyleX gets a rule of its own, before or after all of your rules,
-and Turbopack does not join the source maps of the two rules.
+In the PostCSS setup, the plugin adds the StyleX loader to your rule if that rule
+always applies and the place is correct. Turbopack then passes the source map
+between the loaders. In other cases, and always in the carrier setup, StyleX gets
+a rule of its own, before or after all of your rules, and Turbopack does not join
+the source maps of the two rules.
 
 If your rule makes a new module with `as: '*.js'`, Turbopack matches the new name
 again. StyleX then runs a second time, on code that it already compiled. This
@@ -381,202 +477,313 @@ does not change the result.
 
 With `loaderOrder: 'last'`, such a rule can match a file that defines variables.
 Its glob must then have only extensions from the list above, for example
-`*.stylex.{ts,tsx}` and not `*.stylex.*`. StyleX makes the names of the
-variables from the path, and must thus read the file before it has its new name.
-With a different glob, the build stops with an error.
+`*.stylex.{ts,tsx}` and not `*.stylex.*`. StyleX makes the names of the variables
+from the path, and must thus read the file before it has its new name. With a
+different glob, the build stops with an error.
 
-## Plugin Options
+### Speed under Turbopack
 
-### Basic Options
+With 5,000 StyleX modules, the carrier setup is much faster than webpack in each
+measure. Compared with the PostCSS setup, the first load of a route in dev takes
+64% less time and a style edit 56% less, and the cold builds are equal. The
+[speed
+fixture](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/scripts/speed-fixture#results)
+has all numbers and the command.
+
+## Plugin options
+
+| Option                                                                                                                                                                                                            | webpack    | Rspack     | Carrier setup        | PostCSS setup          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---------- | -------------------- | ---------------------- |
+| [`rsOptions`](#rsoptions), [`stylexImports`](#styleximports)                                                                                                                                                      | yes        | yes        | yes                  | yes                    |
+| [`loaderOrder`](#loaderorder)                                                                                                                                                                                     | yes        | yes        | `'first'`            | yes                    |
+| [`useCSSLayers`](#usecsslayers)                                                                                                                                                                                   | yes        | yes        | yes                  | in your PostCSS config |
+| [`carrierCss`](#carriercss)                                                                                                                                                                                       | yes        | yes        | yes                  | no                     |
+| [`cssExtraction`](#cssextraction)                                                                                                                                                                                 | no         | no         | yes                  | yes                    |
+| [`extractionPackages`](#extractionpackages), [`extractionRoots`](#extractionroots), [`missingStyles`](#missingstyles), [`cleanBeforeBuild`](#cleanbeforebuild), [`swcPluginsKeepImports`](#swcpluginskeepimports) | no         | no         | yes                  | no                     |
+| [`transformCss`](#transformcss)                                                                                                                                                                                   | a function | a function | the path of a module | no                     |
+| [`extractCSS`](#extractcss), [`stylexPackages`](#stylexpackages), [`cacheGroup`](#cachegroup), [`nextjsAppRouterMode`](#nextjsapproutermode)                                                                      | yes        | yes        | no                   | no                     |
+| [`rspackServerPersistentCache`](#rspackserverpersistentcache)                                                                                                                                                     | no         | yes        | no                   | no                     |
+
+The carrier setup stops with an error for an option that it does not have. The
+PostCSS setup gives one warning with the names of such options.
+
+### Options for all setups
 
 #### `rsOptions`
 
 - Type: `Partial<StyleXOptions>`
 - Optional
-- Description: StyleX compiler options passed to `@stylexswc/rs-compiler`. For
-  the standard options, see the
-  [official StyleX
+- Description: The options of the StyleX compiler, `@stylexswc/rs-compiler`. For
+  the standard options, see the [official StyleX
   documentation](https://stylexjs.com/docs/api/configuration/babel-plugin/).
+  `include` and `exclude` are only in the Rust compiler. Except in the PostCSS
+  setup, `dev` comes from Next.js, and your value has no effect.
 
-> [!NOTE]
-> The `include` and `exclude` options are exclusive to the Rust compiler
-> and are not available in the official StyleX Babel plugin.
-
-> [!IMPORTANT]
-> The loader of the `/turbopack` export cannot use a function, for example in
-> `rsOptions.debugFilePath` or `rsOptions.env`. Next.js gives the options to
-> the loader as JSON, which cannot hold a function. In the PostCSS setup, the
-> loader does not get the function, and a warning names the option. With
-> `cssExtraction: 'carrier'`, the plugin stops with an error that names the
-> option.
+Next.js gives the options to a Turbopack loader as JSON. JSON cannot hold a
+function, for example in `rsOptions.debugFilePath` or `rsOptions.env`, and it
+cannot hold `NaN` or `Infinity`. The carrier setup stops with an error that names
+the option. In the PostCSS setup, a warning names the option, and the loader does
+not get the value. Call the function in your config, and give its result to
+`rsOptions.env`.
 
 ##### `rsOptions.include`
 
 - Type: `(string | RegExp)[]`
 - Optional
-- Description: Glob patterns or regular expressions selecting the files to
-  transform. When specified, only files matching at least one pattern are
+- Description: Glob patterns or regular expressions that select the files to
+  transform. If you set it, only files that match at least one pattern are
   transformed. Patterns are matched against paths relative to the current
-  working directory.
+  working directory. See [Path filtering](#path-filtering).
 
 ##### `rsOptions.exclude`
 
 - Type: `(string | RegExp)[]`
 - Optional
-- Description: Glob patterns or regular expressions excluding files from the
-  transform. A file matching any exclude pattern is skipped even if it matches
-  an `include` pattern. Patterns are matched against paths relative to the
-  current working directory.
+- Description: Glob patterns or regular expressions of files that are not
+  transformed, also if they match an `include` pattern. The paths are the same
+  as for `include`.
 
 #### `stylexImports`
 
 - Type: `Array<string | { as: string, from: string }>`
 - Default: `['stylex', '@stylexjs/stylex']`
-- Description: Specifies where StyleX is imported from. Supports both string
-  paths and import aliases.
+- Description: Where StyleX is imported from: paths and import aliases.
+
+#### `loaderOrder`
+
+- Type: `'first' | 'last'`
+- Default: `'first'`
+- Description: Whether StyleX runs before or after your other loaders. The
+  carrier setup accepts only `'first'`, because the CSS and the JavaScript must
+  come from the same source text. For a SWC plugin that must run before StyleX,
+  see [below](#run-a-swc-plugin-before-stylex).
+
+### Options for webpack, Rspack and the carrier setup
 
 #### `useCSSLayers`
 
 - Type: `UseLayersType`
 - Default: `false`
-- Description: Wraps the generated CSS in cascade layers for better style
-  isolation.
-
-#### `extractCSS`
-
-- Type: `boolean`
-- Optional
-- Default: `true`
-- Description: Controls whether the generated CSS is extracted into a separate
-  file. Set to `false` when `@stylexswc/postcss-plugin` owns extraction.
+- Description: Puts the generated CSS in cascade layers for better style
+  isolation. `true` makes the layers `priority1`, `priority2` and so on. An
+  object can have these fields:
+  - `prefix`: a text before each name. With `prefix: 'stylex'`, the layers are
+    `stylex.priority1`, `stylex.priority2` and so on, all in the layer `stylex`.
+  - `before` and `after`: names of your own layers that come before and after the
+    layers of StyleX in the order.
 
 #### `carrierCss`
 
 - Type: `string`
 - Optional
-- Default: the packaged `<plugin package>/stylex.css`. The `/turbopack` export
-  uses the one of `@stylexswc/turbopack-plugin`.
-- Description: Path to a custom carrier stylesheet (the file imported in your
-  root layout / `_app`) that receives the extracted StyleX CSS. Absolute, or
-  relative to the project directory. Replaces the default packaged carrier. When
-  styles are extracted but no CSS asset exists to receive them at all, the build
-  raises a compilation warning instead of silently dropping the CSS. With
-  `cssExtraction: 'carrier'`, the file must have an extension, such as `.css`.
-- Note: carrier matching compares resolved absolute paths, which assumes the
-  default symlink resolution. With `resolve.symlinks: false` or
-  `node --preserve-symlinks`, Node and the bundler can disagree about the
-  carrier's real path — if the missing-carrier warning appears in such a setup,
-  point `carrierCss` at a file inside your own source tree.
+- Default: the stylesheet of the setup: `@stylexswc/nextjs-plugin/stylex.css`,
+  `@stylexswc/webpack-plugin/stylex.css` or
+  `@stylexswc/rspack-plugin/stylex.css`. The carrier setup accepts each of them
+  that is installed, and also `@stylexswc/turbopack-plugin/stylex.css`.
+- Description: The path of a stylesheet of your own that gets the CSS, in the
+  place of the default one. Import it in your root layout or `pages/_app`. The
+  path is absolute, or relative to the project directory.
+- Note for the carrier setup: the file must have an extension, such as `.css`,
+  and cannot be a CSS module. Write the path with the letter case of the file.
+- Note for webpack and Rspack: the plugin compares real paths. With
+  `resolve.symlinks: false` or `node --preserve-symlinks`, Node.js and the
+  bundler can disagree about the path. If you then get the warning about a
+  missing carrier, use a `carrierCss` file in your own source tree.
+
+Your own text in this file comes before the CSS of StyleX. For example, with
+[`useCSSLayers: { prefix: 'stylex' }`](#usecsslayers), this file makes StyleX win
+over the layer `reset`:
+
+```css
+@layer reset, stylex;
+```
+
+The first stylesheet of the page that names a layer decides its position, so
+import this file before the one with the layer `reset`.
+
+#### `transformCss`
+
+- Type for webpack and Rspack:
+  `(css: string, filePath: string | undefined) => string | Buffer | Promise<string | Buffer>`
+- Type for the carrier setup: `string`, the path of a module whose default export
+  is such a function
+- Optional
+- Description: Changes the CSS of StyleX, for example with PostCSS. The function
+  gets only the CSS of StyleX.
+- Note for webpack and Rspack: the plugin adds the CSS after all loaders, so a
+  loader cannot do this. Your PostCSS config already runs before this function.
+  In `next dev`, the plugin calls this function again only if the StyleX CSS
+  changed, and not if a file that the function reads changed.
+
+Next.js cannot give a function to a Turbopack loader, so the carrier setup needs
+the path of a module. The path is absolute, or relative to the directory where
+you run Next.js. The module can be an ES module or CommonJS, and Node.js loads it
+with no compile step.
+
+Your PostCSS config also works in this setup, and it changes all stylesheets. Use
+`transformCss` for a change of only the StyleX rules. This example converts `px`
+to `rem` in these rules, and your other CSS keeps its units:
+
+```bash
+npm install --save-dev postcss postcss-pxtorem
+```
+
+```js
+// stylex-transform.mjs
+import postcss from 'postcss';
+import pxtorem from 'postcss-pxtorem';
+
+const processor = postcss([pxtorem({ propList: ['*'] })]);
+
+/** @type {import('@stylexswc/nextjs-plugin/turbopack').CSSTransformer} */
+const transformCss = async (css, filePath) =>
+  (await processor.process(css, { from: filePath })).css;
+
+export default transformCss;
+```
+
+```ts
+// next.config.ts
+import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
+
+export default withStylexTurbopack({
+  cssExtraction: 'carrier',
+  transformCss: './stylex-transform.mjs',
+})({
+  // Next.js config here
+});
+```
+
+- `filePath` is the path of the carrier stylesheet.
+- Your PostCSS config runs after this function, on the full stylesheet.
+- Do not change the class names. The scripts have the same names, and the
+  [check for missing styles](#missingstyles) looks for them.
+- After an edit of the module, the plugin makes the stylesheet again. In
+  `next dev`, a module that is outside the root of Turbopack needs a new start.
+- The plugin does not watch the files that the module imports, and Turbopack
+  keeps the old stylesheet on the disk. After a change of such a file or package,
+  also change the module itself. You can also stop `next dev`, delete
+  `.next/dev` and start it again. For a build that keeps the output directory,
+  delete that directory.
+
+#### `stylexPackages`
+
+- Type: `string[]`
+- Default: `['@stylexjs/']`
+- Description: Parts of the paths of packages in `node_modules` that have StyleX
+  source. The plugin adds the packages of `transpilePackages` itself.
+
+#### `cacheGroup`
+
+- Type: a [cache
+  group](https://webpack.js.org/plugins/split-chunks-plugin/#splitchunkscachegroups),
+  a string, a `RegExp` or `false`
+- Optional
+- Description: Replaces the cache group that puts the CSS into one file. An
+  object replaces all of it, and its `name` must be a text. A string or a
+  `RegExp` is the `test` of a group that has only the default name. `false` makes
+  no group.
+
+#### `nextjsAppRouterMode`
+
+- Type: `boolean`
+- Default: `true`
+- Description: Adds the styles of the Server Components to the CSS of the
+  browser. All compilers of Next.js must then be in one process, so the plugin
+  sets `experimental.webpackBuildWorker` to `false`. Set the option to `false` if
+  you use only the Pages Router.
+
+#### `rspackServerPersistentCache`
+
+- Type: `boolean`
+- Default: not set
+- Applies to: Rspack only
+- Description: Whether the server compilers keep the persistent cache of Rspack.
+  With a `proxy.ts` or `middleware.ts` file, this cache makes a build with
+  Next.js 16.1 or 16.2 very slow: see
+  [the FAQ](#my-rspack-build-hangs-when-i-add-a-proxyts). If the option is not
+  set, the plugin turns off the cache for the server compilers of a **production
+  build** with these versions when it finds such a file in the project root or in
+  `src/`, and says so in a warning. `next dev` keeps its cache, which saves about
+  200 ms on the first compile of a route. `true` keeps the setting of Next.js. `false` always turns
+  off the cache, also in dev. The client compiler always keeps its cache.
+- Note: the plugin also keeps the cache if your own `webpack()` function sets it.
+  `rspackServerPersistentCache: false` is stronger than that function.
+
+### Options for Turbopack
 
 #### `cssExtraction`
 
 - Type: `'postcss' | 'carrier'`
-- Optional
 - Default: `'postcss'`
-- Applies to: the `/turbopack` export only
-- Description: Selects what makes the stylesheet. See
-  [Using with Turbopack](#using-with-turbopack).
+- Description: Selects what makes the stylesheet. See [Using with
+  Turbopack](#using-with-turbopack).
+
+The options below are for the carrier setup only.
 
 #### `extractionPackages`
 
 - Type: `string[]`
-- Optional
 - Default: none
-- Applies to: `cssExtraction: 'carrier'`
 - Description: The names of packages whose StyleX goes into the stylesheet, in
-  addition to `transpilePackages`. The packages that they import are not
-  included.
+  addition to `transpilePackages`, for example `['@my-org/design-system']`. In a
+  name, `*` is any text without a `/`: `@my-org/*` is each package of that scope,
+  and `ui-*` is each package whose name starts with `ui-`. No other glob
+  characters are possible, the scope cannot have a `*`, and `@my-org/` gives an
+  error. The packages that they import are not included. The packages of the
+  scope `@stylexjs/`, such as `@stylexjs/open-props`, are always included.
 
 #### `extractionRoots`
 
 - Type: `string[]`
-- Optional
 - Default: none
-- Applies to: `cssExtraction: 'carrier'`
 - Description: Globs of modules whose StyleX goes into the stylesheet, but that
   no route imports with a constant path. A relative glob starts at the directory
   where you run Next.js. A `!` before a glob removes files. Use `/` as the
   separator on all systems, because `\` before a character such as `(` or `[`
-  escapes it. The
-  build gives a warning for a glob that matches no file.
+  escapes it. The build gives a warning for a glob that matches no file.
 
 #### `missingStyles`
 
 - Type: `'error' | 'warn'`
-- Optional
 - Default: `'error'`
-- Applies to: `cssExtraction: 'carrier'`
-- Description: What a build does if a page uses a style that no stylesheet has.
-  The same applies if no page has the carrier stylesheet. `'warn'` only writes
-  the message. If only some pages do not have the stylesheet, the build always
-  gives a warning.
+- Description: What a build does if a page uses a style that no stylesheet has,
+  or if no page has the carrier stylesheet. `'warn'` only writes the message. If
+  only some pages do not have the stylesheet, the build always gives a warning.
 
 #### `cleanBeforeBuild`
 
 - Type: `boolean`
-- Optional
 - Default: `false`
-- Applies to: `cssExtraction: 'carrier'`
 - Description: Deletes the saved state of this plugin before a build. The build
   then compiles each module again. The state of `next dev` stays, because a dev
   server can run at the same time. `next typegen` reads the config as a build
   does, so it also deletes this state. Do not run it while a build runs.
 
-#### `rspackServerPersistentCache`
+#### `swcPluginsKeepImports`
 
 - Type: `boolean`
-- Optional
-- Default: unset (auto-detect)
-- Applies to: the `/rspack` export only
-- Description: Whether the server compilers keep Rspack's persistent cache.
-  Next.js 16 enables `experiments.cache = { type: 'persistent' }` for every
-  `next-rspack` compiler, and a `proxy.ts`/`middleware.ts` entry makes that
-  cache degrade catastrophically in the server compilers — the build stalls
-  inside Rspack's native filesystem layer and can look like a hang (see the FAQ
-  entry below). Left unset, the plugin disables the cache for the server
-  compilers of a **production build** when it finds a proxy/middleware entry in
-  the project root or `src/`, and logs a warning saying so. `next dev` is left
-  alone — it shows no such stall, and keeping its cache is worth ~200ms on the
-  first compile of a route. Set `true` to keep Next.js' setting untouched,
-  `false` to always disable it (dev included). The client compiler always keeps
-  its cache.
-- Note: auto-detection also stands down when your own `webpack()` hook
-  configures `experiments.cache`, so an explicit choice there always wins. If
-  you set it by accident and the build crawls, either drop it or pass
-  `rspackServerPersistentCache: false`, which outranks the hook.
+- Default: `false`
+- Description: Set it to `true` if no plugin in `rsOptions.swcPlugins` adds an
+  import or changes the path of one. A build must find the imports of each
+  module without StyleX, and with this option it does not run the plugins for
+  that. This makes a build with no cache faster. If a plugin does add an import,
+  do not set it, or the stylesheet does not have the styles of that module.
 
-### Advanced Options
+## Examples
 
-#### `transformCss`
-
-- Type:
-  `(css: string, filePath: string | undefined) => string | Buffer | Promise<string | Buffer>`
-- Optional
-- Description: Custom CSS post-processing. The plugin injects CSS after all
-  loaders have run, so use this to apply PostCSS or other CSS transformations.
-
-### Example Configuration
-
-#### Webpack Configuration
+### A full configuration for webpack
 
 ```js
 const path = require('path');
+const cssnano = require('cssnano');
+const postcss = require('postcss');
 const stylexPlugin = require('@stylexswc/nextjs-plugin');
-const rootDir = __dirname;
 
 module.exports = stylexPlugin({
   rsOptions: {
-    dev: process.env.NODE_ENV !== 'production',
-    // Include only specific directories
-    include: [
-      'app/**/*.{ts,tsx}',
-      'components/**/*.{ts,tsx}',
-      'src/**/*.{ts,tsx}',
-    ],
-    // Exclude test files and API routes
-    exclude: ['**/*.test.*', '**/*.stories.*', '**/__tests__/**', 'app/api/**'],
     aliases: {
-      '@/*': [path.join(rootDir, '*')],
+      '@/*': [path.join(__dirname, '*')],
     },
     unstable_moduleResolution: {
       type: 'commonJS',
@@ -584,50 +791,42 @@ module.exports = stylexPlugin({
   },
   stylexImports: ['@stylexjs/stylex', { from: './theme', as: 'tokens' }],
   useCSSLayers: true,
-  transformCss: async (css, filePath) => {
-    const postcss = require('postcss');
-    const result = await postcss([require('autoprefixer')]).process(css, {
-      from: filePath,
-      map: {
-        inline: false,
-        annotation: false,
-      },
-    });
-    return result.css;
-  },
+  // Your PostCSS config runs before this function.
+  transformCss: async css =>
+    (await postcss([cssnano]).process(css, { from: undefined })).css,
 })({
   transpilePackages: ['@stylexjs/open-props'],
-  // Optionally, add any other Next.js config below
+  // Next.js config here
 });
 ```
 
-#### Turbopack Configuration
+### A full configuration for the carrier setup
 
 ```ts
 import path from 'path';
 
 import withStylexTurbopack from '@stylexswc/nextjs-plugin/turbopack';
 
-const rootDir = __dirname;
-
 export default withStylexTurbopack({
+  cssExtraction: 'carrier',
+  useCSSLayers: true,
+  extractionPackages: ['@my-org/design-system'],
   rsOptions: {
-    dev: process.env.NODE_ENV !== 'production',
     aliases: {
-      '@/*': [path.join(rootDir, '*')],
+      '@/*': [path.join(__dirname, '*')],
     },
     unstable_moduleResolution: {
       type: 'commonJS',
     },
   },
-  stylexImports: ['@stylexjs/stylex'],
 })({
   transpilePackages: ['@stylexjs/open-props'],
-  // Optionally, add any other Next.js config below
+  // Next.js config here
 });
 ```
 
-PostCSS configuration for the [PostCSS setup](#postcss-setup) under Turbopack:
+For the PostCSS setup, put the same `rsOptions` in both configs. To select the
+files yourself, use `include`:
 
 <!-- stylex:include-extensions -->
 
@@ -642,6 +841,7 @@ module.exports = {
         'app/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
         'components/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
       ],
+      useCSSLayers: true,
       rsOptions: {
         aliases: {
           '@/*': [path.join(__dirname, '*')],
@@ -657,40 +857,27 @@ module.exports = {
 };
 ```
 
-### Path Filtering Examples
+### Path filtering
 
-Include only specific directories:
-
-```js
-stylexPlugin({
-  rsOptions: {
-    include: ['app/**/*.tsx', 'components/**/*.tsx'],
-  },
-});
-```
-
-Exclude test files and API routes:
+`exclude` is stronger than `include`. Each pattern can be a glob or a regular
+expression:
 
 ```js
 stylexPlugin({
   rsOptions: {
-    exclude: ['**/*.test.*', '**/*.stories.*', '**/__tests__/**', 'app/api/**'],
+    // Only these directories, and one package
+    include: [
+      'app/**/*.{ts,tsx}',
+      /components\/.*\.tsx$/,
+      'node_modules/@my-org/design-system/**/*.js',
+    ],
+    // No tests and no API routes
+    exclude: ['**/*.test.*', /\.stories\./, '**/__tests__/**', 'app/api/**'],
   },
 });
 ```
 
-Using regular expressions (exclude always takes precedence over include):
-
-```js
-stylexPlugin({
-  rsOptions: {
-    include: [/app\/.*\.tsx$/, /components\/.*\.tsx$/],
-    exclude: [/\.test\./, /\.stories\./],
-  },
-});
-```
-
-Exclude `node_modules` except specific packages (negative lookahead):
+To skip all packages except some, use a negative lookahead:
 
 ```js
 stylexPlugin({
@@ -700,49 +887,26 @@ stylexPlugin({
 });
 ```
 
-Transform only specific packages from `node_modules`:
+### Applications
 
-```js
-stylexPlugin({
-  rsOptions: {
-    include: [
-      'app/**/*.{ts,tsx}',
-      'components/**/*.{ts,tsx}',
-      'node_modules/@stylexjs/open-props/**/*.js',
-      'node_modules/@my-org/design-system/**/*.js',
-    ],
-    exclude: ['**/*.test.*', 'app/api/**'],
-  },
-});
-```
+- The Next.js applications in
+  [`apps/`](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/apps): one
+  for each setup
+- [Example repo](https://github.com/Dwlad90/nextjs-app-dir-stylex)
+- [CodeSandbox with example
+  repo](https://codesandbox.io/p/github/Dwlad90/nextjs-app-dir-stylex/main)
 
 ## FAQ
 
-### Which bundler mode should I pick?
-
-Webpack (the default export) is the most battle-tested path and supports every
-option, but Next.js 17 removes it. Turbopack with the [carrier
-setup](#carrier-setup) is much faster than webpack in our
-[measurements](#speed-under-turbopack), and needs Next.js 16.4.6 or later. On an
-older version, use Turbopack with the PostCSS plugin. Rspack is experimental in
-Next.js itself but works end to end through the `/rspack` export.
-
-### Do I still need `@stylexjs/babel-plugin` or a `.babelrc`?
-
-No — that is the point of this plugin. StyleX is compiled by the Rust compiler
-inside the SWC pipeline, so Next.js never falls back to Babel.
-
 ### My styles from `@stylexjs/open-props` (or another library) are missing
 
-Add the package to `transpilePackages` in your Next.js config. It is then
-transpiled by Next.js and automatically allowlisted for the StyleX transform. If
-you set `include` in the PostCSS plugin, add the files of the package there too.
-Without `include`, that plugin finds your direct dependencies that use StyleX.
+Add the package to `transpilePackages` in your Next.js config. The carrier setup
+includes the packages of the scope `@stylexjs/` itself. If you set `include` in the PostCSS plugin, add the files of the package there too.
 
 ### Does this work with React Server Components?
 
-Yes. Styles are extracted at build time from both Server and Client Components
-into static CSS, so there is no runtime cost either way.
+Yes. The build puts the styles of Server Components and Client Components into
+static CSS, so neither has a runtime cost.
 
 ### A Server Action that returns a Client Component fails
 
@@ -766,32 +930,25 @@ cases. The `/rspack` export extracts them only with one of these solutions.
 
 ### My Rspack build hangs when I add a `proxy.ts`
 
-This is an upstream Next.js 16 + `next-rspack` issue, not a StyleX one: Next.js
-enables Rspack's persistent cache for every compiler, and a proxy/middleware
-entry makes it spend minutes in Rspack's native filesystem layer walking the
-workspace. It reproduces with no StyleX plugin installed at all, it scales with
-the size of the workspace rather than the app, and warm builds are slower than
-cold ones. On the example app the server compile went from 1.6s to 27s cold and
-50s warm; in a large monorepo the build never appears to finish.
+This is an issue of Next.js 16.1 and 16.2 with `next-rspack`, not a StyleX one: Next.js
+turns on the persistent cache of Rspack for every compiler. With a proxy or
+middleware file, that cache spends minutes in the native file system code of
+Rspack. It occurs with no StyleX plugin too, it grows with the size of the
+workspace and not of the app, and a warm build is slower than a cold one. In the
+example app, the server compile went from 1.6 s to 27 s cold and 50 s warm. In a
+large monorepo, the build does not seem to end.
 
-The `/rspack` export detects the proxy entry and disables the persistent cache
-for the server compilers of a production build, which restores the original
-build time (1.6s on the example app) and leaves the emitted CSS byte-identical.
-`next dev` keeps its cache: it boots in ~240ms and compiles the proxy entry in
-~310ms with the cache on, so the stall does not appear there. See
-[`rspackServerPersistentCache`](#rspackserverpersistentcache) to control it. The
-`--webpack` bundler is unaffected.
+With these versions, the `/rspack` export finds the file, and turns off the cache for the server
+compilers of a production build. This gives the original build time and the same
+CSS. `next dev` does not have the problem: with the cache, it starts in about 240
+ms and compiles the proxy file in about 310 ms. The option
+[`rspackServerPersistentCache`](#rspackserverpersistentcache) controls this.
+webpack does not have the problem.
 
 ### Is this an official StyleX package?
 
 No. It is a community-maintained alternative to the official tooling and is not
 affiliated with or supported by Meta.
-
-## Examples
-
-- [Example repo](https://github.com/Dwlad90/nextjs-app-dir-stylex)
-- [CodeSandbox with example
-  repo](https://codesandbox.io/p/github/Dwlad90/nextjs-app-dir-stylex/main)
 
 ## Documentation
 

@@ -130,6 +130,8 @@ describe('@stylexswc/rspack-plugin integration', () => {
     for (const declaration of BASIC_FIXTURE_EXPECTED_CSS) {
       expect(css).toContain(declaration);
     }
+
+    expect(css).toContain('.stylex-hashed-');
   });
 
   test('module identifiers contain no absolute fixture paths', async () => {

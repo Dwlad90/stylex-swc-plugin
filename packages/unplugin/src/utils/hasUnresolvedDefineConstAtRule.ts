@@ -8,9 +8,9 @@ const FORM_FEED = 12;
  * CSS whitespace, by code point. Undefined for an index past the end, which is
  * not whitespace either.
  *
- * A regex test per character showed up on the dev-server hot path: the scan runs
- * over the whole collected rule set, twice per placeholder stylesheet load.
- * Comparing code points instead took a 1MB scan from 15.7ms to 4.5ms. No
+ * Not a regex, because the dev server scans all collected rules for each load of
+ * a stylesheet. For 1MB of CSS, a regex test per character takes 15.7ms and code
+ * points take 4.5ms. No
  * whitespace character is a surrogate, so reading code points rather than code
  * units changes nothing here.
  */

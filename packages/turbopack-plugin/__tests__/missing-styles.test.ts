@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { StyleXRule } from '@stylexswc/rs-compiler';
@@ -10,18 +9,15 @@ import { findMissingStyles } from '../src/missing-styles';
 import type { MissingStyles } from '../src/missing-styles';
 import { saveSheetRecord } from '../src/sheet-record';
 import { writeFiles } from './run-rules-graph';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let projectDir: string;
 let stateDir: string;
 
 beforeEach(() => {
-  projectDir = mkdtempSync(path.join(tmpdir(), 'stylex-missing-'));
+  projectDir = makeTemporaryDirectory('missing');
   stateDir = path.join(projectDir, '.next');
   openCompileMemo(stateDir);
-});
-
-afterEach(() => {
-  rmSync(projectDir, { recursive: true, force: true });
 });
 
 const rule = (key: string, ltr = `.${key}{color:red}`): StyleXRule => [
@@ -101,7 +97,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('a style is missing', () => {
+describe('the check for missing styles', () => {
   beforeEach(() => {
     compiled('page.js', rule('x1'));
     compiled('widget.js', rule('x2'));
@@ -112,7 +108,7 @@ describe('a style is missing', () => {
     'server/chunks/ssr/a.js',
     'server/chunks/(group)_[id]_a~1._.js',
     'static/chunks/a.js',
-  ])('when %s uses it and no stylesheet has it', script => {
+  ])('names a module when %s uses its style and no stylesheet has it', script => {
     expect(check({ 'static/a.css': '.x1{color:red}', [script]: 'a="x1 x2"' })).toEqual(
       missing('widget.js')
     );
@@ -124,15 +120,15 @@ describe('a style is missing', () => {
     ['only a source map has it', { 'server/a.js.map': '"x2"' }],
     ['only a cache has it', { 'cache/a.js': '"x2"' }],
     ['a stylesheet of a package has it', { 'server/a.js': '"x2"', 'static/b.css': '.x2{}' }],
-  ])('but not when %s', (_name, output) => {
+  ])('names no module when %s', (_name, output) => {
     expect(check({ 'static/a.css': '.x1{color:red}', ...output }).files).toEqual([]);
   });
 
-  test('but not when the output has no scripts', () => {
+  test('names no module when the output has no scripts', () => {
     expect(check({ 'static/a.css': '.x1{color:red}' }).files).toEqual([]);
   });
 
-  test('and each module that has it is named, sorted', () => {
+  test('names each module that has the style, sorted', () => {
     compiled('b.js', rule('x2'), rule('x3'));
     compiled('a.js', rule('x3'));
     compiled('unused.js', rule('x4'));
@@ -142,7 +138,7 @@ describe('a style is missing', () => {
     );
   });
 
-  test('and a module with an old name is not named', () => {
+  test('does not name a module by its old name', () => {
     writeFiles(projectDir, { 'old.js': '', 'renamed.js': '' });
     compiled('old.js', rule('x2'));
     compiled('renamed.js', rule('x2'));
@@ -156,7 +152,7 @@ describe('a style is missing', () => {
   });
 
   // If it were a suspect, each later build would search all scripts.
-  test('but not when the module is deleted', () => {
+  test('does not name a module that is deleted', () => {
     writeFiles(projectDir, { 'widget.js': '' });
     compiled('widget.js', rule('x2'));
     rmSync(inProject('widget.js'));
@@ -164,14 +160,42 @@ describe('a style is missing', () => {
     expect(check({ 'static/a.css': '.x1{}', 'server/a.js': '"x2"' }).files).toEqual([]);
   });
 
-  test('but not when the module has no styles now', () => {
+  test('does not name a module that has no styles now', () => {
     compiled('widget.js');
 
     expect(check({ 'static/a.css': '.x1{}', 'server/a.js': '"x2"' }).files).toEqual([]);
   });
 });
 
-describe('a style is in the stylesheet', () => {
+// The user can edit a module between the last look of the carrier loader and the end of its run.
+// The code then has a style of a text that the stylesheet does not have.
+test('a style is missing when a module of the sheet was compiled again later', () => {
+  compiled('page.js', rule('x1'));
+  inSheet(['page.js'], rule('x1'));
+  compiled('page.js', rule('x1'), rule('x2'));
+
+  expect(check({ 'static/a.css': '.x1{color:red}', 'server/a.js': '"x1 x2"' })).toEqual(
+    missing('page.js')
+  );
+});
+
+// The two loaders can read a module at two times, and the user can edit it between them.
+test.each([
+  ['before', [rule('x1'), rule('x2')], [rule('x1')]],
+  ['after', [rule('x1')], [rule('x1'), rule('x2')]],
+])('a style is missing when its text was compiled %s the one of the sheet', (_name, ...texts) => {
+  for (const rules of texts) {
+    compiled('page.js', ...rules);
+  }
+
+  inSheet(['page.js'], rule('x1'));
+
+  expect(check({ 'static/a.css': '.x1{color:red}', 'server/a.js': '"x1 x2"' })).toEqual(
+    missing('page.js')
+  );
+});
+
+describe('a style is not missing', () => {
   test('when a different module gives the same rule', () => {
     compiled('widget.js', rule('x1'));
     inSheet(['page.js'], rule('x1'));
@@ -210,14 +234,14 @@ test('a constant is not a missing style, with and without a stylesheet', () => {
   expect(check({ 'static/a.css': '.x1{}' }).files).toEqual([]);
 });
 
-describe('the carrier stylesheet is absent', () => {
-  test('when its loader did not run', () => {
+describe('the answer when the carrier stylesheet is absent', () => {
+  test('names the module when the carrier loader did not run', () => {
     compiled('page.js', rule('x1'));
 
     expect(check({ 'server/a.js': '"x1"' })).toEqual(withoutCarrier('page.js'));
   });
 
-  test('when only an older build had it', () => {
+  test('names the module when only an older build had the stylesheet', () => {
     compiled('page.js', rule('x1'), rule('x2'), rule('x3'));
     inSheet(['page.js'], rule('x1'), rule('x2'), rule('x3'));
 
@@ -227,7 +251,7 @@ describe('the carrier stylesheet is absent', () => {
     );
   });
 
-  test('when its record is damaged', () => {
+  test('names the module when the record of the sheet is damaged', () => {
     compiled('page.js', rule('x1'));
     writeFiles(stateDir, { 'cache/stylexswc/compile/sheet.json': '{"files":' });
 
@@ -235,14 +259,14 @@ describe('the carrier stylesheet is absent', () => {
     expect(check({ 'static/a.css': '.x1{}' }).files).toEqual([]);
   });
 
-  test('and that is correct when the application has no styles now', () => {
+  test('names no module when the application has no styles now', () => {
     compiled('page.js', rule('x1'));
     inSheet(['page.js'], rule('x1'));
 
     expect(check({ 'server/a.js': 'a="text"' }).files).toEqual([]);
   });
 
-  test('and that is correct when the application never had styles', () => {
+  test('names no module when the application never had styles', () => {
     expect(check().files).toEqual([]);
   });
 });
@@ -457,12 +481,33 @@ describe('the pages of the output', () => {
       'a script with an apostrophe in its name',
       { 'server/app/page.js': 'load("server/it\'s.js")', "server/it's.js": '"x3"' },
     ],
+    [
+      'a script whose name has a deployment id',
+      { 'server/app/page.js': 'load("static/a.js?dpl=dpl_1")', 'static/a.js': '"x3"' },
+    ],
+    [
+      'a script with an assetPrefix that has the name of a directory',
+      {
+        'server/app/page.js': 'load("https://cdn.example.com/static/app/_next/static/a.js?dpl=1")',
+        'static/a.js': '"x3"',
+      },
+    ],
   ])('a style is missing if only %s uses it', (_name, output) => {
     compiled('other.js', rule('x3'));
 
     expect(checkPages({ page: ['static/sheet.css'] }, { ...SHEET, ...output })).toEqual(
       missing('other.js')
     );
+  });
+
+  test('have a stylesheet whose name has an assetPrefix and a deployment id', () => {
+    const prefix = 'https://cdn.example.com/server/static/_next';
+    const pages = {
+      'good/page': [`${prefix}/static/sheet.css?dpl=1`, 'server/a.js'],
+      'bare/page': ['server/a.js'],
+    };
+
+    expect(barePagesOf(pages, { ...SHEET, 'server/a.js': '"x1"' })).toEqual(['app/bare/page']);
   });
 
   test('can be many, and a long text with no quotes is not slow', () => {

@@ -1,24 +1,26 @@
 import { EMPTY_ON_PURPOSE_REGEXP } from '@stylexswc/plugin-shared/compile';
 import { shouldProcessSource } from '@stylexswc/plugin-shared/module-selection';
 import { runLoader } from '@stylexswc/plugin-shared/run-loader';
+import type { LoaderOutput } from '@stylexswc/plugin-shared/run-loader';
 import type { LoaderContext } from 'webpack';
 
 import { compileModule } from './compile-module';
 import { PLUGIN_NAME } from './constants';
+import { hashOf } from './generated-files';
 import { recordEntry, watchedIdFileOf } from './rule-ledger';
 import type { InputCode, SourceMap, StyleXTurbopackLoaderOptions } from './types';
 import { compilerOptionsOf } from './utils';
 
 export type { StyleXTurbopackLoaderOptions } from './types';
 
-/** What the loader gives to the next one: the code and its source map. */
-type Output = [code: InputCode, map: SourceMap];
+/** The compiled files of Next.js, on each system. None of them uses StyleX. */
+const NEXT_FILE = /[\\/]node_modules[\\/]next[\\/]dist[\\/]/;
 
 async function transform(
   loader: LoaderContext<StyleXTurbopackLoaderOptions>,
   inputCode: InputCode,
   inputSourceMap: SourceMap
-): Promise<Output> {
+): Promise<LoaderOutput> {
   const options = loader.getOptions();
 
   if (!inputCode) {
@@ -32,9 +34,12 @@ async function transform(
 
   const source = inputCode.toString();
 
-  // bail out early when the module mentions neither a StyleX import nor the
-  // sx prop
-  if (!shouldProcessSource(source, compilerOptionsOf(options))) {
+  // Many modules mention neither a StyleX import nor the `sx` prop. Some files of Next.js have
+  // a similar text.
+  if (
+    NEXT_FILE.test(loader.resourcePath) ||
+    !shouldProcessSource(source, compilerOptionsOf(options))
+  ) {
     return [source, inputSourceMap];
   }
 
@@ -48,7 +53,12 @@ async function transform(
   if (options.transport === 'ledger') {
     // This is first, so that a new id also runs this loader again if the write fails.
     loader.addDependency(watchedIdFileOf(options));
-    recordEntry(options, { file: loader.resourcePath, rules: metadata.stylex, tokenFiles });
+    recordEntry(options, {
+      file: loader.resourcePath,
+      rules: metadata.stylex,
+      tokenFiles,
+      source: hashOf(source),
+    });
   }
 
   // This loader does not write the CSS. In the PostCSS setup, PostCSS makes the

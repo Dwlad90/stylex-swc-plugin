@@ -176,12 +176,16 @@ const TYPESCRIPT_WITHOUT_JSX_EXTENSIONS: [&str; 3] = ["ts", "mts", "cts"];
 /// toolchain agrees on, keeps JSX: that is what every input was parsed with
 /// before, so nothing that compiled stops compiling.
 ///
+/// A decorator is always admitted, and it stays in the output, because the
+/// bundler compiles it later.
+///
 /// One answer for the compiler and for the diagnostics code frame, which
 /// re-parses the module to place a refusal: a module the compiler parsed has to
 /// parse again there, or the refusal arrives with no frame.
 pub fn syntax_for_file(path: &Path) -> Syntax {
   Syntax::Typescript(TsSyntax {
     tsx: admits_jsx(path),
+    decorators: true,
     ..Default::default()
   })
 }

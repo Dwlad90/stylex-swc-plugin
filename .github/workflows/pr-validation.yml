@@ -882,21 +882,28 @@ jobs:
           pnpm run probe:turbopack --next ${{ matrix.next }} ${{ matrix.options }} --summary
           "$GITHUB_STEP_SUMMARY"
 
-  # The suites of the Next.js plugin on the oldest Next.js that CI tests and on the
-  # current release. Each pull request runs them on the version of the lockfile only.
-  # A new Next.js release can break them with no change here, so this job runs at
-  # night and does not block a pull request.
+  # The suites of the Next.js plugin on each Next.js minor that the CSS extraction
+  # supports, on the current release and on the canary. Each pull request runs them on
+  # the version of the lockfile only. A new Next.js release can break them with no
+  # change here, so this job runs at night and does not block a pull request. A red
+  # canary shows on its own job and does not make the night red. One run uses the
+  # oldest Node.js that the CI installs. Add a minor when Next.js releases it.
   nextjs-versions:
-    name: Next.js plugin suites (next@${{ matrix.next }})
+    name: Next.js plugin suites (next@${{ matrix.next }}, node ${{ matrix.node }})
     if: github.event_name == 'schedule' && github.ref_name == 'develop'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    continue-on-error: ${{ matrix.next == 'canary' }}
     needs:
       - build-public-packages
     strategy:
       fail-fast: false
       matrix:
-        next: ['16.4.6', 'latest']
+        next: ['16.4.6', '16.5', 'latest', 'canary']
+        node: ['24.18.0']
+        include:
+          - next: latest
+            node: '22.22.1'
     steps:
       # No `ref`, for the reason that `glibc-shim-x64` gives.
       - name: Checkout code
@@ -911,6 +918,7 @@ jobs:
         with:
           setup-rust: 'false'
           cache: 'false'
+          node-version: ${{ matrix.node }}
 
       # Read only. It has the packages that `build-public-packages` built, so this
       # job does not compile Rust.
@@ -960,6 +968,15 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: packages/nextjs-plugin
         run: pnpm run test
+
+      - name: Install the browser
+        if: ${{ !cancelled() }}
+        run: pnpm exec playwright install --only-shell chromium
+
+      - name: Run the browser suites of the Next.js plugin
+        if: ${{ !cancelled() }}
+        working-directory: packages/nextjs-plugin
+        run: pnpm run test:browser
 
   pr-validation:
     name: PR Validation

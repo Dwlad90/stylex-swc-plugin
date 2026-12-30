@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import path from 'path';
 
 import type { StyleXOptions, StyleXRule, TransformedOptions } from '@stylexswc/rs-compiler';
@@ -7,12 +8,15 @@ import {
   DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM,
   DEFAULT_STYLEX_IMPORTS,
   DEFAULT_STYLEX_PACKAGES,
+  INCLUDE_EXTENSIONS,
   NEXTJS_COMPILER_NAMES,
   VIRTUAL_ENTRYPOINT_CSS_PATTERN,
+  isProductionMode,
 } from './constants';
 import { withStylexImports } from './module-selection';
 import { mergeStyleXRulesInto, publishStyleXRules } from './nextjs-registry';
 import type { StyleXRulesMap } from './nextjs-registry';
+import { writeOptionsAsText } from './options-text';
 import { escapeRegExp } from './regexp';
 import { buildStylesheet } from './stylesheet';
 import { toTransformedOptions } from './transformed-options';
@@ -22,39 +26,73 @@ import type {
   StyleXLoaderOptions,
   StyleXPluginOption,
 } from './types';
-import { buildVirtualCssPattern, parseStylexRulesFromIdentifier, shouldProcessFile } from './utils';
+import {
+  buildVirtualCssPattern,
+  dummyImportQueryOf,
+  parseStylexRulesFromQuery,
+  shouldProcessFile,
+} from './utils';
 
 export type RegisterStyleXRules = (_resourcePath: string, _stylexRules: StyleXRule[]) => void;
 
 const identityTransform: CSSTransformer = css => css;
 
-let packageVersion = 'unknown';
-try {
-  // Resolved at runtime relative to the compiled module (dist/ and src/ are
-  // both one level below package.json); only used to cache-bust chunk hashes
-  // oxlint-disable-next-line typescript/no-require-imports
-  packageVersion = (require('../package.json') as { version?: string }).version ?? 'unknown';
-} catch {
-  // chunk hashes fall back to option-only metadata
+/** Reads the version of a package, which is a part of the hashes of the plugin. */
+function readVersion(manifest: string): string {
+  try {
+    // oxlint-disable-next-line typescript/no-require-imports
+    return (require(manifest) as { version?: string }).version ?? 'unknown';
+  } catch {
+    // The hashes then have the options only.
+    return 'unknown';
+  }
 }
 
-type ModuleWithBuildInfo = {
-  buildInfo?: Record<string, unknown> | undefined;
-};
+// `dist/` and `src/` are both one level below `package.json`.
+const packageVersion = readVersion('../package.json');
+const compilerVersion = readVersion('@stylexswc/rs-compiler/package.json');
 
 type ModuleWithIdentifier = {
   identifier(): string;
+};
+
+type ModuleWithBuildInfo = ModuleWithIdentifier & {
+  buildInfo?: Record<string, unknown> | undefined;
 };
 
 type ChunkLike = {
   files: Iterable<string>;
 };
 
+/** The parts of a webpack or Rspack compiler that the last step of a build uses. */
+type CompilerLike<Source> = {
+  context: string;
+  name?: string | undefined;
+  webpack: {
+    WebpackError: new (_message: string) => Error;
+    sources: {
+      ConcatSource: new (..._items: Array<string | Source>) => Source;
+      RawSource: new (_css: string | Buffer) => Source;
+    };
+  };
+};
+
+type CompilationLike<Source> = {
+  namedChunks: { get(_name: string): ChunkLike | null | undefined };
+  warnings: { push(_warning: Error): unknown };
+  updateAsset(
+    _name: string,
+    _update: (_source: Source) => Source,
+    _info: { minimized: boolean }
+  ): void;
+};
+
 /**
  * Bundler-agnostic core of the StyleX webpack/rspack plugins: option
  * normalization, rule bookkeeping (both transports), the Next.js
- * cross-compiler registry, and final CSS generation. The wrapper packages
- * extend it and implement only `apply()` with bundler-specific hook wiring.
+ * cross-compiler registry, and final CSS generation. It holds the state of one
+ * compiler. The `apply()` of each wrapper package makes one, and adds only the
+ * bundler-specific hook wiring.
  */
 export class StyleXPluginCore {
   stylexRules: StyleXRulesMap = new Map();
@@ -71,6 +109,7 @@ export class StyleXPluginCore {
   carrierCss?: string;
   /** absolute path of the configured or packaged carrier, set by resolveCarrier() */
   carrierPath?: string;
+  private lastTransform?: { css: string; asset: string; result: string | Buffer };
 
   constructor({
     stylexImports = DEFAULT_STYLEX_IMPORTS,
@@ -143,6 +182,20 @@ export class StyleXPluginCore {
     return VIRTUAL_ENTRYPOINT_CSS_PATTERN;
   }
 
+  /**
+   * Matches the files that can hold variables and constants. The compiler reads the
+   * values of such a file by its name, so its importers do not use its exports. As in the
+   * compiler, the name can end with the configured text, or have a code extension after it.
+   */
+  getTokenFilePattern(): RegExp {
+    const extension =
+      this.loaderOption.rsOptions.unstable_moduleResolution?.themeFileExtension ?? '.stylex';
+
+    return new RegExp(
+      `${escapeRegExp(extension)}(?:\\.const)?(?:\\.(?:${INCLUDE_EXTENSIONS.join('|')}))?$`
+    );
+  }
+
   getChunkName(defaultChunkName: string): string {
     if (
       typeof this.cacheGroup === 'object' &&
@@ -170,7 +223,7 @@ export class StyleXPluginCore {
    * was set when the plugin module was first `require`'d.
    */
   resolveDevOption(mode: string | undefined): void {
-    this.loaderOption.rsOptions.dev ??= mode !== 'production';
+    this.loaderOption.rsOptions.dev ??= !isProductionMode(mode);
   }
 
   /**
@@ -260,18 +313,55 @@ export class StyleXPluginCore {
    * (which change the generated CSS) invalidate long-term caching.
    */
   buildChunkHashMeta(packageName: string): string {
-    return JSON.stringify(
-      {
-        name: packageName,
-        packageVersion,
-        loaderOption: this.loaderOption,
-        transformedOptions: this.transformedOptions,
-      },
-      // JSON.stringify drops functions and turns RegExp into {} — stringify
-      // them so changing such options actually invalidates the chunk hash
-      (_key, value: unknown) =>
-        value instanceof RegExp || typeof value === 'function' ? String(value) : value
-    );
+    return writeOptionsAsText({
+      name: packageName,
+      packageVersion,
+      loaderOption: this.loaderOption,
+      transformedOptions: this.transformedOptions,
+    });
+  }
+
+  /**
+   * Makes the function that adds the options to the hash of a chunk. `transformCss` runs after
+   * the bundler makes the names of the files, so its source is in the hash of the stylesheet. It
+   * is not in the other chunks, because it does not change them.
+   */
+  createChunkHashUpdater(
+    packageName: string,
+    chunkName: string
+  ): (chunk: { readonly name?: string | null }, hash: { update(data: Buffer): unknown }) => void {
+    const meta = Buffer.from(this.buildChunkHashMeta(packageName));
+    const transformMeta =
+      this.transformCss === identityTransform
+        ? undefined
+        : Buffer.from(writeOptionsAsText({ transformCss: this.transformCss }));
+
+    return ({ name }, hash) => {
+      hash.update(meta);
+
+      if (transformMeta !== undefined && name === chunkName) {
+        hash.update(transformMeta);
+      }
+    };
+  }
+
+  /**
+   * A hash of all that decides the result of the loader for a source file: the options, the
+   * order of the loaders, the file filters and the versions. A bundler that keeps modules on
+   * the disk must not use a module that has a different hash. Call it after resolveDevOption().
+   */
+  buildLoaderHash(): string {
+    const text = writeOptionsAsText({
+      packageVersion,
+      compilerVersion,
+      loaderOption: this.loaderOption,
+      loaderOrder: this.loaderOrder,
+      include: this.include,
+      exclude: this.exclude,
+      stylexPackages: this.stylexPackages,
+    });
+
+    return createHash('sha256').update(text).digest('hex').slice(0, 16);
   }
 
   /**
@@ -279,6 +369,9 @@ export class StyleXPluginCore {
    * `module.buildInfo`, which webpack persists in its filesystem cache, so
    * cached rebuilds (where the loader doesn't re-run) still surface rules
    * here. Call from `compilation.hooks.finishModules`.
+   *
+   * The key is the identifier and not the path: one file can give more than one
+   * module, for example with different queries.
    */
   collectFromBuildInfo(modules: Iterable<ModuleWithBuildInfo>): void {
     const recollected: StyleXRulesMap = new Map();
@@ -295,14 +388,10 @@ export class StyleXPluginCore {
       if (
         typeof stylexBuildInfo === 'object' &&
         stylexBuildInfo != null &&
-        'resourcePath' in stylexBuildInfo &&
         'stylexRules' in stylexBuildInfo &&
-        typeof stylexBuildInfo.resourcePath === 'string'
+        Array.isArray(stylexBuildInfo.stylexRules)
       ) {
-        recollected.set(
-          stylexBuildInfo.resourcePath,
-          stylexBuildInfo.stylexRules as readonly StyleXRule[]
-        );
+        recollected.set(mod.identifier(), stylexBuildInfo.stylexRules as StyleXRule[]);
       }
     }
 
@@ -314,16 +403,25 @@ export class StyleXPluginCore {
    * queries embedded in module identifiers. Identifiers survive caching and
    * carry the rules across compilations, and rebuilding (instead of merging)
    * drops rules of files that were deleted or stopped importing stylex.
+   *
+   * The key is the query, which has the name of the file and the rules. The rules
+   * of a query never change, so only a new query is parsed. Two modules have the
+   * same query: the one of the loaders, and the one of the extracted CSS.
    */
-  replaceFromChunkModuleIdentifiers(modules: Iterable<ModuleWithIdentifier>): void {
+  collectFromIdentifiers(modules: Iterable<ModuleWithIdentifier>): void {
     const recollected: StyleXRulesMap = new Map();
 
     for (const mod of modules) {
-      const identifier = mod.identifier();
-      const rules = parseStylexRulesFromIdentifier(identifier);
+      const query = dummyImportQueryOf(mod.identifier());
+
+      if (query === undefined || recollected.has(query)) {
+        continue;
+      }
+
+      const rules = this.stylexRules.get(query) ?? parseStylexRulesFromQuery(query);
 
       if (rules != null) {
-        recollected.set(identifier, rules);
+        recollected.set(query, rules);
       }
     }
 
@@ -349,8 +447,13 @@ export class StyleXPluginCore {
       return null;
     }
 
-    // Take styles for the modules that were included in the last compilation.
-    return buildStylesheet(this.stylexRules.values(), this.transformedOptions);
+    // Two versions of a package can give one constant two values, and the last one is in
+    // the sheet. The order of the modules is not the same in each build, so sort them.
+    const rulesPerModule = Array.from(this.stylexRules)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([, rules]) => rules);
+
+    return buildStylesheet(rulesPerModule, this.transformedOptions);
   }
 
   /**
@@ -373,88 +476,94 @@ export class StyleXPluginCore {
    * there is no CSS asset to receive them, so they would vanish from the
    * output without a trace.
    */
-  private buildMissingCarrierWarning(chunkName: string, carrierHint?: string): string {
+  private buildMissingCarrierWarning(chunkName: string, carrier: string): string {
     return [
       `StyleX rules were extracted from ${this.stylexRules.size} module(s), but no "${chunkName}" CSS asset was emitted to receive them — the styles will be MISSING from the output.`,
-      `Make sure the carrier stylesheet is imported once at your app entrypoint${carrierHint ? ` (${carrierHint})` : ''} and that a css rule (css-loader + extract plugin) covers it.`,
+      `Make sure the carrier stylesheet is imported once at your app entrypoint (import '${carrier}') and that a css rule (css-loader + extract plugin) covers it.`,
     ].join(' ');
   }
 
   /**
-   * Generates the final stylesheet and APPENDS it to the carrier chunk's CSS
-   * asset. Appending (matching 0.17.x's ConcatSource behavior) is load-bearing:
-   * a widened cacheGroup (no `test`) funnels foreign CSS modules — css-modules,
-   * plain css imports — into the same chunk, and their content lives in this
-   * asset. Replacing would silently delete them from the build output. The
-   * carrier and dummy modules contribute only comments, so appending cannot
-   * duplicate StyleX rules. Callbacks keep this structural so both webpack's
-   * and rspack's `Compilation` satisfy it without type gymnastics.
+   * Calls `transformCss`, or gives its last result if the sheet and the asset name are the
+   * same. Most edits in a watch build change no style, and PostCSS is slow on a full sheet.
    */
-  async finalizeStylexAsset({
-    assets,
-    getNamedChunk,
-    appendCssToAsset,
-    chunkName,
-    compilerName,
-    carrierHint,
-    warn,
-  }: {
-    assets: Record<string, unknown>;
-    getNamedChunk: (_name: string) => ChunkLike | null | undefined;
-    /** MUST append the css to the asset's existing content, never replace it */
-    appendCssToAsset: (_name: string, _css: string | Buffer) => void;
-    chunkName: string;
-    /** `compiler.name`; gates the missing-carrier warning in Next.js builds */
-    compilerName?: string;
-    /** import specifier suggested in the missing-carrier warning */
-    carrierHint?: string;
-    warn?: (_message: string) => void;
-  }): Promise<void> {
-    const stylexChunk = getNamedChunk(chunkName);
-    const expectsCssAsset =
-      this.loaderOption.extractCSS !== false &&
-      this.stylexRules.size > 0 &&
-      this.isEmittingCompiler(compilerName);
-
-    if (stylexChunk == null) {
-      if (expectsCssAsset) {
-        warn?.(this.buildMissingCarrierWarning(chunkName, carrierHint));
-      }
-
-      return;
+  private async transformSheet(css: string, asset: string): Promise<string | Buffer> {
+    if (this.lastTransform?.css !== css || this.lastTransform.asset !== asset) {
+      this.lastTransform = { css, asset, result: await this.transformCss(css, asset) };
     }
 
-    // Let's find the css file that belongs to the stylex chunk
-    const stylexChunkFiles = new Set(stylexChunk.files);
-    const cssAssetNames = Object.keys(assets).filter(
-      assetName => stylexChunkFiles.has(assetName) && assetName.endsWith('.css')
+    return this.lastTransform.result;
+  }
+
+  /**
+   * Merges the rules of the other Next.js compilers, makes the stylesheet, and appends it to
+   * the CSS asset of the StyleX chunk. Call from `compilation.hooks.processAssets`.
+   *
+   * It must append. A `cacheGroup` with no `test` puts other CSS into the same chunk, and that
+   * CSS is in this asset. The carrier and the dummy modules have only comments, so no StyleX
+   * rule is there two times.
+   */
+  async emitSheet<Source>({
+    compiler,
+    compilation,
+    assets,
+    chunkName,
+    packageName,
+  }: {
+    compiler: CompilerLike<Source>;
+    compilation: CompilationLike<Source>;
+    assets: Record<string, unknown>;
+    chunkName: string;
+    packageName: string;
+  }): Promise<void> {
+    const { WebpackError, sources } = compiler.webpack;
+    // A warning of the compilation is in the stats and in the dev overlay. One of the
+    // infrastructure logger is not.
+    const warn = (message: string): unknown =>
+      compilation.warnings.push(new WebpackError(`${packageName}: ${message}`));
+
+    this.mergeNextjsRegistry(compiler.context, compiler.name);
+
+    const chunkFiles = new Set(compilation.namedChunks.get(chunkName)?.files);
+    const [cssAsset, ...otherCssAssets] = Object.keys(assets).filter(
+      name => chunkFiles.has(name) && name.endsWith('.css')
     );
 
-    if (cssAssetNames.length === 0) {
+    if (cssAsset === undefined) {
+      const expectsCssAsset =
+        this.loaderOption.extractCSS !== false &&
+        this.stylexRules.size > 0 &&
+        this.isEmittingCompiler(compiler.name);
+
       if (expectsCssAsset) {
-        warn?.(this.buildMissingCarrierWarning(chunkName, carrierHint));
+        warn(
+          this.buildMissingCarrierWarning(chunkName, this.carrierCss || `${packageName}/stylex.css`)
+        );
       }
 
       return;
     }
-    if (cssAssetNames.length > 1) {
-      warn?.(
+
+    if (otherCssAssets.length > 0) {
+      warn(
         'Multiple CSS assets found for the stylex chunk. This should not happen. Please report this issue.'
       );
     }
 
-    const cssAsset = cssAssetNames[0];
-    const stylexCSS = this.getStyleXCSS();
+    const stylexCss = this.getStyleXCSS();
 
-    if (stylexCSS == null || cssAsset == null) {
+    if (stylexCss === null) {
       return;
     }
 
-    const finalCss = await this.transformCss(stylexCSS, cssAsset);
+    // Only the StyleX CSS goes through `transformCss`. It comes after the other CSS of the
+    // asset, so it wins in the cascade.
+    const css = await this.transformSheet(stylexCss, cssAsset);
 
-    // `transformCss` runs on the generated StyleX CSS only (0.17.x parity);
-    // foreign CSS already in the asset is preserved untouched below it, so
-    // the appended StyleX rules keep the highest cascade precedence.
-    appendCssToAsset(cssAsset, finalCss);
+    compilation.updateAsset(
+      cssAsset,
+      source => new sources.ConcatSource(source, '\n', new sources.RawSource(css)),
+      { minimized: false }
+    );
   }
 }

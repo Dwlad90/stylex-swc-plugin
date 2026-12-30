@@ -1,6 +1,6 @@
 {
   "name": "@stylexswc/next-postcss-example",
-  "version": "0.20.4-rc.2",
+  "version": "0.20.4-rc.3",
   "private": true,
   "scripts": {
     "build": "next build --webpack",
@@ -34,6 +34,7 @@
     "@stylexswc/jest": "catalog:internal",
     "@stylexswc/playwright": "catalog:internal",
     "@stylexswc/rs-compiler": "catalog:internal",
+    "@stylexswc/webpack-plugin": "catalog:internal",
     "@swc/jest": "catalog:testing",
     "@testing-library/jest-dom": "catalog:testing",
     "@testing-library/react": "catalog:testing",

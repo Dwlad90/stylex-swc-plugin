@@ -9,15 +9,15 @@ export const LOADER_TRANSFORMED_FLAG = '/* [@stylexswc] stylex-loader transforme
 
 /**
  * Physical carrier stylesheet. Consumers import it once at their application
- * entrypoint; the plugin replaces the emitted asset content with the
- * extracted StyleX CSS during `processAssets`.
+ * entrypoint; the plugin appends the extracted StyleX CSS to the emitted asset
+ * during `processAssets`.
  */
 export const VIRTUAL_ENTRYPOINT_CSS_PATH = require.resolve('./stylex.css');
 
 /**
  * Physical target of the per-module dummy imports appended by the
- * stylex-loader. Only used to invalidate HMR in development; carries the
- * serialized rules in its resource query.
+ * stylex-loader. The query has the rules. The import brings the module into the
+ * StyleX chunk, starts a hot update, and gives the rules to the Rspack plugin.
  */
 export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATH = require.resolve('./stylex-virtual.css');
 
@@ -42,10 +42,17 @@ export const VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN = /stylex-virtual\.css/;
 export const DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM = true;
 
 /**
+ * The directory of the files that the Next.js plugin generates, in the root of the project.
+ *
+ * It cannot be in `.next`, because Turbopack does not watch the files there.
+ */
+export const GENERATED_DIRECTORY = '.stylexswc';
+
+/**
  * A file in the project with the hashes of the SWC plugins. The Next.js plugin writes it, and
  * the PostCSS plugin watches it. Turbopack refuses to watch a plugin that is outside its root.
  */
-export const SWC_PLUGIN_RECORD = '.stylexswc/swc-plugins';
+export const SWC_PLUGIN_RECORD = `${GENERATED_DIRECTORY}/swc-plugins`;
 
 /** The import sources of the compiler if the user gives none. */
 export const DEFAULT_STYLEX_IMPORTS = ['stylex', '@stylexjs/stylex'];
@@ -65,8 +72,7 @@ export const INCLUDE_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts'
 
 /**
  * Path form of `INCLUDE_EXTENSIONS`, built from the list itself. The two forms
- * therefore always agree. The pattern holds only literal names and one anchor,
- * so it reads a path in one pass and cannot backtrack.
+ * therefore always agree.
  */
 export const INCLUDE_REGEXP = new RegExp(`\\.(${INCLUDE_EXTENSIONS.join('|')})$`);
 
@@ -102,11 +108,16 @@ export function buildIncludeGlob(dir?: string): string {
 }
 
 /**
- * Key under which the stylex-loader stores extracted rules on
- * `module.buildInfo`. webpack persists `buildInfo` in its filesystem cache, so
- * rules survive cached rebuilds where the loader doesn't re-run.
+ * The key in `module.buildInfo` for the rules that the stylex-loader saves, and only on
+ * webpack. The value is an object with the path and the rules. A plugin that saves its rules
+ * in a different form must use its own key.
  */
 export const BUILD_INFO_STYLEX_KEY = '~stylexswc_stylex_rules';
+
+/** Tells if a build is for production. webpack and Rspack use this mode if the config has none. */
+export function isProductionMode(mode: string | undefined): boolean {
+  return mode === undefined || mode === 'production';
+}
 
 /**
  * node_modules packages that ship untransformed StyleX source and must go

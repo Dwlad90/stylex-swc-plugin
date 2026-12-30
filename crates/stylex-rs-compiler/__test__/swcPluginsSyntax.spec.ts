@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 
 import { describe, expect, test } from 'vitest';
 
-import { admitsJsx, transform } from '../dist/index.js';
+import { SourceMaps, admitsJsx, transform } from '../dist/index.js';
 import type { StyleXOptions } from '../dist/index.js';
 
 const TYPESCRIPT_WITHOUT_JSX = [
@@ -74,8 +74,29 @@ describe('the swcPlugins pre-pass', () => {
 
   const realSwc = require(swcCore) as {
     version: string;
+    parseSync: (code: string, options: unknown) => unknown;
     transformSync: (code: string, options: PrePassOptions) => { code: string; map?: string };
   };
+
+  /** Runs `use` while a stand-in is in the place of `@swc/core`. */
+  function withStandIn<T>(standIn: typeof realSwc, use: () => T): T {
+    const previous = require.cache[swcCore];
+    require.cache[swcCore] = {
+      id: swcCore,
+      filename: swcCore,
+      loaded: true,
+      exports: standIn,
+    } as NodeJS.Module;
+    try {
+      return use();
+    } finally {
+      if (previous) {
+        require.cache[swcCore] = previous;
+      } else {
+        Reflect.deleteProperty(require.cache, swcCore);
+      }
+    }
+  }
 
   /** Runs `transform` with a plugin list, and gives its code and the parser options of the pre-pass. */
   function transformWithPlugins(
@@ -85,6 +106,7 @@ describe('the swcPlugins pre-pass', () => {
   ): { code: string; parser: unknown } {
     const handed: PrePassOptions[] = [];
     const standIn = {
+      ...realSwc,
       version,
       transformSync(code: string, options: PrePassOptions) {
         handed.push(options);
@@ -92,28 +114,59 @@ describe('the swcPlugins pre-pass', () => {
         return realSwc.transformSync(code, { ...options, jsc: { ...options.jsc, experimental } });
       },
     };
-    const previous = require.cache[swcCore];
-    require.cache[swcCore] = {
-      id: swcCore,
-      filename: swcCore,
-      loaded: true,
-      exports: standIn,
-    } as NodeJS.Module;
-    try {
+
+    return withStandIn(standIn, () => {
       const { code } = transform(filename, source, {
         ...COMPILER_OPTIONS,
         swcPlugins: [['a-plugin', {}]],
       });
       expect(handed).toHaveLength(1);
       return { code, parser: handed[0]?.jsc.parser };
-    } finally {
-      if (previous) {
-        require.cache[swcCore] = previous;
-      } else {
-        Reflect.deleteProperty(require.cache, swcCore);
-      }
-    }
+    });
   }
+
+  /**
+   * Runs `transform` with a plugin that fails, and gives each error of the plugin. As in SWC, the
+   * plugin runs only if the parser accepts the module.
+   */
+  function pluginErrorsOf(source: string): { errors: string[]; reported: string } {
+    const errors: string[] = [];
+    const standIn = {
+      ...realSwc,
+      transformSync(code: string, { jsc }: PrePassOptions): never {
+        realSwc.parseSync(code, { ...(jsc.parser as object), target: 'es2022' });
+        errors.push(`failure ${errors.length + 1}`);
+        throw new Error(errors.at(-1));
+      },
+    };
+
+    return withStandIn(standIn, () => {
+      try {
+        transform('/abs/path/a.ts', source, {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [['a-plugin', {}]],
+        });
+      } catch (error) {
+        return { errors, reported: (error as Error).message };
+      }
+
+      return { errors, reported: 'no error' };
+    });
+  }
+
+  test.each([
+    ['no at sign', 'const a = 1;'],
+    ['an address in a string', "const mail = 'a@b.c';"],
+    ['a decorator in a string', "const text = '\\n@A class B {}';"],
+    ['a decorator in a template', 'const text = `\n@A class B {}`;'],
+    ['a tag in a comment', '/** @type {number} */\nconst a = 1; // @ts-check'],
+    ['an at sign in a pattern', 'const at = /@(a)/;'],
+    ['a very long text', `const text = '${'@(a) '.repeat(200_000)}';`],
+    ['a decorator', '@A class B {}'],
+    ['a decorator in a class', 'class B { @A static x = 1; f(@A a) {} }'],
+  ])('runs a plugin that fails one time for a module with %s', (_name, source) => {
+    expect(pluginErrorsOf(source)).toEqual({ errors: ['failure 1'], reported: 'failure 1' });
+  });
 
   test('parses a `.ts` module as TypeScript without JSX, as the native transform then does', () => {
     expect(transformWithPlugins('/abs/path/styles.ts').parser).toEqual({
@@ -221,6 +274,136 @@ export const App = () => { console.log(React); return <div {...stylex.props(styl
         );
       }
     );
+
+    // SWC always compiles the decorators that it can parse, and the bundler must do that.
+    test.each(['/abs/path/App.js', '/abs/path/App.tsx'])(
+      'applies the plugin to a module with decorators in %s, and keeps them',
+      filename => {
+        const decorated = `import { A } from './a';\n${source}export { React };
+@A() export class B { @A.b c = 1; d(@A e) { console.log(e); } }
+`;
+        const result = transform(filename, decorated, {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [[removeConsole, {}]],
+        });
+
+        expect(result.code).not.toContain('console.log');
+        expect(result.code.match(/@A\b/g)).toHaveLength(3);
+        expect(result.code).toContain('<div');
+        expect(result.code).toMatch(/with \{\s*type: ['"]json['"]\s*\}/);
+        expect(result.imports).toEqual(['./a', 'react', '@stylexjs/stylex', './data.json']);
+        expect(result.metadata.stylex).toStrictEqual(
+          transform(filename, decorated, COMPILER_OPTIONS).metadata.stylex
+        );
+      }
+    );
+
+    // Without the parentheses, most of these are different code, or not code at all.
+    test.each([
+      '@(a[0])',
+      '@(a ? b : c)',
+      '@(new Foo)',
+      '@(await x)',
+      '@(a as any)',
+      '@((0, a)[0])',
+      '@ (a[0])',
+      '@\n(a[0])',
+      '@/* ( */(a[0])',
+      '@(class { @(a[0]) b; }.c)',
+      "@('\u00FC\u{1F600}'[0])",
+    ])('keeps the parentheses of %s', decorator => {
+      const decorated = `const \u00FC = '\u{1F600}'; ${decorator} export class B {
+  ${decorator} c = 1; ${decorator} [d]() {}
+}
+`;
+      const { code } = transform('/abs/path/a.ts', decorated, COMPILER_OPTIONS);
+
+      expect(
+        transform('/abs/path/a.ts', decorated, {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [[removeConsole, {}]],
+        }).code
+      ).toBe(code);
+      expect(code.match(/@/g)?.length).toBeGreaterThanOrEqual(3);
+    });
+
+    test('reads a very long decorator, and doubles only the first parenthesis', () => {
+      const text = "'x@ (y'.b, ".repeat(100_000);
+      const [plain, double] = [`@A(${text})`, `@(a[${text}0])`];
+      const { code } = transform('/abs/path/a.ts', `${plain} class B {}\n${double} class C {}`, {
+        ...COMPILER_OPTIONS,
+        swcPlugins: [[removeConsole, {}]],
+      });
+
+      expect(code).toMatch(/@A\('x@ \(y'/);
+      expect(code).toMatch(/@\(a\[/);
+      expect(code.match(/x@ \(y/g)).toHaveLength(200_000);
+    });
+
+    test('keeps the text of the user in the source map', () => {
+      const decorated = '@(a[0]) class B {}\nconst c = 1;\n';
+      const { map } = transform('/abs/path/a.ts', decorated, {
+        ...COMPILER_OPTIONS,
+        sourceMap: SourceMaps.True,
+        swcPlugins: [[removeConsole, {}]],
+      });
+
+      expect(JSON.parse(map ?? '{}')).toMatchObject({ sourcesContent: [decorated] });
+    });
+
+    test('names the file of a syntax error beside such a decorator', () => {
+      expect(() =>
+        transform('/abs/path/a.ts', '@(a[0]) class B {}\nconst = 1;', {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [[removeConsole, {}]],
+        })
+      ).toThrow('/abs/path/a.ts:2:1');
+    });
+
+    test.each([
+      '#!/usr/bin/env node\n@(a[0]) class B {}',
+      '\uFEFF@(a[0]) class B {}',
+      '@(a[0]) class B {} // the end',
+      'const B = [@(a[0]) class {}];',
+    ])('keeps the parentheses in the module %j', decorated => {
+      const { code } = transform('/abs/path/a.js', decorated, {
+        ...COMPILER_OPTIONS,
+        swcPlugins: [[removeConsole, {}]],
+      });
+
+      expect(code).toContain('@(a[0])');
+    });
+
+    test.each([
+      '[@A class {}];',
+      'f(1,@A class {});',
+      'const b =@A class {};',
+      '/* a */@A class B {}',
+      '@ A class B {}',
+      '@\u00FC class B {}',
+      'export default @A class {}',
+      'class B { a = 1;@A static b = 2 }',
+      'class B { a() {}@A\nb() {} }',
+      'class B { constructor(private a,@A readonly b) {} }',
+    ])('finds the decorator in %s', decorated => {
+      const { code } = transform('/abs/path/a.ts', decorated, {
+        ...COMPILER_OPTIONS,
+        swcPlugins: [[removeConsole, {}]],
+      });
+
+      expect(code).toMatch(/@[A\u00FC]/);
+    });
+
+    test('refuses a module that is not correct, with and without a decorator', () => {
+      for (const incorrect of ['const = 1;', '@A class B {}\nconst = 1;', '/** @type {x} */ }']) {
+        expect(() =>
+          transform('/abs/path/a.ts', incorrect, {
+            ...COMPILER_OPTIONS,
+            swcPlugins: [[removeConsole, {}]],
+          })
+        ).toThrow('Syntax Error');
+      }
+    });
 
     test('gives the configuration to the plugin', () => {
       const { code } = transform('/abs/path/log.js', "console.log('a'); console.error('b');", {

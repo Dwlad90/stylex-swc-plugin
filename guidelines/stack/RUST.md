@@ -37,6 +37,9 @@
 - Use `serde` / `serde_json` for serialization. The compiler crate also uses
   `serde_plain` for simple string conversions.
 - Avoid using `unsafe` blocks unless absolutely necessary.
+- `Err` means that something failed. Do not use it to return a good answer early.
+- Do not use `cfg(test)` in a function that ships. The test then checks code
+  that no user runs.
 
 ## Items Kept But Not Called
 

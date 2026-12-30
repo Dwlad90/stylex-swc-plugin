@@ -8,6 +8,8 @@ import type { Connect } from 'vite';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import createBundledDevCss from '../src/utils/bundledDevCss';
+import stylexSwc from '../src/vite';
+import { styled } from './viteHotServer';
 
 const marker = '/* @stylex-placeholder */';
 const cleanups: (() => Promise<void>)[] = [];
@@ -62,6 +64,7 @@ async function fixture(
         configResolved: config => css.configure(config),
         configureServer(devServer) {
           css.configureServer(devServer);
+          css.useServer(devServer);
           devServer.middlewares.use((_req, res) => {
             res.statusCode = 418;
             res.end('fixture fallthrough');
@@ -164,7 +167,10 @@ test('bundles the stylesheet runtime instead of the authored marker stylesheet',
       {
         name: 'bundled-css-import-fixture',
         configResolved: config => css.configure(config),
-        configureServer: devServer => css.configureServer(devServer),
+        configureServer(devServer) {
+          css.configureServer(devServer);
+          css.useServer(devServer);
+        },
         resolveId: {
           order: 'pre',
           handler(id, importer) {
@@ -383,4 +389,44 @@ test('logs bundled mode and each newly served stylesheet once', async () => {
   expect(info).toHaveBeenCalledTimes(2);
   expect(info).toHaveBeenCalledWith(expect.stringContaining('serving /first.css'));
   expect(info).toHaveBeenCalledWith(expect.stringContaining('serving /second.css'));
+});
+
+// Vite then keeps the old server, and its pages must still get the new styles.
+test('still refreshes the stylesheet after a restart that fails', async () => {
+  const root = await mkdtemp(path.join(process.cwd(), '.stylex-bundled-restart-'));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+
+  let isBroken = false;
+  const server = await createServer({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    experimental: { bundledDev: true },
+    server: { middlewareMode: true },
+    plugins: [
+      stylexSwc({ useCssPlaceholder: marker }),
+      {
+        name: 'break-restart',
+        // After StyleX has the new server.
+        enforce: 'post',
+        configureServer() {
+          if (isBroken) throw new Error('This plugin cannot start.');
+        },
+      },
+    ],
+  });
+  cleanups.push(() => server.close());
+
+  const send = vi.spyOn(server.ws, 'send');
+
+  isBroken = true;
+  await server.restart();
+  await server.environments.client.pluginContainer.transform(
+    styled('red'),
+    path.join(root, 'main.js')
+  );
+
+  await vi.waitFor(() => {
+    expect(send).toHaveBeenCalledWith({ type: 'custom', event: 'stylex:css-refresh' });
+  });
 });

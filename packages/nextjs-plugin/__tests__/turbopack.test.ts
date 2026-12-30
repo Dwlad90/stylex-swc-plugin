@@ -8,7 +8,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import withStyleX from '../src/turbopack';
-import type { StyleXTurbopackOptions } from '../src/turbopack';
+import type { CSSTransformer, StyleXTurbopackOptions } from '../src/turbopack';
 
 const LOADER_PATH = '@stylexswc/turbopack-plugin/loader';
 
@@ -97,6 +97,29 @@ describe('turbopack rules', () => {
     expect(Object.keys(withStyleX()().turbopack?.rules ?? {})).toHaveLength(
       INCLUDE_EXTENSIONS.length
     );
+  });
+
+  // The spread of a function is an empty object, so the build would lose each option of the user.
+  test.each<[string, unknown]>([
+    ['a function', (): NextConfig => ({ reactStrictMode: true })],
+    ['an async function', (): Promise<NextConfig> => Promise.resolve({ reactStrictMode: true })],
+    ['a promise', Promise.resolve({ reactStrictMode: true })],
+    ['the result of the carrier setup', withStyleX({ cssExtraction: 'carrier' })()],
+  ])('refuses %s as the config, and names the form that works', (_name, config) => {
+    expect(() => withStyleX()(config as NextConfig)).toThrow(
+      /give the Next\.js config as an object, .*phase => withStyleX\(options\)\(config\(phase\)\)\.$/
+    );
+  });
+
+  // The form that the error gives.
+  test('works in a config function of the user', () => {
+    const config = (phase: string): NextConfig => ({ env: { PHASE: phase } });
+    const wrapped = (phase: string): NextConfig => withStyleX()(config(phase));
+
+    expect(wrapped('build')).toMatchObject({
+      env: { PHASE: 'build' },
+      turbopack: { rules: { '*.tsx': { loaders: [stylexLoader()] } } },
+    });
   });
 
   test('accepts a config whose turbopack field is absent', () => {
@@ -270,6 +293,15 @@ describe('turbopack rules that the user already wrote', () => {
     ['one rule with a condition', { condition: 'browser', loaders: ['a'] }],
     ['a list of conditions', [{ condition: 'browser', loaders: ['a'] }, { condition: 'node' }]],
     ['a list with short forms', ['a', { loader: 'b' }, { loaders: ['c'] }]],
+    [
+      'a list that mixes the forms and the conditions',
+      [
+        { condition: 'browser', loaders: ['a'] },
+        'b',
+        { loader: 'c', options: { flag: true } },
+        { condition: { path: '*.ts' }, loaders: ['d'] },
+      ],
+    ],
     ['an empty list', []],
     // Next.js 15 accepts this value, but its present type does not have it.
     ['the value false', JSON.parse('false')],
@@ -575,13 +607,24 @@ describe('loader options that JSON cannot hold', () => {
     circular.self = circular;
 
     expect(buildWithUnsupportedValue({ rsOptions: circular })).toThrow(
-      /@stylexswc\/nextjs-plugin\/turbopack: the plugin options cannot be written as JSON/
+      /@stylexswc\/nextjs-plugin\/turbopack: rsOptions\.self cannot be written as JSON/
     );
   });
 
   test('names the plugin when an option holds a BigInt', () => {
     expect(buildWithUnsupportedValue({ rsOptions: { dev: 1n } })).toThrow(
-      /nextjs-plugin\/turbopack/
+      /nextjs-plugin\/turbopack: rsOptions\.dev cannot/
+    );
+  });
+
+  test('names the option in the carrier setup too', () => {
+    const prefix = JSON.parse('{}') as Record<string, unknown>;
+
+    prefix.self = prefix;
+
+    // @ts-expect-error -- a JavaScript config has no type check.
+    expect(() => withStyleX({ cssExtraction: 'carrier', useCSSLayers: { prefix } })).toThrow(
+      /useCSSLayers\.prefix cannot be written as JSON/
     );
   });
 
@@ -605,6 +648,12 @@ describe('loader options that JSON cannot hold', () => {
       expect(() => withStyleX({ ...options, cssExtraction: 'carrier' })).toThrow(
         `@stylexswc/nextjs-plugin/turbopack: ${name} is a function,`
       );
+    });
+
+    test.each([NaN, Infinity, -Infinity])('stops the config for the number %d too', size => {
+      expect(() =>
+        withStyleX({ rsOptions: { env: { sizes: [size] } }, cssExtraction: 'carrier' })
+      ).toThrow(`rsOptions.env.sizes.0 is ${size},`);
     });
 
     test('is found next to a circular value', () => {
@@ -648,6 +697,25 @@ describe('loader options that JSON cannot hold', () => {
       });
     });
 
+    // The error alone would not tell the user about the function.
+    test('gives the warning before the error for a circular value', () => {
+      const env: Record<string, unknown> = { last: () => '' };
+
+      env.self = env;
+
+      expect(() => buildRules({}, { rsOptions: { env } })).toThrow(/cannot be written as JSON/);
+      expect(warn.mock.calls).toEqual([[expect.stringContaining('rsOptions.env.last')]]);
+    });
+
+    // JSON writes `null` in the place of these numbers.
+    test('names a number that is not finite', () => {
+      buildRules({}, { rsOptions: { env: { most: Infinity, sizes: [1, NaN], zero: 0 } } });
+
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining(': rsOptions.env.most, rsOptions.env.sizes.1.')],
+      ]);
+    });
+
     test('names a function in a list', () => {
       // @ts-expect-error -- a JavaScript config has no type check.
       buildRules({}, { stylexImports: ['stylex', () => 'stylex'] });
@@ -662,12 +730,27 @@ describe('loader options that JSON cannot hold', () => {
       ['extractionPackages', { extractionPackages: [() => 'design-system'] }],
       // It is not an option of this entry.
       ['transformCss', { transformCss: () => '' }],
-    ])('gives no warning in %s, which the loader does not get', (_name, options) => {
+    ])('gives no warning about functions in %s, which the loader does not get', (name, options) => {
       const rules = buildRules({}, { ...options, rsOptions: { dev: true } });
 
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining(`does not use these options: ${name}.`)],
+      ]);
       expect(loaderOptionsAt(rules, '*.js')).toEqual({ rsOptions: { dev: true } });
     });
+  });
+
+  // A project can share its options with the webpack plugin.
+  test('accepts the type of a shared transformCss function, and gives a warning', () => {
+    const transformCss: CSSTransformer = css => css;
+    const shared = { transformCss };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(withStyleX(shared)({})).toBeTypeOf('object');
+    expect(withStyleX({ ...shared, cssExtraction: 'postcss' })({})).toBeTypeOf('object');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('does not use these options: transformCss.')
+    );
   });
 
   test('reports a value that is too deep for JSON against this plugin', () => {

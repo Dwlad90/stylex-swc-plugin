@@ -1,10 +1,11 @@
 /** Finds the files that a module imports. */
 
-import { statSync } from 'node:fs';
 import path from 'node:path';
 
 import { memoized } from '@stylexswc/plugin-shared/memoized';
 import type { LoaderContext } from 'webpack';
+
+import { isFile } from './file-state';
 
 export interface ResolvedImport {
   readonly specifier: string;
@@ -22,6 +23,8 @@ export interface ImportResolveOptions {
    * components. A package can have a different file for each of the four.
    */
   readonly servers: readonly ResolveOptions[];
+  /** For a `require` of a package that has no file for an `import`. */
+  readonly required: ResolveOptions;
 }
 
 /**
@@ -56,29 +59,38 @@ export function importResolveOptions(
       options,
       { ...options, conditionNames: ['react-server', ...options.conditionNames] },
     ]),
+    required: {
+      conditionNames: ['require', 'browser', 'node', 'module', mode, ...extraConditions],
+    },
   };
 }
 
 /**
  * How the compiler finds a token file: the conditions and the fields of `RESOLVER` in the
- * crate `stylex-path-resolver`. It makes the names of the variables from the path of that
- * file.
+ * crate `stylex-path-resolver`. The conditions are the ones of Babel. The compiler makes the
+ * names of the variables from the path of that file.
  *
  * A package can give the server and the browser different files. With the options of the
  * context, each loader would find its own file, and the stylesheet could set variables
  * that no code uses.
  */
 export const COMPILER_RESOLVE_OPTIONS: ResolveOptions = {
-  conditionNames: ['import', 'require', 'node', 'development', 'production'],
+  conditionNames: ['node', 'import'],
   mainFields: ['main'],
   aliasFields: [],
+};
+
+/** The second search of the compiler, `FALLBACK_RESOLVER`, if the first one finds no file. */
+export const COMPILER_FALLBACK_OPTIONS: ResolveOptions = {
+  ...COMPILER_RESOLVE_OPTIONS,
+  conditionNames: ['import', 'require', 'node', 'development', 'production'],
 };
 
 /**
  * The code extensions of a token file, in the order of the compiler: `CODE_EXTENSIONS` in
  * the same crate.
  */
-export const COMPILER_EXTENSIONS = ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'];
+export const COMPILER_EXTENSIONS = ['.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs'] as const;
 
 type GetResolve = LoaderContext<unknown>['getResolve'];
 
@@ -125,6 +137,16 @@ export async function resolveImports(
   );
 }
 
+/** Gives the paths that the compiler tries for a token import, in its order. */
+function compilerCandidatesOf(specifier: string, file: string): string[] {
+  const extensionOf = (name: string) =>
+    COMPILER_EXTENSIONS.find(extension => name.endsWith(extension)) ?? '';
+  const stem = file.slice(0, file.length - extensionOf(file).length);
+  const extensions = [extensionOf(specifier), ...COMPILER_EXTENSIONS].filter(Boolean);
+
+  return Array.from(new Set(extensions), extension => stem + extension);
+}
+
 /**
  * Gives the files that can have the variables of a token import: the answer of Turbopack,
  * and the file beside it that the compiler takes, if that is a different one.
@@ -133,21 +155,35 @@ export async function resolveImports(
  * for `./t.stylex.js`. The compiler takes the first one, so the stylesheet would have no
  * value for the variables in the code. But if a package or an alias names the exact file,
  * the compiler takes that one too. Only the compiler knows which case it is, and the rules
- * of one more token file do no harm.
- *
- * Turbopack does not see this search. If a second file appears or disappears, the result
- * changes with the next edit of the module.
+ * of one more token file do no harm. Turbopack does not see this search. See
+ * `watchTokenSearch`.
  */
 export function tokenFilesOf(specifier: string, file: string): string[] {
-  const extensionOf = (name: string) =>
-    COMPILER_EXTENSIONS.find(extension => name.endsWith(extension)) ?? '';
-  const stem = file.slice(0, file.length - extensionOf(file).length);
-  const compilerFile = [extensionOf(specifier), ...COMPILER_EXTENSIONS]
-    .filter(Boolean)
-    .map(extension => stem + extension)
-    .find(name => statSync(name, { throwIfNoEntry: false })?.isFile());
+  const compilerFile = compilerCandidatesOf(specifier, file).find(isFile);
 
   return compilerFile === undefined || compilerFile === file ? [file] : [file, compilerFile];
+}
+
+/**
+ * Runs the loader again when a file appears or disappears that the compiler would take before
+ * a token file. The names of the variables have the path of the token file, so the code and
+ * the stylesheet would then have different names.
+ *
+ * An edit of such a second file also runs the loader again. Few projects have one.
+ */
+export function watchTokenSearch(
+  loader: Pick<LoaderContext<unknown>, 'addDependency' | 'addMissingDependency'>,
+  { specifier, file }: Required<ResolvedImport>
+): void {
+  const candidates = compilerCandidatesOf(specifier, file);
+
+  for (const candidate of candidates.slice(0, Math.max(0, candidates.indexOf(file)))) {
+    if (isFile(candidate)) {
+      loader.addDependency(candidate);
+    } else {
+      loader.addMissingDependency(candidate);
+    }
+  }
 }
 
 /** Finds the token files of each import. An import can have two, or one with no file. */
@@ -156,8 +192,15 @@ export async function resolveTokenImports(
   specifiers: readonly string[]
 ): Promise<ResolvedImport[]> {
   const found = await resolveImports(loader, specifiers, COMPILER_RESOLVE_OPTIONS);
+  // The second search starts for each specifier that the first one does not find, as in the
+  // compiler. The conditions have no effect on a relative import.
+  const missing = found
+    .filter(({ specifier, file }) => file === undefined && !specifier.startsWith('.'))
+    .map(({ specifier }) => specifier);
+  const fallback = await resolveImports(loader, missing, COMPILER_FALLBACK_OPTIONS);
+  const fallbackFiles = new Map(fallback.map(({ specifier, file }) => [specifier, file]));
 
-  return found.flatMap(({ specifier, file }) =>
+  return found.flatMap(({ specifier, file = fallbackFiles.get(specifier) }) =>
     file === undefined
       ? [{ specifier }]
       : tokenFilesOf(specifier, file).map(tokenFile => ({ specifier, file: tokenFile }))

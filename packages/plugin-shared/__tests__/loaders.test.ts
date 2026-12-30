@@ -102,6 +102,16 @@ describe('stylex-loader', () => {
     expect(buildInfo[BUILD_INFO_STYLEX_KEY]).toMatchObject({ resourcePath: FIXTURE_PATH });
   });
 
+  test('writes no buildInfo on Rspack, where nothing reads it', async () => {
+    const { context, result, buildInfo } = createStylexLoaderContext();
+
+    Object.assign(context._compiler ?? {}, { rspack: {} });
+    await stylexLoader.call(context, fixtureSource, undefined);
+
+    expect(buildInfo).toEqual({});
+    expect(String(result.code)).toContain('stylex-virtual.css');
+  });
+
   // The query is JSON, which has no `Infinity`.
   test('keeps the value of a constant in the dummy import', async () => {
     const { context, result } = createStylexLoaderContext();
@@ -212,11 +222,16 @@ describe('stylex-loader', () => {
   });
 });
 
-function createVirtualCssLoaderContext(mode: 'development' | 'production', resourceQuery: string) {
+function createVirtualCssLoaderContext(
+  mode: 'development' | 'production',
+  resourceQuery: string,
+  hot = false
+) {
   const result: LoaderResult = { error: undefined, code: undefined, map: undefined };
   const cacheable = vi.fn();
 
   const context = {
+    hot,
     resourceQuery,
     cacheable,
     async: () => (error: Error | null | undefined, code?: string | Buffer, map?: unknown) => {
@@ -244,8 +259,16 @@ describe('stylex-virtual-css-loader', () => {
 
     await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
 
-    expect(cacheable).toHaveBeenCalledWith(false);
+    expect(cacheable).not.toHaveBeenCalled();
     expect(String(result.code)).toMatch(/\.stylex-hashed-[A-Za-z0-9]+ \{\}/);
+  });
+
+  test('is not in the cache with hot updates, so each build loads the stylesheet again', async () => {
+    const { context, cacheable } = createVirtualCssLoaderContext('development', stylexQuery, true);
+
+    await stylexVirtualCssLoader.call(context, '/* dummy */', undefined);
+
+    expect(cacheable).toHaveBeenCalledWith(false);
   });
 
   test('passes through in production and stays cacheable', async () => {

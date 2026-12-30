@@ -27,7 +27,7 @@ export const LAYOUT = [
 
 /** The text of `pages/_app`, with the default carrier stylesheet. */
 export const PAGES_APP = [
-  "import '@stylexswc/turbopack-plugin/stylex.css';",
+  "import '@stylexswc/nextjs-plugin/stylex.css';",
   'export default function A({ Component }) { return <Component />; }',
 ].join('\n');
 

@@ -178,7 +178,7 @@ fn does_not_have_a_dynamic_import_with_a_computed_specifier() {
       import(name);
       import(`./pages/${name}`);
       import('./joined/' + name);
-      import(name ? './yes' : './no');
+      import(name ? name : './part/' + name);
       import(1);
     "#,
   );
@@ -209,10 +209,90 @@ fn does_not_have_text_that_only_looks_like_an_import() {
 
 // The strip changes the TypeScript form to a `require` call.
 #[test]
-fn does_not_have_a_require_call() {
-  let imports = imports_of("import a = require('./equals'); a(require('./call'));");
+fn has_a_require_call_with_a_literal_specifier() {
+  let imports = imports_of(
+    "import a = require('./equals'); a(require('./call'), require(`./template`), require(('./paren')));
+     try { require('./optional'); } catch {}",
+  );
+
+  assert_eq!(
+    imports,
+    ["./equals", "./call", "./template", "./paren", "./optional"]
+  );
+}
+
+/// The modules in a bundled file have a `require` of their own, whose specifiers name no file.
+#[test]
+fn does_not_have_a_call_of_a_local_require() {
+  for code in [
+    "use(function (require, module) { module.exports = require('./inner'); });",
+    "import { createRequire } from 'x'; const require = createRequire(here); use(require('./made'));",
+    "function require(path) { return path; } use(require('./own'));",
+    "use(a.require('./member'), require.resolve('./path'), new require('./new'), require());",
+    "use(require(name), require(...['./spread']), require(1));",
+  ] {
+    let imports = imports_of(code);
+
+    assert!(
+      imports.iter().all(|import| import == "x"),
+      "{code}: {imports:?}"
+    );
+  }
+}
+
+#[test]
+fn has_each_literal_that_a_condition_can_select() {
+  let imports = imports_of(
+    r#"
+      import(dark ? './dark' : './light');
+      import(a ? './a' : b ? './b' : name);
+      import((a, b) ? (`./c`) : ('./d'));
+      import(name || './or');
+      import(name ?? './nullish');
+      import(a && './and');
+      require(server ? './server' : './client');
+    "#,
+  );
+
+  assert_eq!(
+    imports,
+    [
+      "./dark",
+      "./light",
+      "./a",
+      "./b",
+      "./c",
+      "./d",
+      "./or",
+      "./nullish",
+      "./and",
+      "./server",
+      "./client",
+    ]
+  );
+}
+
+#[test]
+fn does_not_have_the_test_of_a_condition_or_a_part_of_a_path() {
+  let imports = imports_of(
+    "import('./test' === name ? a : b); import('./part/' + name); import(`./part/${name}`);
+     import(f('./argument')); import(['./item'][0]);",
+  );
 
   assert_eq!(imports, NO_IMPORTS);
+}
+
+/// Generated code can select one of many modules.
+#[test]
+fn has_each_literal_of_a_long_condition() {
+  let condition: String = (0..500)
+    .map(|index| format!("a === {index} ? './{index}' : "))
+    .collect();
+
+  assert_eq!(
+    imports_of(&format!("import({condition}'./last');")).len(),
+    501
+  );
 }
 
 #[test]

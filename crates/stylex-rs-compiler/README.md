@@ -126,13 +126,14 @@ Transforming the example above with source maps enabled
 ```
 
 `imports` has the specifier of each static import, each re-export, and each
-dynamic import with a literal specifier. The list is in source order and has no
-duplicates. It does not have:
+dynamic import or `require` call with a literal specifier. For
+`import(dark ? './dark' : './light')`, it has the two. The list is in source
+order and has no duplicates. It does not have:
 
 - a type-only import
 - in a TypeScript file, an import that no value uses
 - a dynamic import with a computed specifier
-- a `require` call, which includes `import a = require('./a')`
+- a call of a `require` that the module declares itself
 - an import that the StyleX transform adds
 
 When `swcPlugins` is set, the list describes the output of the plugins. The field
@@ -149,8 +150,9 @@ const imports = moduleImports('app/page.tsx', sourceCode);
 
 It gives the same list as `transform`, and it throws the same error for a syntax
 error. It costs less, because it does not run the StyleX transform and does not
-print code. It has no options: it does not run `swcPlugins`, and it has no
-`include` or `exclude` filter.
+print code. It has no `include` or `exclude` filter. If you use `swcPlugins`, give
+them too, because a plugin can change the imports:
+`moduleImports(file, code, { swcPlugins })`.
 
 The `metadata.stylex` rules are what bundler plugins collect to build the final
 CSS file, through `processStylexRules`:
@@ -717,6 +719,13 @@ keeps the JSX. Thus it also removes `import React from 'react'` when only the JS
 needs it. The same is true for the import of a `@jsx` pragma. The automatic JSX
 runtime does not need such an import. If your bundler uses the classic runtime,
 write the component in a `.jsx` file, or use the imported name in the code.
+
+The compiler makes the name of a variable from the path of the file that declares
+it. For each import, it uses the real path, with no symbolic link in it. The Babel
+plugin does not do this for an alias with an absolute target. If the bundler keeps the path of a link, a linked token
+file gets one name where it is declared and a different name where it is used.
+Thus do not set `resolve.symlinks: false` in webpack or
+`resolve.preserveSymlinks: true` in Vite for a project with such links.
 
 ## Documentation
 

@@ -9,32 +9,34 @@ this package.
 ## Language
 
 **Loader**, **JavaScript loader**:
-The function Turbopack calls per module, exported from its own entry point. The
-second name is for a text that also speaks of the **carrier loader**. It
-has nowhere to emit a stylesheet from. In the PostCSS setup, extracted metadata
-is dropped. With the **ledger transport**, it goes into the **rule ledger**. The
-package's main export is a plugin that throws, since Turbopack runs no webpack
-plugin.
+The function that Turbopack calls for each module. It compiles the module and
+gives back the code, but it cannot make a stylesheet. In the PostCSS setup, it
+drops the rules. In a build with the carrier setup, the rules stay in the
+**compile memo**, and in dev they go into the **rule ledger**. Use the name
+"JavaScript loader" in a text that also speaks of the **carrier loader**. The
+main export of the package is not this loader. It is a plugin that only throws
+an error, because Turbopack runs no webpack plugin.
 _Avoid_: plugin, transformer, hook
 
 **Import bail-out**:
-The substring check that returns the module untouched before the compiler is
-called. In the
+The text check that returns the module untouched before the compiler is called:
+the text names no import source and has no `sx` prop. In the
 [carrier setup](../nextjs-plugin/CONTEXT.md) Turbopack drops most of these
 modules before, with the
 [selection pattern](../plugin-shared/CONTEXT.md), and the check stays for other
-configs. It reads the compiler options, with `stylexImports` folded into
-`rsOptions.importSources`, so the check and the compiler agree on the import
-sources. It runs after the empty-input check, tests both fields of a
-`{ from, as }` object, and is a plain `includes` rather than a parse, because it
-is paid on every file.
+configs. The carrier loader uses the same check. It reads the compiler options,
+with `stylexImports` folded into `rsOptions.importSources`, so the check and the
+compiler agree on the import sources. It runs after the empty-input check, tests both fields of a
+`{ from, as }` object, and is a search of the text rather than a parse, because
+it is paid on every file.
 _Avoid_: filter, include check, guard
 
-**Skip-warn resource**:
-A resource whose empty input is expected rather than suspicious: a path that
-ends in `empty`, `client-only` or `server-only`, with or without a JavaScript
-extension. Everything else empty gets a warning in the carrier setup. The
-PostCSS setup has no logger.
+**Module that is empty on purpose**:
+A module with no source text that is correct: its path ends in `empty`,
+`client-only` or `server-only`, with or without a JavaScript extension. In the
+carrier setup, the loader gives a warning for each other module with no source
+text. In the PostCSS setup, it gives none, so that the output of a build stays
+the same.
 _Avoid_: ignored file, excluded module
 
 **Graph transport**, **ledger transport**:
@@ -58,7 +60,8 @@ _Avoid_: module graph, dependency graph, rules variant
 **Followed import**:
 An import that the rules graph goes through. It is an import of a file of the
 application, by a relative path or an alias, or an import of a **followed
-package**: a package in `transpilePackages` or `extractionPackages`. An alias
+package**: a package in `transpilePackages` or `extractionPackages`, or one with
+the scope `@stylexjs/`, but not the runtime `@stylexjs/stylex`. An alias
 looks the same as the name of a package. The file that Turbopack finds, and a
 link in `node_modules`, show the difference. If a workspace package has a link
 and an alias with the same name, it is a package, and it must be in one of the
@@ -70,10 +73,11 @@ _Avoid_: internal import, tracked import
 
 **Graph roots**:
 The files where the rules graph starts: the route files of both routers, and the
-files of `extractionRoots`. The Next.js config lists them and gives them to the
-carrier loader as an option. A new or deleted route thus changes the options,
-and Turbopack makes the stylesheet again. A glob of `extractionRoots` that
-matches no file gives a warning.
+files of `extractionRoots`. `mdx-components` is also one, because Next.js adds it
+to each MDX file and no import of the user names it. The Next.js config lists
+the roots and gives them to the carrier loader as an option. A new or deleted
+route thus changes the options, and Turbopack makes the stylesheet again. A glob
+of `extractionRoots` that matches no file gives a warning.
 _Avoid_: entry files, gather module, manifest
 
 **Carrier loader**:
@@ -114,11 +118,14 @@ _Avoid_: build directory, output directory, cache directory
 **Missing styles**:
 The styles that a page uses and that no stylesheet of a build has. The check
 runs after the compile. It takes the modules of the compile memo that are not in
-the sheet record, and searches the scripts of each page for the keys of their
-rules. It finds these scripts through the names in the manifests of Next.js,
-because a directory of the output can have files of an older build. The memo
-alone is not enough: it can have a module that is not in the application now,
-and Turbopack can remove a style that nobody uses. If the stylesheets do not
+the sheet record, and those whose rules changed after it or are different from
+the rules of the text before. The user can edit a module between the read of
+Turbopack and the one of the carrier loader, and the memo thus keeps the rules
+of the replaced text. The check searches the scripts of each page for the keys
+of these rules. It finds these scripts through the names in the manifests of
+Next.js, because a directory of the output can have files of an older build. The
+memo alone is not enough: it can have a module that is not in the application
+now, and Turbopack can remove a style that nobody uses. If the stylesheets do not
 have the content of the sheet record, no module imports the carrier stylesheet.
 If only some pages have it, the other pages that use its rules are named. If the
 output has the stylesheet and no page seems to have it, the check gives only a
@@ -126,6 +133,12 @@ warning, because the manifests can have a new format. The same applies if it
 cannot read a manifest: a new version of Next.js must not stop a correct build.
 A module whose file is deleted is not missing, but its entry in the memo stays.
 _Avoid_: coverage, lost rules, unreachable modules
+
+**Sheet mark**:
+A file in the state directory of dev that shows that a loader made the
+stylesheet. If modules with styles are compiled and the file is absent, no module
+imports the carrier stylesheet, and the dev server gives a warning.
+_Avoid_: sheet record, flag
 
 **Import lists**:
 The imports of each module that has no rules for the stylesheet, because it has
@@ -138,29 +151,33 @@ _Avoid_: import cache, module list
 The rules of each module that is compiled in dev, in `cache/stylexswc/ledger` of
 the Next.js output directory. It has one entry for each module. The loader
 writes the entry after a compile, and the carrier loader reads all entries. An
-entry also names the **token files** that the module imports. The entry of a
-module that is deleted, or that has no StyleX now, stays on the disk, but the
-carrier loader does not use it. If the same text comes back, Turbopack can use
-its cache and run no loader, and then the entry is correct again.
+entry also names the **token files** that the module imports, and has a hash of
+the source text. The entry of a module that is deleted, or that has no StyleX
+now, stays on the disk, but the carrier loader does not use it. If a file is
+newer than its entry and has a different text, the carrier loader compiles the
+file itself. The reason is that Turbopack can have the result for that text in
+its cache, for example after a revert, and then no loader writes the entry
+again.
 _Avoid_: rule store, rule cache, manifest
 
 **Ledger id**:
-A random text and the path of the project. It is in the rule ledger and also in
-`.stylexswc/id`. A ledger with the path of a different project came with a copy
-of that project, and the start of the dev server removes it. The JavaScript
-loader of each module watches the second file. A loader that finds a ledger with
-no id gives both files a new id, and Turbopack then runs each loader again.
-Without the id, Turbopack would use its cache, no loader would write its entry,
-and the stylesheet would lose rules.
-_Avoid_: version, session id, hash
+A random text, a hash of the options and versions that make the rules, and the
+path of the project. It is in the rule ledger and also in `.stylexswc/id`. The
+start of the dev server removes a ledger with the hash of different options, or
+with the path of a different project, which came with a copy. It also removes
+entries that have no id, which remain if the process stops during a removal. The
+JavaScript loader of each module watches the second file. A loader that finds a
+ledger with no id gives both files a new id, and Turbopack then runs each loader
+again. Without the id, Turbopack would use its cache, no loader would write its
+entry, and the stylesheet would lose rules. _Avoid_: version, session id, hash
 
 **Change stamp**:
 The generated file `.stylexswc/stamp` in the root of the project, for dev. The
 loader gives it a new text when an entry of the rule ledger changes. Turbopack
 watches this file and not the ledger, so a new text makes the stylesheet again.
-An edit that changes no rule writes no stamp. The start of the dev server writes
-a new one if the ledger is newer, because the last process then stopped between
-the two writes.
+An edit that changes no rule writes no stamp, and it does not make the ledger
+newer. The start of the dev server writes a new stamp if the ledger is newer,
+because the last process then stopped between the two writes.
 _Avoid_: version file, timestamp, trigger
 
 **Token file**:

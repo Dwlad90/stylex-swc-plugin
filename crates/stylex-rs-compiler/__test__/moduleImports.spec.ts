@@ -1,9 +1,10 @@
 // `moduleImports` promises the list that `transform` gives, for less work. So each case
 // compares the two functions. Which specifiers are in the list is pinned in Rust, in
-// `src/tests/imports_tests.rs`.
+// `src/utils/tests/imports_tests.rs`.
 import { describe, expect, test } from 'vitest';
 
 import { moduleImports, transform } from '../dist/index.js';
+import type { StyleXOptions } from '../dist/index.js';
 
 const importsOfTransform = (filename: string, source: string) =>
   transform(filename, source, { unstable_moduleResolution: { type: 'commonJS' } }).imports;
@@ -37,7 +38,14 @@ const SHAPES: Array<[name: string, source: string, expected: string[]]> = [
   ['an inline type', "import { type A, b } from './a'; b();", ['./a']],
   ['duplicates', "import './b'; import './a'; export * from './b'; import('./a');", ['./b', './a']],
   ['unicode', "import './ñ/日本/🎨'; import './\\u0061';", ['./ñ/日本/🎨', './a']],
-  ['a `require` call', "const a = require('./a'); import('./b');", ['./b']],
+  [
+    'decorators',
+    "import { A } from './a'; @A(() => import('./b')) export class B { @A c; d(@A e) {} }",
+    ['./a', './b'],
+  ],
+  ['a `require` call', "const a = require('./a'); import('./b');", ['./a', './b']],
+  ['a local `require`', "use(function (require) { require('./a'); });", []],
+  ['a condition', "import(dark ? './dark' : './light');", ['./dark', './light']],
   ['Windows line ends and a shebang', "#!/usr/bin/env node\r\nimport './a';\r\n", ['./a']],
 ];
 
@@ -103,5 +111,23 @@ describe('moduleImports', () => {
 
     expect(message).toContain(`Failed to parse file \`${filename}\``);
     expect(message).toBe(errorOf(() => importsOfTransform(filename, source)));
+  });
+
+  test('gives the list of `transform` after the SWC plugins', () => {
+    const swcPlugins: StyleXOptions['swcPlugins'] = [
+      [require.resolve('@swc/plugin-remove-console'), {}],
+    ];
+    const source = "import { a } from './a'; import { b } from './b'; console.log(a); b();";
+
+    // The plugin removes the only use of `a`, so TypeScript removes the import.
+    expect(moduleImports('page.ts', source, { swcPlugins })).toStrictEqual(['./b']);
+    expect(transform('page.ts', source, { swcPlugins }).imports).toStrictEqual(['./b']);
+    expect(moduleImports('page.ts', source, { swcPlugins: [] })).toStrictEqual(['./a', './b']);
+  });
+
+  test('gives the error of a SWC plugin that is absent', () => {
+    expect(() =>
+      moduleImports('page.ts', "import './a';", { swcPlugins: [['no-such', {}]] })
+    ).toThrow(/no-such/);
   });
 });

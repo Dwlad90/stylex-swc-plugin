@@ -76,6 +76,23 @@ const ROUTERS: Record<string, ProjectFiles> = {
   'Pages Router': PAGES_ROUTER,
 };
 
+const TOKEN_FILE = 'modules/pad.stylex.js';
+
+const tokenFile = (padding: number): string =>
+  `import * as stylex from '@stylexjs/stylex';\nexport const pad = stylex.defineVars({ left: '${padding}px' });`;
+
+/** A component whose padding comes from the token file. */
+const TOKEN_USER = [
+  "import * as stylex from '@stylexjs/stylex';",
+  "import { pad } from './pad.stylex';",
+  'const styles = stylex.create({ root: { paddingLeft: pad.left } });',
+  'export default function C() { return <p id="text" {...stylex.props(styles.root)} />; }',
+].join('\n');
+
+/** A component with a link to the other route. */
+const LINK =
+  'import Link from \'next/link\';\nexport default function C() { return <Link id="link" href="/other">other</Link>; }';
+
 const BASE_PATH = '/docs';
 
 interface FirstLoad {
@@ -150,6 +167,87 @@ describe.each([chromium, firefox, webkit])('next dev in a browser', browserType 
 
         expect(await page.text('counter')).toBe('1');
         expect(page.loads()).toBe(loads);
+      });
+    }
+  );
+
+  // The update of the stylesheet is the same as above, so one browser is sufficient.
+  test.runIf(browserType === chromium)(
+    'shows an edit of a style and of the transformCss module',
+    { timeout: BUILD_TEST_TIMEOUT },
+    async ({ expect, onTestFinished }) => {
+      const times = (factor: number): string =>
+        `export default css => css.replace(/padding-left:(\\d+)px/g, (_, size) => \`padding-left:\${size * ${factor}}px\`);`;
+      const project = {
+        ...ROUTERS['App Router'],
+        'transform.mjs': times(2),
+        'settings.json': JSON.stringify({ transformCss: 'transform.mjs' } satisfies Settings),
+      };
+
+      await developProject('carrier', project, async ({ address, projectDir }) => {
+        const page = await openDevPage(browser, address, onTestFinished);
+
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '22px', text: '24px' });
+
+        const loads = page.loads();
+
+        await page.click('counter');
+        await expect.poll(() => page.text('counter'), UPDATE).toBe('1');
+
+        writeFiles(projectDir, { 'modules/counter.js': counter(21) });
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '42px', text: '24px' });
+
+        writeFiles(projectDir, { 'transform.mjs': times(3) });
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '63px', text: '36px' });
+
+        expect(await page.text('counter')).toBe('1');
+        expect(page.loads()).toBe(loads);
+      });
+    }
+  );
+
+  test.concurrent.for(Object.entries(ROUTERS))(
+    `shows an edit of a token file and keeps the state in the %s (${browserType.name()})`,
+    { timeout: BUILD_TEST_TIMEOUT },
+    async ([, files], { expect, onTestFinished }) => {
+      const project = { ...files, 'modules/text.js': TOKEN_USER, [TOKEN_FILE]: tokenFile(14) };
+
+      await developProject('carrier', project, async ({ address, projectDir }) => {
+        const page = await openDevPage(browser, address, onTestFinished);
+
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '11px', text: '14px' });
+
+        const loads = page.loads();
+
+        await page.click('counter');
+        await expect.poll(() => page.text('counter'), UPDATE).toBe('1');
+
+        writeFiles(projectDir, { [TOKEN_FILE]: tokenFile(24) });
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '11px', text: '24px' });
+        expect(await page.text('counter')).toBe('1');
+        expect(page.loads()).toBe(loads);
+
+        // The message of an error must go away after the correction.
+        writeFiles(projectDir, { [TOKEN_FILE]: `${tokenFile(34)} (` });
+        await expect.poll(page.hasError, UPDATE).toBe(true);
+        writeFiles(projectDir, { [TOKEN_FILE]: tokenFile(34) });
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '11px', text: '34px' });
+        await expect.poll(page.hasError, UPDATE).toBe(false);
+      });
+    }
+  );
+
+  test.concurrent.for(Object.entries(ROUTERS))(
+    `shows the styles of a route that a link opens for the first time in the %s (${browserType.name()})`,
+    { timeout: BUILD_TEST_TIMEOUT },
+    async ([, files], { expect, onTestFinished }) => {
+      await developProject('carrier', { ...files, 'modules/text.js': LINK }, async server => {
+        const page = await openDevPage(browser, server.address, onTestFinished);
+
+        await expect.poll(page.paddings, UPDATE).toEqual({ counter: '11px', link: '0px' });
+
+        await page.click('link');
+        await expect.poll(page.paddings, UPDATE).toEqual({ other: '13px' });
       });
     }
   );

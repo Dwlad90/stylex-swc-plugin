@@ -9,9 +9,9 @@ import path from 'node:path';
 import type { StyleXRule } from '@stylexswc/rs-compiler';
 
 import { memoDirectory } from './compile-memo';
-import { readIfPresent } from './file-state';
+import { fileStateOf, readIfPresent } from './file-state';
 import { writeFileAtomic } from './generated-files';
-import { isListOfNames } from './utils';
+import { isListOfTexts, isObject } from './utils';
 
 export interface SheetRecord {
   /** The absolute path of each module in the rules graph. */
@@ -23,16 +23,16 @@ export interface SheetRecord {
   readonly keys: readonly string[];
 }
 
+export interface SavedSheetRecord extends SheetRecord {
+  /** When the record was written, as `mtimeMs`. */
+  readonly savedAt: number;
+}
+
 const sheetRecordOf = (stateDir: string): string =>
   path.join(memoDirectory(stateDir), 'sheet.json');
 
 const isSheetRecord = (value: unknown): value is SheetRecord =>
-  typeof value === 'object' &&
-  value !== null &&
-  'files' in value &&
-  isListOfNames(value.files) &&
-  'keys' in value &&
-  isListOfNames(value.keys);
+  isObject(value) && isListOfTexts(value.files) && isListOfTexts(value.keys);
 
 /**
  * The keys that the text of the rules has. A constant has no text, and its key can be a usual
@@ -57,11 +57,15 @@ export function saveSheetRecord(
 }
 
 /** Gives `undefined` if no loader made the stylesheet, or if the record is damaged. */
-export function readSheetRecord(stateDir: string): SheetRecord | undefined {
-  try {
-    const record: unknown = JSON.parse(readIfPresent(sheetRecordOf(stateDir)) ?? '');
+export function readSheetRecord(stateDir: string): SavedSheetRecord | undefined {
+  const file = sheetRecordOf(stateDir);
 
-    return isSheetRecord(record) ? record : undefined;
+  try {
+    const record: unknown = JSON.parse(readIfPresent(file) ?? '');
+
+    return isSheetRecord(record)
+      ? { ...record, savedAt: fileStateOf(file)?.changeTime ?? 0 }
+      : undefined;
   } catch {
     return undefined;
   }

@@ -5,5 +5,7 @@ export default defineConfig({
     environment: 'node',
     exclude: ['**/node_modules/**', '**/dist/**'],
     globals: true,
+    // The project tests run real builds and watch builds, which are slow on a busy system.
+    testTimeout: 60_000,
   },
 });

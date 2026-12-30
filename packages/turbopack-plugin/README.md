@@ -39,11 +39,13 @@ npm install @stylexjs/stylex
 There are two ways to make the stylesheet:
 
 - **The carrier setup.** The loaders of this package write the CSS into a
-  carrier stylesheet, and compile each module one time. Only
+  carrier stylesheet, `@stylexswc/nextjs-plugin/stylex.css`, and compile each
+  module one time. Only
   [`@stylexswc/nextjs-plugin`](https://www.npmjs.com/package/@stylexswc/nextjs-plugin)
   can configure it, with `cssExtraction: 'carrier'`. Its options are
-  `carrierCss`, `extractionPackages`, `extractionRoots`, `missingStyles`,
-  `cleanBeforeBuild` and `useCSSLayers`. The [README of that
+  `carrierCss`, `transformCss`, `extractionPackages`,
+  `extractionRoots`, `missingStyles`, `cleanBeforeBuild`,
+  `swcPluginsKeepImports` and `useCSSLayers`. The [README of that
   package](https://github.com/Dwlad90/stylex-swc-plugin/tree/develop/packages/nextjs-plugin#carrier-setup)
   describes them, their defaults, the migration and the limits. The entry points
   `carrier-loader`, `carrier-setup` and `pages-app-loader` of this package are
@@ -74,7 +76,12 @@ module.exports = {
 };
 ```
 
-Modify your `next.config.ts` to configure the loader for Turbopack:
+Then add the loader to your `next.config.ts`. The rule must have each extension
+that your StyleX files use. A token file such as `tokens.stylex.ts` is one of
+them. `rsOptions` must be the same as in `postcss.config.js`, because the two
+must give the same class names.
+
+<!-- stylex:include-extensions -->
 
 ```ts
 import type { NextConfig } from 'next';
@@ -82,13 +89,13 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   turbopack: {
     rules: {
-      '*.tsx': {
+      '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}': {
         loaders: [
           {
             loader: '@stylexswc/turbopack-plugin/loader',
             options: {
               rsOptions: {
-                dev: process.env.NODE_ENV !== 'production',
+                dev: process.env.NODE_ENV === 'development',
                 // ... other StyleX options
               },
             },
@@ -150,13 +157,13 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   turbopack: {
     rules: {
-      '*.tsx': {
+      '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}': {
         loaders: [
           {
             loader: '@stylexswc/turbopack-plugin/loader',
             options: {
               rsOptions: {
-                dev: process.env.NODE_ENV !== 'production',
+                dev: process.env.NODE_ENV === 'development',
                 include: ['app/**/*.{ts,tsx}', 'components/**/*.{ts,tsx}'],
                 exclude: ['**/*.test.*', '**/*.stories.*', '**/__tests__/**'],
               },

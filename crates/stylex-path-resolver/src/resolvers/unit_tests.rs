@@ -1,17 +1,18 @@
 //! Unit tests for path resolver internal helpers: `file_not_found_error`
-//! and `possible_aliased_paths`.
+//! and `alias_targets`.
 
 use std::{
+  cell::Cell,
   fs,
-  path::PathBuf,
+  path::{Path, PathBuf},
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use rustc_hash::FxHashMap;
+use path_clean::PathClean;
+use stylex_utils::collections::Aliases;
 
-use crate::{
-  package_json::PackageJsonExtended,
-  resolvers::{Aliases, file_not_found_error, possible_aliased_paths, resolve_file_path},
+use crate::resolvers::{
+  alias_targets, file_not_found_error, file_on_disk, resolve_file_path, without_verbatim_prefix,
 };
 
 fn fixture_root(name: &str) -> PathBuf {
@@ -39,63 +40,58 @@ fn file_not_found_error_creates_not_found() {
   assert!(err.to_string().contains("./foo/bar"));
 }
 
-/// With empty aliases map, possible_aliased_paths should return only the
-/// original path.
-#[test]
-fn possible_aliased_paths_empty_aliases() {
-  let aliases = Aliases::default();
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
+/// The targets of `import_path` with one alias.
+fn targets_with(alias: &str, target: &str, import_path: &str) -> Vec<String> {
+  alias_targets(
+    import_path,
+    &Aliases::from_iter([(alias.to_string(), vec![target.to_string()])]),
+  )
 }
 
-/// Exact alias match should add the aliased path after the original.
 #[test]
-fn possible_aliased_paths_exact_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@pkg/foo".to_string(), vec!["/abs/path/foo".to_string()]);
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths.len(), 2);
-  assert_eq!(paths[0], PathBuf::from("@pkg/foo"));
-  assert_eq!(paths[1], PathBuf::from("/abs/path/foo"));
+fn an_import_has_no_targets_without_aliases() {
+  assert!(alias_targets("@pkg/foo", &Aliases::default()).is_empty());
 }
 
-/// Wildcard alias should expand the matched portion.
 #[test]
-fn possible_aliased_paths_wildcard_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@src/*".to_string(), vec!["./src/*".to_string()]);
-  let paths = possible_aliased_paths("@src/components/Button", &aliases);
-  assert_eq!(paths.len(), 2);
-  assert_eq!(paths[0], PathBuf::from("@src/components/Button"));
-  assert_eq!(paths[1], PathBuf::from("./src/components/Button"));
+fn an_alias_gives_its_target_to_each_import_that_agrees_with_it() {
+  for (alias, target, import_path, expected) in [
+    ("@pkg/foo", "/abs/path/foo", "@pkg/foo", "/abs/path/foo"),
+    ("@/*", "/src/*", "@/button.js", "/src/button.js"),
+    ("@/*", "../../ui/*", "@/a/b.stylex", "../../ui/a/b.stylex"),
+    // The text before the star and the text after it can use the same characters.
+    ("@/*/t.ts", "/x/*y", "@/t.ts", "/x/y"),
+    ("@/*/t.ts", "/x/*y", "@//t.ts", "/x/y"),
+    ("@/*/t.ts", "/x/*y", "@/a/t.ts", "/x/ay"),
+    ("@/*/t.ts", "/x/*y", "@/é/t.ts", "/x/éy"),
+    // Only the text between the first two stars must agree with the end of the import.
+    ("@/**", "/x/*", "@/t.stylex", "/x/t.stylex"),
+    ("@/*.stylex*no", "/x/*/*", "@/t.stylex", "/x/t/t"),
+    ("***", "/x/*", "@/t.stylex", "/x/@/t.stylex"),
+    ("*", "/x/*", "", "/x/"),
+  ] {
+    assert_eq!(
+      targets_with(alias, target, import_path),
+      [expected],
+      "{alias}"
+    );
+  }
 }
 
-/// The text before the `*` and the text after it must not use the same character.
 #[test]
-fn possible_aliased_paths_overlapping_wildcard() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@/*/t.ts".to_string(), vec!["/x/*".to_string()]);
-  let paths = possible_aliased_paths("@/t.ts", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@/t.ts")]);
-}
-
-/// Non-matching wildcard alias should return only the original path.
-#[test]
-fn possible_aliased_paths_no_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@other/*".to_string(), vec!["./other/*".to_string()]);
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
-}
-
-/// Non-matching exact alias (no wildcard) should return only the original path.
-/// Exercises the false branch of `else if alias == import_path_str`.
-#[test]
-fn possible_aliased_paths_exact_alias_no_match() {
-  let mut aliases = Aliases::default();
-  aliases.insert("@other/bar".to_string(), vec!["/abs/other".to_string()]);
-  let paths = possible_aliased_paths("@pkg/foo", &aliases);
-  assert_eq!(paths, vec![PathBuf::from("@pkg/foo")]);
+fn an_alias_gives_nothing_to_another_import() {
+  for (alias, import_path) in [
+    ("@other/*", "@pkg/foo"),
+    ("@other/bar", "@pkg/foo"),
+    ("@pkg", "@pkg/foo"),
+    ("@/*.js", "@/foo.ts"),
+    ("", "@pkg/foo"),
+  ] {
+    assert!(
+      targets_with(alias, "/x/*", import_path).is_empty(),
+      "{alias}"
+    );
+  }
 }
 
 /// Relative imports without extension should try known JS/TS extensions.
@@ -104,7 +100,6 @@ fn resolve_file_path_resolves_relative_import_without_extension() {
   let root = fixture_root("application-pnpm");
   let source_file = root.join("src/pages/home.js");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let resolved = resolve_file_path(
@@ -113,7 +108,6 @@ fn resolve_file_path_resolves_relative_import_without_extension() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -126,7 +120,6 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
   let root = fixture_root("application-pnpm");
   let source_file = root.join("src/pages/home.js");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let err = resolve_file_path(
@@ -135,7 +128,6 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -147,8 +139,6 @@ fn resolve_file_path_returns_not_found_for_missing_relative_import() {
 #[test]
 fn resolve_file_path_rejects_source_path_without_parent() {
   let root = fixture_root("application-pnpm");
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-
   let alias = ("stylex-*".to_string(), vec!["./no-such-file-*".to_string()]);
 
   for aliases in [Aliases::default(), Aliases::from_iter([alias])] {
@@ -158,7 +148,6 @@ fn resolve_file_path_rejects_source_path_without_parent() {
       root.to_str().unwrap(),
       &aliases,
       None,
-      &mut package_json_seen,
     )
     .unwrap_err();
 
@@ -176,7 +165,6 @@ fn resolve_file_path_falls_back_to_root_resolver() {
 
   fs::write(&source_file, "export {};").unwrap();
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let resolved = resolve_file_path(
@@ -185,7 +173,6 @@ fn resolve_file_path_falls_back_to_root_resolver() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -204,7 +191,6 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
   let root = fixture_root("application-pnpm");
   let source_file = root.join("src/pages/home.js");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let aliases = Aliases::default();
 
   let err = resolve_file_path(
@@ -213,7 +199,6 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -233,7 +218,6 @@ fn resolve_file_path_returns_not_found_for_unknown_package() {
 fn resolve_file_path_resolves_root_placeholder_alias() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -243,7 +227,6 @@ fn resolve_file_path_resolves_root_placeholder_alias() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -256,7 +239,6 @@ fn resolve_file_path_resolves_root_placeholder_alias() {
 fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["\\ROOT\\src\\*".to_string()]);
 
@@ -266,7 +248,6 @@ fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap();
 
@@ -279,7 +260,6 @@ fn resolve_file_path_resolves_backslash_root_placeholder_alias() {
 fn resolve_file_path_resolves_relative_alias_via_module_resolver() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["../*".to_string()]);
 
@@ -289,26 +269,10 @@ fn resolve_file_path_resolves_relative_alias_via_module_resolver() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap();
 
   assert_eq!(resolved, root.join("src/colors.stylex.js"));
-}
-
-/// Module-resolution aliases must ignore paths that cannot be represented as
-/// UTF-8 import specifiers.
-#[cfg(unix)]
-#[test]
-fn try_resolve_as_module_returns_none_for_non_utf8_path() {
-  use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
-
-  let invalid = Path::new(OsStr::from_bytes(b"\xff"));
-
-  assert!(
-    super::try_resolve_as_module(&super::RESOLVER, invalid, &fixture_root("application-pnpm"))
-      .is_none()
-  );
 }
 
 /// No-op `log` sink whose only purpose is to let `debug!` calls fire so their
@@ -344,7 +308,7 @@ fn enable_debug_logging() -> log::LevelFilter {
 }
 
 /// Same successful `/ROOT/` rewrite as above, but with debug logging enabled so
-/// the `debug!("rewrote /ROOT/ aliased path …")` in `try_resolve_aliased_path`
+/// the `debug!("rewrote /ROOT/ aliased path …")` in `resolve_absolute_target`
 /// actually formats its arguments. `debug!` is lazy — its argument expressions
 /// only run when the active level admits `Debug` — so this is the path that
 /// exercises the rewritten-path log line.
@@ -355,7 +319,6 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
 
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -365,12 +328,34 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap();
 
   assert_eq!(resolved, root.join("src/colors.stylex.js"));
   log::set_max_level(previous_level);
+}
+
+/// The debug message of the module resolver reads the answer, and must not change it.
+#[test]
+#[serial_test::serial]
+fn resolve_file_path_of_a_package_logs_at_debug() {
+  let previous_level = enable_debug_logging();
+  let root = fixture_root("application-pnpm");
+
+  let resolved = resolve_file_path(
+    "stylex-lib-dist-main",
+    root.join("src/pages/home.js").to_str().unwrap(),
+    root.to_str().unwrap(),
+    &Aliases::default(),
+    None,
+  );
+
+  log::set_max_level(previous_level);
+
+  assert_eq!(
+    resolved.unwrap(),
+    root.join("node_modules/stylex-lib-dist-main/dist/index.jsx")
+  );
 }
 
 /// When an alias expands to a `/ROOT/` placeholder but no `root_dir` is
@@ -381,7 +366,6 @@ fn resolve_file_path_root_placeholder_rewrite_logs_at_debug() {
 fn resolve_file_path_root_placeholder_without_root_dir_is_not_found() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -391,7 +375,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_is_not_found() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -410,7 +393,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
 
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -420,7 +402,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
     root.to_str().unwrap(),
     &aliases,
     None,
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -437,7 +418,6 @@ fn resolve_file_path_root_placeholder_without_root_dir_says_why_at_debug() {
 fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
   let root = fixture_root("application-pnpm");
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
   let mut aliases = Aliases::default();
   aliases.insert("@consts/*".to_string(), vec!["/ROOT/src/*".to_string()]);
 
@@ -447,7 +427,6 @@ fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
     root.to_str().unwrap(),
     &aliases,
     root.to_str(),
-    &mut package_json_seen,
   )
   .unwrap_err();
 
@@ -455,22 +434,128 @@ fn resolve_file_path_root_placeholder_missing_target_is_not_found() {
   assert!(err.to_string().contains("@consts/does-not-exist.stylex"));
 }
 
-/// `resolve_path` must fall back to the original `processing_file` (rather
-/// than the stripped path) when `processing_file` is **outside** of
-/// `root_dir.parent().parent()` and `strip_prefix` therefore returns `Err`.
-/// This exercises the `unwrap_or_else(|| processing_file.to_path_buf())`
-/// closure in `resolve_path`; without this test the closure body is never
-/// executed (the existing should_panic tests all live inside `root_dir`,
-/// so they hit `.map(Path::to_path_buf)` instead).
+/// Windows adds a prefix to each real path, and no other path of a project has it.
 #[test]
-#[should_panic(expected = "Resolve path must be a file, but got: /tmp/")]
-fn resolve_path_panics_when_strip_prefix_fails() {
-  // root_dir.parent().parent() == "/foo", which is *not* a prefix of
-  // `/tmp/...`, so `strip_prefix` returns `Err` and the unwrap_or_else
-  // fallback fires.
-  let root_dir = std::path::Path::new("/foo/bar/baz");
-  let processing_file = std::path::Path::new("/tmp/not-a-supported.extension");
+fn without_verbatim_prefix_gives_the_usual_path() {
+  for (path, expected) in [
+    (r"\\?\C:\app\t.stylex.js", r"C:\app\t.stylex.js"),
+    (
+      r"\\?\UNC\server\share\t.stylex.js",
+      r"\\server\share\t.stylex.js",
+    ),
+    (r"C:\app\t.stylex.js", r"C:\app\t.stylex.js"),
+    ("/app/t.stylex.js", "/app/t.stylex.js"),
+    ("", ""),
+  ] {
+    assert_eq!(
+      super::without_verbatim_prefix(PathBuf::from(path)),
+      PathBuf::from(expected)
+    );
+  }
+}
 
-  let mut package_json_seen = FxHashMap::<String, PackageJsonExtended>::default();
-  let _ = crate::resolvers::resolve_path(processing_file, root_dir, &mut package_json_seen);
+/// A development server is one long process, and the resolvers keep what they read. A file that
+/// got another extension must thus not have its old path.
+#[test]
+fn resolve_file_path_follows_a_file_that_gets_another_extension() {
+  let dir = temp_dir("renamed ü 😀");
+  let source_file = dir.join("pages/home.js");
+  let package = dir.join("node_modules/tokens");
+
+  fs::create_dir_all(dir.join("pages")).unwrap();
+  fs::create_dir_all(&package).unwrap();
+  // macOS keeps its temporary directory behind a symbolic link.
+  let real_dir = fs::canonicalize(&dir).unwrap();
+
+  let relative_alias = Aliases::from_iter([("@/*".to_string(), vec!["../*".to_string()])]);
+
+  for (import_path, directory, aliases) in [
+    ("@/colors.stylex", ".", &relative_alias),
+    (
+      "tokens/colors.stylex",
+      "node_modules/tokens",
+      &Aliases::default(),
+    ),
+  ] {
+    let file_with = |extension: &str| {
+      real_dir
+        .join(directory)
+        .join(format!("colors.stylex.{extension}"))
+        .clean()
+    };
+    let resolve = || {
+      resolve_file_path(
+        import_path,
+        source_file.to_str().unwrap(),
+        dir.to_str().unwrap(),
+        aliases,
+        None,
+      )
+      .map(|file| without_verbatim_prefix(fs::canonicalize(&file).unwrap_or(file)))
+      .ok()
+    };
+
+    fs::write(file_with("ts"), "").unwrap();
+
+    // The second round goes back to files that the resolvers know as absent.
+    for (old, new) in [
+      ("ts", "tsx"),
+      ("tsx", "js"),
+      ("js", "ts"),
+      ("ts", "jsx"),
+      ("jsx", "ts"),
+    ] {
+      assert_eq!(resolve(), Some(without_verbatim_prefix(file_with(old))));
+      fs::rename(file_with(old), file_with(new)).unwrap();
+      assert_eq!(
+        resolve(),
+        Some(without_verbatim_prefix(file_with(new))),
+        "{import_path}: {old} to {new}"
+      );
+    }
+
+    fs::remove_file(file_with("ts")).unwrap();
+    assert_eq!(resolve(), None);
+  }
+
+  fs::remove_dir_all(dir).unwrap();
+}
+
+/// Yarn PnP keeps a package in an archive, which the file system does not open. Its virtual
+/// folders are not on the disk, but a file in one can move.
+#[test]
+fn file_on_disk_searches_again_only_for_a_file_that_can_move() {
+  let archive = "/app/.yarn/cache/ui-npm-1.0.0.zip/node_modules/ui/t.stylex.js";
+  let virtual_archive = "/app/.yarn/__virtual__/ui-1a/0/cache/ui.zip/node_modules/ui/t.stylex.js";
+  let virtual_folder = "/app/.yarn/__virtual__/ui-1a/1/packages/ui/t.stylex.js";
+  let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+  let real = without_verbatim_prefix(fs::canonicalize(manifest).unwrap());
+
+  for (path, second_result, expected, searches) in [
+    (archive, None, Some(archive), 0),
+    (virtual_archive, None, Some(virtual_archive), 0),
+    (real.to_str().unwrap(), None, real.to_str(), 0),
+    (
+      virtual_folder,
+      Some(virtual_folder),
+      Some(virtual_folder),
+      1,
+    ),
+    ("/app/moved/t.stylex.js", real.to_str(), real.to_str(), 1),
+    ("/app/deleted/t.zip.js", None, None, 1),
+    ("", None, None, 1),
+  ] {
+    let count = Cell::new(0);
+    let search = || {
+      count.set(count.get() + 1);
+      second_result.map(PathBuf::from)
+    };
+
+    assert_eq!(
+      file_on_disk(PathBuf::from(path), &search),
+      expected.map(PathBuf::from),
+      "{path}"
+    );
+    assert_eq!(count.get(), searches, "{path}");
+  }
 }

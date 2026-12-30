@@ -117,6 +117,32 @@ describe('a build with a module that the rules graph does not reach', () => {
     },
     2 * BUILD_TEST_TIMEOUT
   );
+
+  // A limit in the README. The build cannot know which directory an alias names.
+  test(
+    'fails if an alias goes to a directory with a different file for the server',
+    async () => {
+      const files = {
+        ...BASE,
+        'jsconfig.json': '{ "compilerOptions": { "paths": { "~/*": ["./modules/*"] } } }',
+        'app/page.js':
+          "import Button from '~/button';\nexport default function P() { return <Button />; }",
+        'modules/button/package.json': '{ "main": "../node.js", "browser": "../browser.js" }',
+        'modules/node.js': styled(2),
+        'modules/browser.js': styled(3),
+      };
+
+      await buildProject('carrier', files, async first => {
+        expectMissing(first, ['modules/node.js']);
+
+        const corrected = await change(first, settings({ extractionRoots: ['modules/node.js'] }));
+
+        assertBuilt(corrected);
+        expect(marksIn(emittedCss(corrected))).toEqual([2, 3]);
+      });
+    },
+    2 * BUILD_TEST_TIMEOUT
+  );
 });
 
 describe('a build in which no module imports the carrier stylesheet', () => {
@@ -128,7 +154,7 @@ describe('a build in which no module imports the carrier stylesheet', () => {
       await buildProject('carrier', files, async cold => {
         for (const result of [cold, await cold.rebuild()]) {
           expect(result.output).toContain(NO_SHEET);
-          expect(result.output).toContain('@stylexswc/turbopack-plugin/stylex.css');
+          expect(result.output).toContain('@stylexswc/nextjs-plugin/stylex.css');
           expect(result.succeeded).toBe(false);
         }
 

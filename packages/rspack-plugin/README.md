@@ -100,14 +100,21 @@ as the output is correct, carrier or not.
 ## Loader behavior
 
 Rspack computes loader lists natively, so the plugin registers a static module
-rule with its StyleX loader. Two user-visible consequences:
+rule with its StyleX loader. User-visible consequences:
 
 - `loaderOrder` maps to `Rule.enforce`: `'first'` (default) runs the StyleX
   transform before normal loaders (`enforce: 'pre'`), `'last'` runs it after
-  (`enforce: 'post'`).
-- `node_modules` is excluded by default. Rspack invokes JS loaders across a
-  native boundary, so touching every module just to bail out is not free.
-  Packages that ship untransformed StyleX source must be allowlisted via the
+  (`enforce: 'post'`), and also after your own `post` loaders.
+- An import with an inline request that stops all rules, such as
+  `import '!!./button'`, does not go through the StyleX transform. The webpack
+  plugin does compile such an import.
+- A child compiler, which some plugins start for a separate file, does not add its
+  styles to the stylesheet. The webpack plugin does not compile StyleX there at
+  all.
+- Rspack 2.3 and later gives the loader only the modules that can use StyleX. An
+  older version gives it each source module, and the loader skips the others.
+- `node_modules` is excluded by default, because a call of a JavaScript loader is
+  not free in Rspack. Packages that ship untransformed StyleX source must be allowlisted via the
   `stylexPackages` option (path fragments, default `['@stylexjs/']`):
 
 ```js
@@ -178,6 +185,15 @@ new StylexPlugin({
   },
 });
 ```
+
+In a watch build, the plugin calls this function again only if the StyleX CSS
+changed.
+
+With `[chunkhash]` in the file name, a change of the source of this function gives
+the stylesheet a new name. A change of a value that the function reads from
+outside, such as a different version of a PostCSS plugin, does not. Use
+`[contenthash]` with `optimization.realContentHash`, which is on in production,
+to get a new name for each change of the CSS.
 
 ### `extractCSS`
 
@@ -264,6 +280,15 @@ is both faster and more predictable in Rspack.
 
 Yes, through `@stylexswc/nextjs-plugin/rspack`, which composes this plugin with
 the `next-rspack` adapter for you.
+
+### Can I use the disk cache of the bundler?
+
+Yes, with `cache: { type: 'persistent' }`. After a change of the plugin options, or
+of the version of the plugin or the compiler, the bundler compiles the modules
+again. A function in the options is compared by its source text. If the result of
+such a function depends on a value from outside, for example an environment
+variable, add that value to `cache.version`. Also change `cache.version` if you
+build a `.wasm` file of `swcPlugins` again at the same path.
 
 ### Is this an official StyleX package?
 

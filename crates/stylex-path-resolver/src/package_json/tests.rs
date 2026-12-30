@@ -6,10 +6,7 @@ use std::{
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{
-  find_closest_node_modules, find_closest_package_json, find_closest_package_json_folder,
-  recursive_find_node_modules,
-};
+use super::{find_closest_node_modules, find_closest_package_json, recursive_find_node_modules};
 
 fn temp_dir(prefix: &str) -> PathBuf {
   let nanos = SystemTime::now()
@@ -25,9 +22,9 @@ fn cleanup(path: &Path) {
   let _ = fs::remove_dir_all(path);
 }
 
-/// package.json lookup should resolve both file path and parent folder.
+/// The search for a package.json also looks in the folders above.
 #[test]
-fn finds_closest_package_json_and_folder() {
+fn finds_closest_package_json() {
   let root = temp_dir("package-json-lookup");
   let nested = root.join("apps/web/src");
   let package_json = root.join("package.json");
@@ -36,10 +33,6 @@ fn finds_closest_package_json_and_folder() {
   fs::write(&package_json, "{}").unwrap();
 
   assert_eq!(find_closest_package_json(&nested), Some(package_json));
-  assert_eq!(
-    find_closest_package_json_folder(&nested),
-    Some(root.clone())
-  );
 
   cleanup(&root);
 }

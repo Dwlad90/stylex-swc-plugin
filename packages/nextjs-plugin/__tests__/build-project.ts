@@ -12,6 +12,8 @@ const FIXTURES = path.join(__dirname, '__fixtures__');
 /** The `turbopack.root` of the fixtures. The standalone output has the paths from here. */
 const WORKSPACE = path.join(__dirname, '../../..');
 
+const PACKAGE = path.join(__dirname, '..');
+
 const NEXT_CLI = require.resolve('next/dist/bin/next');
 
 /** Longer than the time limit of the build, so that no build stays behind. */
@@ -25,8 +27,11 @@ export interface Link {
 /** The text or the link of each file of a project, by path with `/` separators. */
 export type ProjectFiles = Record<string, string | Link>;
 
-/** The bundler that `next build` uses. */
-export type Bundler = 'turbopack' | 'webpack';
+/**
+ * The bundler flag of the command. With `no-flag`, Next.js uses Turbopack, or Rspack if the
+ * config selects it.
+ */
+export type Bundler = 'turbopack' | 'webpack' | 'no-flag';
 
 /** More environment variables of a build. */
 export type BuildEnvironment = Record<string, string>;
@@ -45,12 +50,16 @@ export interface BuildOptions {
   environment?: BuildEnvironment;
   /** The default is `turbopack`. */
   bundler?: Bundler;
+  /** The Next.js command that runs. The default is `build`. */
+  command?: 'build' | 'typegen';
 }
 
 export interface DevServer {
   /** The path of the project. It exists only during `inspect`. */
   projectDir: string;
   address: string;
+  /** Gives the text that the server wrote to stderr so far. */
+  warningsOf: () => string;
 }
 
 /** Writes the files into a project. A text file replaces the file that exists. */
@@ -68,6 +77,18 @@ export function writeFiles(projectDir: string, files: ProjectFiles): void {
   }
 }
 
+/**
+ * Puts this package into the `node_modules` of a project, as an installation does. The other
+ * packages are in the `node_modules` of this package, which Next.js also searches.
+ */
+function linkThisPackage(projectDir: string): void {
+  const link = path.join(projectDir, 'node_modules', '@stylexswc', 'nextjs-plugin');
+
+  mkdirSync(path.dirname(link), { recursive: true });
+  // Windows permits a junction without more rights.
+  symlinkSync(PACKAGE, link, 'junction');
+}
+
 /** Makes a new project from a fixture and more files, and always deletes it. */
 async function withProject<T>(
   fixture: string,
@@ -79,7 +100,7 @@ async function withProject<T>(
 
   try {
     cpSync(path.join(FIXTURES, fixture), projectDir, { recursive: true });
-
+    linkThisPackage(projectDir);
     writeFiles(projectDir, files);
 
     return await use(projectDir);
@@ -120,15 +141,15 @@ export function assertBuilt({ succeeded, output }: BuildResult): void {
   }
 }
 
-/** Runs `next build` one time in a project that exists. */
+/** Runs the command one time in a project that exists. */
 async function runBuild(
   cwd: string,
-  { environment, bundler = 'turbopack' }: BuildOptions
+  { environment, bundler = 'turbopack', command = 'build' }: BuildOptions
 ): Promise<Pick<BuildResult, 'output' | 'succeeded'>> {
   try {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
-      [NEXT_CLI, 'build', `--${bundler}`],
+      [NEXT_CLI, command, ...flagOf(bundler)],
       {
         cwd,
         timeout: BUILD_TEST_TIMEOUT - 10_000,
@@ -150,18 +171,28 @@ async function runBuild(
   }
 }
 
+/** Rspack has no flag, and neither has the default of Next.js. */
+const flagOf = (bundler: Bundler): string[] => (bundler === 'no-flag' ? [] : [`--${bundler}`]);
+
 /** Runs a server in a directory, and gives the address that it prints to `inspect`. */
 async function withServer<T>(
   cwd: string,
   command: readonly string[],
   environment: BuildEnvironment,
-  inspect: (address: string) => Promise<T>
+  inspect: (address: string, warningsOf: () => string) => Promise<T>
 ): Promise<T> {
   const server = spawn(process.execPath, command, {
     cwd,
     env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', NO_COLOR: '1', ...environment },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let warnings = '';
+
+  server.stderr.on('data', (text: Buffer) => {
+    warnings += text.toString();
+    process.stderr.write(text);
+  });
+
   const lines = createInterface({ input: server.stdout });
 
   try {
@@ -182,7 +213,7 @@ async function withServer<T>(
     // The server stops when nobody reads its messages and the pipe is full.
     server.stdout.resume();
 
-    return await inspect(address);
+    return await inspect(address, () => warnings);
   } finally {
     // The files of the project are deleted next, so the server must be gone.
     if (server.exitCode === null && server.signalCode === null) {
@@ -254,7 +285,8 @@ export const withDevProject = <T>(
   fixture: string,
   files: ProjectFiles,
   use: (projectDir: string, develop: Develop, build: Build) => Promise<T>,
-  environment: BuildEnvironment = {}
+  environment: BuildEnvironment = {},
+  bundler: Bundler = 'turbopack'
 ): Promise<T> =>
   withProject(fixture, files, projectDir =>
     use(
@@ -262,10 +294,10 @@ export const withDevProject = <T>(
       inspect =>
         withServer(
           projectDir,
-          nextServer('dev', '--turbopack'),
+          nextServer('dev', ...flagOf(bundler)),
           // Vitest sets the value `test`, which Next.js does not expect.
           { NODE_ENV: 'development', ...environment },
-          address => inspect({ projectDir, address })
+          (address, warningsOf) => inspect({ projectDir, address, warningsOf })
         ),
       () => buildIn(projectDir)
     )
@@ -275,8 +307,10 @@ export const withDevProject = <T>(
 export const developProject = <T>(
   fixture: string,
   files: ProjectFiles,
-  inspect: (server: DevServer) => Promise<T>
-): Promise<T> => withDevProject(fixture, files, (_projectDir, develop) => develop(inspect));
+  inspect: (server: DevServer) => Promise<T>,
+  bundler?: Bundler
+): Promise<T> =>
+  withDevProject(fixture, files, (_projectDir, develop) => develop(inspect), {}, bundler);
 
 export interface LoaderRun {
   loader: string;

@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -9,24 +8,20 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildStylesheet } from '@stylexswc/plugin-shared/stylesheet';
 import type { StyleXRule, StyleXTransformResult } from '@stylexswc/rs-compiler';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { clearCompileMemo, memoizeCompile } from '../src/compile-memo';
 import type { MemoRequest } from '../src/compile-memo';
+import { makeTemporaryDirectory } from './temporary-directory';
 
 let stateDir: string;
 
 beforeEach(() => {
-  stateDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-'));
-});
-
-afterEach(() => {
-  rmSync(stateDir, { recursive: true, force: true });
+  stateDir = makeTemporaryDirectory('memo');
 });
 
 const memoDirectory = (): string => path.join(stateDir, 'cache', 'stylexswc', 'compile');
@@ -130,6 +125,23 @@ describe('the compile memo', () => {
     }
 
     expect(readdirSync(memoDirectory())).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.json$/)]);
+  });
+
+  test('keeps the rules of only one replaced text, and not its code', async () => {
+    for (let edit = 0; edit < 20; edit += 1) {
+      const rule: StyleXRule = [`x${edit}`, { ltr: `.x${edit}{color:red}`, rtl: null }, 3000];
+      const result = { code: `code ${edit}`, metadata: { stylex: [rule] } };
+
+      await memoizeCompile(request({ inputs: edit, compile: () => result }));
+    }
+
+    const texts = readdirSync(memoDirectory()).map(name =>
+      readFileSync(path.join(memoDirectory(), name), 'utf8')
+    );
+
+    expect(texts).toHaveLength(2);
+    expect(texts.filter(text => text.includes('.x18{'))).toHaveLength(1);
+    expect(texts.join('')).not.toContain('code 18');
   });
 
   // A write into the old file would keep its inode, and a reader could see a part.
@@ -349,6 +361,25 @@ describe('the lock of the compile memo', () => {
     await memoizeCompile(request({ compile }));
 
     expect(compile).toHaveBeenCalledOnce();
+  });
+
+  // The system refuses a signal to the process of a different user, which can still run.
+  test('stays in place when its process belongs to a different user', async () => {
+    const otherProcess = await lockEntry(0, '1');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    });
+
+    onTestFinished(() => {
+      kill.mockRestore();
+    });
+
+    // This request throws if it compiles.
+    const waiting = memoizeCompile(request());
+
+    setTimeout(otherProcess.finish, 50);
+    await expect(waiting).resolves.toHaveProperty('result.code', 'compiled');
+    expect(kill).toHaveBeenCalledWith(1, 0);
   });
 
   // The second age is the lock of a clock that was wrong.

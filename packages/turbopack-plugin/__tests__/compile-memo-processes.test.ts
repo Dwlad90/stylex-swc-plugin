@@ -1,11 +1,12 @@
 import { fork } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { afterEach, beforeEach, expect, test } from 'vitest';
+
+import { makeTemporaryDirectory } from './temporary-directory';
 
 const PROCESS = path.join(__dirname, '__fixtures__', 'memo-process.mjs');
 const PROCESS_COUNT = 6;
@@ -29,7 +30,7 @@ const messageFrom = (child: ChildProcess): Promise<unknown> =>
   });
 
 beforeEach(() => {
-  stateDir = mkdtempSync(path.join(tmpdir(), 'stylex-memo-processes-'));
+  stateDir = makeTemporaryDirectory('memo-processes');
 });
 
 afterEach(async () => {
@@ -45,7 +46,6 @@ afterEach(async () => {
         return exit;
       })
   );
-  rmSync(stateDir, { recursive: true, force: true });
 });
 
 // This test uses `dist`, because a new process cannot load the TypeScript source.

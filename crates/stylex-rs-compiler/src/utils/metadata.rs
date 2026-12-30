@@ -138,5 +138,5 @@ fn set_metadata_ltr_and_rtl(
 }
 
 #[cfg(test)]
-#[path = "../tests/metadata_tests.rs"]
+#[path = "tests/metadata_tests.rs"]
 mod tests;

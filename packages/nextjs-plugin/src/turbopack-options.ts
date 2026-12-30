@@ -1,9 +1,12 @@
 /** The options of the Turbopack entry, and the loader options of the carrier setup. */
 
-import { realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { inspect } from 'node:util';
 
+import type { CSSTransformer, StyleXPluginOption } from '@stylexswc/plugin-shared';
 import { DEFAULT_ENABLE_FONT_SIZE_PX_TO_REM } from '@stylexswc/plugin-shared/constants';
 import { toTransformedOptions } from '@stylexswc/plugin-shared/transformed-options';
 import type * as CarrierSetupModule from '@stylexswc/turbopack-plugin/carrier-setup';
@@ -11,8 +14,8 @@ import type {
   CarrierLoaderOptions,
   GraphLoaderOptions,
   LedgerLoaderOptions,
+  TransformModule,
 } from '@stylexswc/turbopack-plugin/carrier-setup';
-import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 import type { NextConfig } from 'next/dist/server/config-shared';
 
@@ -22,18 +25,14 @@ export const PLUGIN_NAME = '@stylexswc/nextjs-plugin/turbopack';
  * The options of the webpack and Rspack plugins that have no effect with Turbopack. The types do not
  * have them, but a JavaScript config has no type check.
  */
-export const WEBPACK_ONLY_OPTIONS = [
-  'nextjsMode',
-  'nextjsAppRouterMode',
-  'transformCss',
-  'extractCSS',
-  'cacheGroup',
-  'stylexPackages',
-] as const satisfies ReadonlyArray<keyof StyleXPluginOption>;
+export type WebpackOnlyOption = Extract<
+  keyof StyleXPluginOption,
+  'cacheGroup' | 'extractCSS' | 'nextjsAppRouterMode' | 'nextjsMode' | 'stylexPackages'
+>;
 
 export type StyleXTurbopackOptions = Omit<
   StyleXPluginOption,
-  (typeof WEBPACK_ONLY_OPTIONS)[number]
+  WebpackOnlyOption | 'transformCss'
 > & {
   /**
    * What makes the stylesheet under Turbopack.
@@ -58,16 +57,29 @@ export type StyleXTurbopackOptions = Omit<
    */
   cssExtraction?: 'postcss' | 'carrier';
   /**
+   * The path of a module that changes the rules of StyleX, for example with PostCSS. It is
+   * absolute, or relative to the directory where you run Next.js. The default export is a
+   * {@link CSSTransformer}. It gets only the rules, and the path of the carrier stylesheet.
+   *
+   * The module can be an ES module or CommonJS. After an edit of this file, the stylesheet is made
+   * again. The plugin does not watch the files that the module imports.
+   *
+   * Do not change the class names. The scripts have the same names, and the check for missing
+   * styles looks for them.
+   */
+  transformCss?: string;
+  /**
    * The names of packages whose StyleX goes into the sheet, in addition to
-   * `transpilePackages`. The packages that they import are not included. The build
-   * gives a warning if an imported file of a different package has styles. If a page uses
-   * these styles, `missingStyles` selects an error or a warning.
+   * `transpilePackages`. In a name, `*` is any text without a `/`, for example `@my-org/*`.
+   * The packages that they import are not included. The build gives a warning if an imported
+   * file of a different package has styles. If a page uses these styles, `missingStyles`
+   * selects an error or a warning.
    */
   extractionPackages?: string[];
   /**
    * Globs of modules whose StyleX goes into the sheet, but that no route reaches
-   * through an import with a constant path. Examples are a module that only a
-   * `require` call or `import(variable)` loads. A relative glob starts at the
+   * through an import with a constant path. An example is a module that only
+   * `import(variable)` loads. A relative glob starts at the
    * directory where you run Next.js. A `!` before a glob removes files.
    * The build gives a warning for a glob that matches no file.
    *
@@ -99,6 +111,27 @@ export type StyleXTurbopackOptions = Omit<
    * @default false
    */
   cleanBeforeBuild?: boolean;
+  /**
+   * Tells that the plugins of `rsOptions.swcPlugins` do not add an import and do not change
+   * the path of one. A build then finds the imports of a module without StyleX in its source
+   * text, and does not run the plugins for that.
+   *
+   * If the value is not correct, the stylesheet does not have the styles of the modules that
+   * only a plugin imports.
+   *
+   * @default false
+   */
+  swcPluginsKeepImports?: boolean;
+};
+
+/** The options of the PostCSS setup, for which the plugin gives the config as an object. */
+export type StyleXPostcssSetupOptions = Omit<StyleXTurbopackOptions, 'transformCss'> & {
+  cssExtraction?: 'postcss';
+  /**
+   * This setup does not use it, and gives a warning. The type also accepts the function of the
+   * webpack plugin, so that a project can share its options.
+   */
+  transformCss?: string | CSSTransformer;
 };
 
 /**
@@ -110,25 +143,50 @@ export const loadCarrierSetup = (): typeof CarrierSetupModule =>
   require('@stylexswc/turbopack-plugin/carrier-setup') as typeof CarrierSetupModule;
 
 /** The stylesheet that gets the CSS if the user names no other one. */
-export const DEFAULT_CARRIER = '@stylexswc/turbopack-plugin/stylex.css';
+export const DEFAULT_CARRIER = '@stylexswc/nextjs-plugin/stylex.css';
+
+/**
+ * The stylesheets of our packages that an application can import. A project that had a different
+ * setup before can still import one of the last three, and gets its styles.
+ */
+const DEFAULT_CARRIERS = [
+  DEFAULT_CARRIER,
+  '@stylexswc/turbopack-plugin/stylex.css',
+  '@stylexswc/webpack-plugin/stylex.css',
+  '@stylexswc/rspack-plugin/stylex.css',
+];
 
 const isBuild = (phase: string): boolean => phase !== PHASE_DEVELOPMENT_SERVER;
 
-/** The real path of the carrier stylesheet, which is the path that a loader gets. */
-function resolveCarrier(carrierCss: string | undefined): string {
+/**
+ * The real path of a default carrier stylesheet, which is the path that a loader gets.
+ *
+ * The application can have its own copy of the package. Its import then gives that copy, so the
+ * search starts in the project. The packages for webpack and Rspack can be absent: a project
+ * cannot import the stylesheet of a package that it does not have.
+ */
+function resolveDefaultCarrier(name: string): string[] {
+  for (const { resolve } of [createRequire(path.resolve('package.json')), require]) {
+    try {
+      return [realpathSync(resolve(name))];
+    } catch {
+      // The next search can find it.
+    }
+  }
+
+  return [];
+}
+
+/** The real path of the stylesheet that the user names. */
+function resolveCarrier(carrierCss: string): string {
   // A JavaScript config can have `null` here.
-  if (carrierCss !== undefined && typeof carrierCss !== 'string') {
+  if (typeof carrierCss !== 'string') {
     throw new TypeError(
       `${PLUGIN_NAME}: carrierCss must be the path of a stylesheet, but it is ${inspect(carrierCss)}.`
     );
   }
 
-  // The application can have its own copy of the package. Its import then gives
-  // that copy, so the search starts in the project.
-  const carrierPath =
-    carrierCss === undefined
-      ? require.resolve(DEFAULT_CARRIER, { paths: [process.cwd(), __dirname] })
-      : path.resolve(carrierCss);
+  const carrierPath = path.resolve(carrierCss);
 
   if (!statSync(carrierPath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(
@@ -137,6 +195,24 @@ function resolveCarrier(carrierCss: string | undefined): string {
   }
 
   const realPath = realpathSync(carrierPath);
+  const nameInProject = path.relative(realpathSync(process.cwd()), realPath);
+  const nameOnDisk = path.relative(
+    realpathSync.native(process.cwd()),
+    realpathSync.native(carrierPath)
+  );
+
+  // macOS and Windows find the file, but a loader gets the name on the disk.
+  if (nameInProject !== nameOnDisk && nameInProject.toLowerCase() === nameOnDisk.toLowerCase()) {
+    throw new Error(
+      `${PLUGIN_NAME}: carrierCss does not have the letter case of the file. For ${nameInProject}, write ${nameOnDisk}, with the same letter case in the import.`
+    );
+  }
+
+  if (/\.module\.[^.]+$/.test(realPath)) {
+    throw new Error(
+      `${PLUGIN_NAME}: the carrierCss file ${realPath} is a CSS module, and Next.js would change the class names of StyleX in it. Give it a name without .module.`
+    );
+  }
 
   // The rule of the carrier selects its files by their extension. The extension of `carrier.`
   // is only the dot.
@@ -147,6 +223,50 @@ function resolveCarrier(carrierCss: string | undefined): string {
   }
 
   return realPath;
+}
+
+/** Finds the module that changes the rules, and reads its text for the options of the loader. */
+function resolveTransformModule(transformCss: string | undefined): TransformModule | undefined {
+  if (transformCss === undefined) {
+    return undefined;
+  }
+
+  // A config of the webpack plugin has a function here, and a JavaScript config has no type check.
+  if (typeof transformCss !== 'string') {
+    throw new TypeError(
+      `${PLUGIN_NAME}: transformCss must be the path of a module that exports the function, because Next.js cannot give a function to a Turbopack loader. It is ${inspect(transformCss)}.`
+    );
+  }
+
+  const file = path.resolve(transformCss);
+
+  try {
+    return {
+      file: realpathSync(file),
+      hash: createHash('sha256').update(readFileSync(file)).digest('hex'),
+    };
+  } catch (error) {
+    throw new Error(
+      `${PLUGIN_NAME}: the transformCss module ${file} does not exist, or is not a file. A relative path starts at the directory where you run Next.js.`,
+      { cause: error }
+    );
+  }
+}
+
+/** The files that can be the carrier stylesheet. All of them have one name. */
+interface Carriers {
+  readonly fileName: string;
+  /** The real path of each file. */
+  readonly paths: readonly string[];
+}
+
+function resolveCarriers(carrierCss: string | undefined): Carriers {
+  const paths =
+    carrierCss === undefined
+      ? DEFAULT_CARRIERS.flatMap(resolveDefaultCarrier)
+      : [resolveCarrier(carrierCss)];
+
+  return { fileName: path.basename(paths[0] ?? DEFAULT_CARRIER), paths };
 }
 
 /**
@@ -163,7 +283,7 @@ function generate<T>(directories: readonly string[], write: () => T): T {
     return write();
   } catch (error) {
     throw new Error(
-      `${PLUGIN_NAME}: cannot write to ${directories.join(' or to ')}. cssExtraction: 'carrier' keeps generated files there.`,
+      `${PLUGIN_NAME}: cannot write to ${directories.join(' or to ')}. cssExtraction: 'carrier' keeps generated files there. Permit Next.js to write there.`,
       { cause: error }
     );
   }
@@ -183,6 +303,8 @@ function hasCacheComponents({ cacheComponents, experimental }: NextConfig): bool
 export interface CarrierSetup {
   /** For the loader that compiles each module. */
   readonly moduleLoader: GraphLoaderOptions | LedgerLoaderOptions;
+  /** The name of the file that a rule for the carrier stylesheet selects. */
+  readonly carrierFileName: string;
   /** For the loader of the carrier stylesheet. */
   readonly carrierLoader: CarrierLoaderOptions;
 }
@@ -205,8 +327,10 @@ export function resolveCarrierSetup(
     carrierCss,
     useCSSLayers = false,
     cleanBeforeBuild = false,
+    transformCss,
     extractionPackages = [],
     extractionRoots,
+    swcPluginsKeepImports = false,
   } = options;
   // The same values as with the webpack plugin.
   const rsOptions = {
@@ -231,9 +355,11 @@ export function resolveCarrierSetup(
     swcPluginHashes: hashSwcPlugins(rsOptions.swcPlugins, projectDir),
     ...versions,
   };
-  const carrier = {
-    carrierPath: resolveCarrier(carrierCss),
+  const { fileName: carrierFileName, paths: carrierPaths } = resolveCarriers(carrierCss);
+  const sheetLoader = {
+    carrierPaths,
     sheetOptions: toTransformedOptions(useCSSLayers, rsOptions),
+    transformCss: resolveTransformModule(transformCss),
     ...versions,
   };
 
@@ -244,10 +370,14 @@ export function resolveCarrierSetup(
     const moduleLoader = {
       ...sharedLoader,
       transport: 'ledger' as const,
-      ...generate([projectDir, stateDir], () => openLedger(projectDir, stateDir)),
+      ...generate([projectDir, stateDir], () => openLedger(projectDir, stateDir, sharedLoader)),
     };
 
-    return { moduleLoader, carrierLoader: { ...carrier, moduleLoader } };
+    return {
+      moduleLoader,
+      carrierFileName,
+      carrierLoader: { ...sheetLoader, moduleLoader },
+    };
   }
 
   const stateDir = buildDirectoryOf(nextConfig);
@@ -267,18 +397,17 @@ export function resolveCarrierSetup(
     pageExtensions: nextConfig.pageExtensions,
     extractionRoots,
   });
+  const graph = {
+    roots,
+    followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
+    unusedGlobs,
+    extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
+    swcPluginsKeepImports,
+  };
 
   return {
     moduleLoader,
-    carrierLoader: {
-      ...carrier,
-      moduleLoader,
-      graph: {
-        roots,
-        followedPackages: [...(nextConfig.transpilePackages ?? []), ...extractionPackages],
-        unusedGlobs,
-        extraConditions: hasCacheComponents(nextConfig) ? ['next-js'] : [],
-      },
-    },
+    carrierFileName,
+    carrierLoader: { ...sheetLoader, moduleLoader, graph },
   };
 }

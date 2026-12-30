@@ -24,7 +24,7 @@ import type { OutputFile, ReadOutput } from './build-output';
 import { compiledRulesWithout } from './compile-memo';
 import { UnreadableFileError } from './file-state';
 import { keysInText, readSheetRecord } from './sheet-record';
-import type { SheetRecord } from './sheet-record';
+import type { SavedSheetRecord } from './sheet-record';
 
 export interface BuildDirectories {
   /** Where the loaders keep their files: the `stateDir` of the loader options. */
@@ -132,18 +132,21 @@ function sheetSearch(
   return stylesheets => memoized(answers, stylesheets.join('\n'), () => search(stylesheets));
 }
 
-/** A module that is not in the sheet, and its keys that the sheet does not have. */
+/** A module, and its keys that the sheet does not have. */
 interface Suspect {
   readonly file: string;
   readonly keys: readonly string[];
 }
 
-/** Finds the modules that have rules that the sheet does not have. */
-function suspectsOf(stateDir: string, sheet: SheetRecord | undefined): Suspect[] {
+/**
+ * Finds the modules that have rules that the sheet does not have. A module of the sheet can be
+ * one of them, if it changed during the build.
+ */
+function suspectsOf(stateDir: string, sheet: SavedSheetRecord | undefined): Suspect[] {
   // Lightning CSS can remove a rule that is not correct, so the output alone is not enough.
   const keysInSheet = new Set(sheet?.keys);
 
-  return compiledRulesWithout(stateDir, sheet?.files ?? [])
+  return compiledRulesWithout(stateDir, sheet)
     .map(({ file, rules }) => ({
       file,
       keys: Array.from(keysInText(rules)).filter(key => !keysInSheet.has(key)),
@@ -178,17 +181,15 @@ function checkOutput({ stateDir, outputDir }: BuildDirectories): MissingStyles {
   const suspectKeys = new Set(suspects.flatMap(({ keys }) => keys));
   const keysIn = keySearch([...suspectKeys, ...(sheet?.keys ?? [])]);
 
-  /** Many builds have no suspect, and do not search the scripts. */
-  const findFiles = (): string[] => {
-    const allEntries = [...pages.flatMap(({ entries }) => entries), ...SHARED_ENTRIES];
-
-    return suspects.length === 0
+  const allEntries = [...pages.flatMap(({ entries }) => entries), ...SHARED_ENTRIES];
+  // Many builds have no suspect, and do not search the scripts.
+  const files =
+    suspects.length === 0
       ? []
       : filesWith(suspects, missingKeysOf(filesFrom(read, allEntries), keysIn));
-  };
 
   if (sheet === undefined) {
-    return { kind: 'no-sheet', files: findFiles() };
+    return { kind: 'no-sheet', files };
   }
 
   const hasSheetKey = (keys: ReadonlySet<string>): boolean =>
@@ -196,7 +197,7 @@ function checkOutput({ stateDir, outputDir }: BuildDirectories): MissingStyles {
 
   return {
     kind: 'checked',
-    files: findFiles(),
+    files,
     pages: pagesToCheck
       .filter(({ entries }) => hasSheetKey(missingKeysOf(filesFrom(read, entries), keysIn)))
       .map(({ name }) => name)

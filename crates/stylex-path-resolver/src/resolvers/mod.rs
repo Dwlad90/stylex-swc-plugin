@@ -1,20 +1,13 @@
-use fancy_regex::Regex;
-use indexmap::IndexMap;
 use log::debug;
 use once_cell::sync::Lazy;
 use oxc_resolver::{ResolveOptions, Resolver};
 use path_clean::PathClean;
-use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::{
   fs,
   path::{Path, PathBuf},
+  sync::RwLock,
 };
-use stylex_macros::stylex_panic;
-
-use crate::{
-  package_json::{PackageJsonExtended, get_package_json_deps},
-  utils::{contains_subpath, relative_path},
-};
+use stylex_utils::collections::Aliases;
 
 #[cfg(test)]
 #[path = "../tests/resolvers_tests.rs"]
@@ -28,221 +21,49 @@ mod unit_tests;
 /// `@stylexjs/babel-plugin`. The Markdown extensions are an addition of this compiler.
 pub const EXTENSIONS: [&str; 8] = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mdx", ".md"];
 
-/// The extensions that one module can have in the source and in the output. They are the
-/// first six of `EXTENSIONS`.
-const CODE_EXTENSIONS: &[&str] = EXTENSIONS.split_at(6).0;
+/// The number of code extensions, which are first in `EXTENSIONS`.
+const CODE_EXTENSION_COUNT: usize = 6;
 
-// JS-parity: `possibleAliasedPaths` walks `Object.entries(aliases)`.
-/// The targets of each alias, in the order of the user. The first alias that finds a file
-/// wins.
-pub type Aliases = IndexMap<String, Vec<String>, FxBuildHasher>;
+/// The extensions that one module can have in the source and in the output.
+const CODE_EXTENSIONS: &[&str] = EXTENSIONS.split_at(CODE_EXTENSION_COUNT).0;
 
-pub static FILE_PATTERN: Lazy<Regex> =
-  Lazy::new(|| Regex::new(r#"\.(jsx?|tsx?|mdx?|mjs|cjs)$"#).unwrap());
+const MARKDOWN_EXTENSIONS: &[&str] = EXTENSIONS.split_at(CODE_EXTENSION_COUNT).1;
 
-#[cfg(test)]
-fn resolve_path_cwd(root_dir: &Path) -> PathBuf {
-  root_dir.to_path_buf()
-}
-
-/// Production code path — `cfg(test)` is false when this crate is compiled
-/// as a dependency, so this variant is instrumented but never executed
-/// during testing.
-#[cfg(not(test))]
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn resolve_path_cwd(_root_dir: &Path) -> PathBuf {
-  "cwd".into()
-}
-
-pub fn resolve_path(
-  processing_file: &Path,
-  root_dir: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> String {
-  let is_match = processing_file
-    .to_str()
-    .and_then(|s| FILE_PATTERN.is_match(s).ok())
-    .unwrap_or(false);
-  if !is_match {
-    #[cfg(test)]
-    let processing_path = root_dir
-      .parent()
-      .and_then(|p| p.parent())
-      .and_then(|root| processing_file.strip_prefix(root).ok())
-      .map(Path::to_path_buf)
-      .unwrap_or_else(|| processing_file.to_path_buf());
-
-    #[cfg(not(test))]
-    let processing_path = processing_file.to_path_buf();
-
-    stylex_panic!(
-      r#"Resolve path must be a file, but got: {}"#,
-      processing_path.display()
-    );
-  }
-
-  let cwd = resolve_path_cwd(root_dir);
-
-  let path_by_package_json =
-    match resolve_from_package_json(processing_file, root_dir, &cwd, package_json_seen) {
-      Ok(value) => value,
-      Err(value) => return value,
-    };
-
-  let resolved_path_by_package_name = path_by_package_json.clean().display().to_string();
-
-  #[cfg(test)]
-  {
-    let cwd_resolved_path = format!("{}/{}", root_dir.display(), resolved_path_by_package_name);
-
-    assert!(
-      fs::metadata(&cwd_resolved_path).is_ok(),
-      "Path resolution failed: {}",
-      resolved_path_by_package_name
-    );
-  }
-
-  resolved_path_by_package_name
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn resolve_from_package_json(
-  processing_file: &Path,
-  root_dir: &Path,
-  cwd: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> Result<PathBuf, String> {
-  let resolved_path = match processing_file.strip_prefix(root_dir) {
-    Ok(stripped) => stripped.to_path_buf(),
-    Err(_) => {
-      let processing_file_str = processing_file.to_string_lossy();
-
-      if let Some(node_modules_index) = processing_file_str.rfind("node_modules") {
-        // NOTE: This is a workaround for the case when the file is located in the
-        // node_modules directory and pnpm is package manager
-
-        let resolved_path_from_node_modules = processing_file_str
-          .split_at(node_modules_index)
-          .1
-          .to_string();
-
-        if !resolved_path_from_node_modules.is_empty() {
-          return Err(resolved_path_from_node_modules);
-        }
-      }
-
-      let relative_package_path = relative_path(processing_file, root_dir);
-
-      get_package_path_by_package_json(cwd, &relative_package_path, package_json_seen)
-    },
-  };
-
-  Ok(resolved_path)
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn get_package_path_by_package_json(
-  cwd: &Path,
-  relative_package_path: &Path,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> PathBuf {
-  let package_dependencies = get_package_json_deps(cwd, package_json_seen);
-
-  let mut potential_package_path: PathBuf = PathBuf::default();
-
-  for name in package_dependencies.keys() {
-    let potential_path_section = name.split("/").last().unwrap_or_default();
-
-    if contains_subpath(relative_package_path, Path::new(&potential_path_section)) {
-      let relative_package_path_str = relative_package_path.display().to_string();
-
-      let potential_file_path = relative_package_path_str
-        .split(potential_path_section)
-        .last()
-        .unwrap_or_default();
-
-      if !potential_file_path.is_empty()
-        || relative_package_path_str.ends_with(format!("/{}", potential_path_section).as_str())
-      {
-        // Try multiple import specifier variations to handle exports field matching.
-        // Prefer the version with an explicit extension first, to align with typical
-        // module resolution behavior when both extension-less and
-        // extension-qualified paths exist.
-        let import_specifiers = if potential_file_path.is_empty() {
-          vec![name.to_string()]
-        } else {
-          // Try full path with extension first, then without extension
-          let path_with_ext = format!("{}{}", name, potential_file_path);
-          let path_without_ext = Path::new(&path_with_ext)
-            .with_extension("")
-            .to_string_lossy()
-            .to_string();
-          vec![path_with_ext, path_without_ext]
-        };
-
-        for import_specifier in import_specifiers {
-          if let Ok(resolution) = RESOLVER.resolve(cwd, &import_specifier) {
-            let resolved_path = resolution.full_path();
-            // Compute relative path from cwd to the resolved file
-            if let Some(relative_resolved) = pathdiff::diff_paths(&resolved_path, cwd) {
-              // Use the relative path (which may start with ../ for parent directories)
-              potential_package_path = relative_resolved;
-            } else {
-              // Fallback: Convert to node_modules-relative path
-              let resolved_str = resolved_path.to_string_lossy();
-              if let Some(node_modules_idx) = resolved_str.rfind("node_modules") {
-                potential_package_path = PathBuf::from(&resolved_str[node_modules_idx..]);
-              } else {
-                potential_package_path = resolved_path;
-              }
-            }
-            break;
-          }
-        }
-
-        if potential_package_path.as_os_str().is_empty() {
-          potential_package_path =
-            PathBuf::from(format!("node_modules/{}{}", name, potential_file_path));
-        }
-
-        break;
-      }
-    }
-  }
-
-  potential_package_path
-}
-
-/// Creates an oxc_resolver with the appropriate options for resolving import
-/// paths. Lazy static resolver instance - created once and reused for all
-/// resolution calls. This is thread-safe and avoids the overhead of creating a
-/// new resolver for each call.
+/// Finds the files of packages as Babel does: with the conditions `node` and `import` only.
+/// A package gives each condition its own file, and the path of the file is in the hash of
+/// each variable name.
+///
+/// It is made one time, because it keeps the files that it read.
+// JS-parity: `moduleResolve` of `import-meta-resolve`.
 static RESOLVER: Lazy<Resolver> = Lazy::new(|| {
-  let options = ResolveOptions {
+  Resolver::new(ResolveOptions {
     extensions: EXTENSIONS.iter().map(|e| e.to_string()).collect(),
-    // Condition names for package.json exports field resolution.
-    // Order matters: more specific conditions should come before general ones.
-    // Note: "types" is excluded because StyleX resolves runtime code, not type definitions.
-    // - "import": ESM imports (prioritized over CommonJS)
-    // - "require": CommonJS require
-    // - "node": Node.js environment (StyleX runs at build time in Node)
-    // - "development"/"production": Environment-specific exports
-    // - "default": Fallback condition
-    condition_names: vec![
-      "import".to_string(),
-      "require".to_string(),
-      "node".to_string(),
-      "development".to_string(),
-      "production".to_string(),
-      "default".to_string(),
-    ],
+    condition_names: condition_names(&["node", "import", "default"]),
     // Resolve symlinks to their real paths (important for pnpm)
     symlinks: true,
     ..Default::default()
-  };
-
-  Resolver::new(options)
+  })
 });
+
+/// Finds the file of a package that has none for `RESOLVER`, for example a package that
+/// names only `require`. Babel does not find such a file.
+static FALLBACK_RESOLVER: Lazy<Resolver> = Lazy::new(|| {
+  RESOLVER.clone_with_options(ResolveOptions {
+    condition_names: condition_names(&[
+      "import",
+      "require",
+      "node",
+      "development",
+      "production",
+      "default",
+    ]),
+    ..RESOLVER.options().clone()
+  })
+});
+
+fn condition_names(names: &[&str]) -> Vec<String> {
+  names.iter().map(|name| name.to_string()).collect()
+}
 
 /// Resolves a path only as it is written, as `import-meta-resolve` does. It adds no
 /// extension, because the order in which `resolve_through_aliases` adds them decides
@@ -253,6 +74,10 @@ static EXACT_RESOLVER: Lazy<Resolver> = Lazy::new(|| {
     ..RESOLVER.options().clone()
   })
 });
+
+/// Lets a thread delete the files that the resolvers keep only when no other thread searches.
+/// The three resolvers share these files.
+static KEPT_FILES: RwLock<()> = RwLock::new(());
 
 pub(crate) fn file_not_found_error(import_path: &str) -> std::io::Error {
   std::io::Error::new(
@@ -286,34 +111,147 @@ pub fn resolve_file_path(
   root_path: &str,
   aliases: &Aliases,
   root_dir: Option<&str>,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
 ) -> std::io::Result<PathBuf> {
-  if let Some(path) = resolve_through_aliases(import_path_str, source_file_path, aliases, root_dir)
-  {
-    return Ok(path);
-  }
-
-  let mut resolve = |import_path: &str| {
-    resolve_exact_file_path(
-      import_path,
-      source_file_path,
-      root_path,
-      aliases,
-      root_dir,
-      package_json_seen,
+  let source_file_dir = Path::new(source_file_path).parent().ok_or_else(|| {
+    std::io::Error::new(
+      std::io::ErrorKind::InvalidInput,
+      format!(
+        "Source file path '{}' has no parent directory",
+        source_file_path
+      ),
     )
+  })?;
+
+  let resolved = if import_path_str.starts_with('.') {
+    resolve_relative_import(import_path_str, source_file_dir)
+  } else {
+    let root_path = Path::new(root_path);
+    let root_dir = root_dir.map(Path::new);
+    let search = || {
+      resolve_with_kept_files(
+        import_path_str,
+        source_file_dir,
+        root_path,
+        aliases,
+        root_dir,
+      )
+    };
+
+    match search() {
+      Some(file) => file_on_disk(file, &search),
+      None => {
+        forget_kept_files();
+        None
+      },
+    }
   };
 
-  resolve(import_path_str).or_else(|error| {
-    // The first attempt already tried each extension with such an import.
-    if import_path_str.starts_with('.') && split_code_extension(import_path_str).is_none() {
-      return Err(error);
-    }
+  resolved.ok_or_else(|| file_not_found_error(import_path_str))
+}
 
-    paths_with_other_extension(import_path_str)
-      .find_map(|path| resolve(&path).ok())
-      .ok_or(error)
+/// Finds the file of an import that does not start with a dot.
+fn resolve_with_kept_files(
+  import_path_str: &str,
+  source_file_dir: &Path,
+  root_path: &Path,
+  aliases: &Aliases,
+  root_dir: Option<&Path>,
+) -> Option<PathBuf> {
+  // The lock protects no data, so it is also correct after a panic of another thread.
+  let _searching = KEPT_FILES.read();
+
+  resolve_through_aliases(import_path_str, source_file_dir, aliases, root_dir).or_else(|| {
+    // The first resolver gets each extension before the second one starts, so the file
+    // that Babel finds always wins.
+    [&*RESOLVER, &*FALLBACK_RESOLVER]
+      .into_iter()
+      .find_map(|resolver| {
+        with_each_code_extension(import_path_str).find_map(|import_path| {
+          resolve_other_import(
+            resolver,
+            &import_path,
+            source_file_dir,
+            root_path,
+            aliases,
+            root_dir,
+          )
+        })
+      })
   })
+}
+
+/// Makes the next search read the disk again.
+///
+/// The resolvers also keep that a file does not exist. A development server must find such a
+/// file after the user adds it, or after the user gives it another extension. An import with no
+/// file stops the compile, so this is rare.
+fn forget_kept_files() {
+  let _no_search = KEPT_FILES.write();
+
+  RESOLVER.clear_cache();
+}
+
+/// Finds the file of an import that starts with a dot.
+///
+/// This reads the disk each time and does not use a resolver, because a resolver keeps its
+/// answers, and a development server must see that a file moved.
+fn resolve_relative_import(import_path_str: &str, source_file_dir: &Path) -> Option<PathBuf> {
+  existing_file(&source_file_dir.join(import_path_str))
+}
+
+/// Gives the path of a file with no symbolic link in it, or nothing if there is no such file.
+///
+/// A bundler uses this path too. It is in the hash of each variable name, so the module that
+/// declares a variable and the module that uses it must have the same one. Babel does not use
+/// it for each import. See `docs/adr/0001`.
+///
+/// Some virtual drives of Windows cannot give a real path. The path of the file then stays as
+/// it is.
+fn real_file(path: &Path) -> Option<PathBuf> {
+  let real_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+
+  real_path
+    .is_file()
+    .then(|| without_verbatim_prefix(real_path))
+}
+
+/// Gives the real path of a file that a search found.
+///
+/// The resolvers can have kept a file that the user moved. If the disk does not have the file,
+/// this reads the disk again with a second search.
+///
+/// Yarn PnP also has paths that the disk does not have. An archive does not change, so a file in
+/// it needs no second search. For a virtual folder, the path of the second search stays as it is.
+fn file_on_disk(file: PathBuf, search: &dyn Fn() -> Option<PathBuf>) -> Option<PathBuf> {
+  if let Some(real_path) = real_file(&file) {
+    return Some(real_path);
+  }
+
+  if is_in_archive(&file) {
+    return Some(file);
+  }
+
+  forget_kept_files();
+  search().map(|file| real_file(&file).unwrap_or(file))
+}
+
+fn is_in_archive(path: &Path) -> bool {
+  path
+    .iter()
+    .any(|name| name.as_encoded_bytes().ends_with(b".zip"))
+}
+
+/// Removes the prefix that Windows adds to a real path. No other path of a project has it,
+/// so a comparison of the two would fail.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+  let Some(rest) = path.to_str().and_then(|path| path.strip_prefix(r"\\?\")) else {
+    return path;
+  };
+
+  match rest.strip_prefix(r"UNC\") {
+    Some(share) => PathBuf::from(format!(r"\\{share}")),
+    None => PathBuf::from(rest),
+  }
 }
 
 /// Finds the file of an import that agrees with an alias.
@@ -327,31 +265,27 @@ pub fn resolve_file_path(
 // JS-parity: `filePathResolver`.
 fn resolve_through_aliases(
   import_path_str: &str,
-  source_file_path: &str,
+  source_file_dir: &Path,
   aliases: &Aliases,
-  root_dir: Option<&str>,
+  root_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-  if aliases.is_empty() || import_path_str.starts_with('.') {
+  if aliases.is_empty() {
     return None;
   }
 
-  let root_dir = root_dir.map(Path::new);
-  let source_file_dir = Path::new(source_file_path).parent()?;
-  // The first path is the import itself. It can name a file only if it is absolute.
-  let first_path = usize::from(!import_path_str.starts_with('/'));
-
-  std::iter::once(import_path_str.to_string())
-    .chain(paths_with_other_extension(import_path_str))
+  with_each_code_extension(import_path_str)
     .flat_map(|import_path| {
-      possible_aliased_paths(&import_path, aliases)
-        .into_iter()
-        .skip(first_path)
+      let targets = alias_targets(&import_path, aliases);
+      // An absolute import can also name a file itself.
+      let itself = import_path.starts_with('/').then_some(import_path);
+
+      itself.into_iter().chain(targets)
     })
-    .find_map(|path| {
-      try_resolve_aliased_path(&path, root_dir)
+    .find_map(|target| {
+      resolve_absolute_target(&target, root_dir)
         // Babel does not know these files, so each alias goes before them.
         .filter(|file| !is_markdown(file))
-        .or_else(|| try_resolve_as_module(&EXACT_RESOLVER, &path, source_file_dir))
+        .or_else(|| resolve_module(&EXACT_RESOLVER, &target, source_file_dir))
     })
 }
 
@@ -368,146 +302,70 @@ fn split_code_extension(path: &str) -> Option<(&str, &'static str)> {
     .find_map(|extension| Some((path.strip_suffix(extension)?, *extension)))
 }
 
-/// Gives the path with each other code extension. If the path has no code extension, each
-/// one is added to it.
-fn paths_with_other_extension(path: &str) -> impl Iterator<Item = String> {
+/// Gives the path as it is written, and then with each other code extension. If the path has
+/// no code extension, each one is added to it.
+// JS-parity: `getPossibleFilePaths`.
+fn with_each_code_extension(path: &str) -> impl Iterator<Item = String> {
   let (stem, current) = split_code_extension(path).unwrap_or((path, ""));
-
-  CODE_EXTENSIONS
+  let others = CODE_EXTENSIONS
     .iter()
     .filter(move |other| **other != current)
-    .map(move |other| format!("{stem}{other}"))
+    .map(move |other| format!("{stem}{other}"));
+
+  std::iter::once(path.to_string()).chain(others)
 }
 
-/// Resolves an import path as it is written, consulting aliases, package.json,
-/// and `oxc_resolver`.
+/// The paths of `with_each_code_extension`, and then the Markdown files, which Babel does not
+/// know. A path that has a code extension is not a Markdown file.
+fn with_each_extension(path: &str) -> impl Iterator<Item = String> {
+  let has_code_extension = split_code_extension(path).is_some();
+  let markdown = MARKDOWN_EXTENSIONS
+    .iter()
+    .filter(move |_| !has_code_extension)
+    .map(move |extension| format!("{path}{extension}"));
+
+  with_each_code_extension(path).chain(markdown)
+}
+
+/// Finds the file of an import that `resolve_through_aliases` does not find: a path that
+/// starts at the root of the project, or a package.
 ///
-/// Many branches depend on real filesystem state (existence of files with
-/// particular extensions, node_modules layouts, symlinks, etc.) that cannot
-/// be reproduced deterministically in unit tests without an elaborate
-/// in-memory FS. Excluded from coverage instrumentation for that reason.
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn resolve_exact_file_path(
+/// The aliases have a second chance here, for the targets that Babel does not know: a
+/// Markdown file, a path from the root of the project, and each file that only `resolver`
+/// finds.
+fn resolve_other_import(
+  resolver: &Resolver,
   import_path_str: &str,
-  source_file_path: &str,
-  root_path: &str,
+  source_file_dir: &Path,
+  root_path: &Path,
   aliases: &Aliases,
-  root_dir: Option<&str>,
-  package_json_seen: &mut FxHashMap<String, PackageJsonExtended>,
-) -> std::io::Result<PathBuf> {
-  let root_dir = root_dir.map(Path::new);
-  let source_file_dir = Path::new(source_file_path).parent().ok_or_else(|| {
-    std::io::Error::new(
-      std::io::ErrorKind::InvalidInput,
-      format!(
-        "Source file path '{}' has no parent directory",
-        source_file_path
-      ),
-    )
-  })?;
-  let root_path = Path::new(root_path);
+  root_dir: Option<&Path>,
+) -> Option<PathBuf> {
+  let targets = alias_targets(import_path_str, aliases);
+  let find_module = |specifier: &str| {
+    [source_file_dir, root_path]
+      .into_iter()
+      .find_map(|directory| resolve_module(resolver, specifier, directory))
+  };
 
-  // Handle relative imports
-  if import_path_str.starts_with('.') {
-    if FILE_PATTERN.is_match(import_path_str).unwrap_or(false) {
-      let resolved = PathBuf::from(resolve_path(
-        &source_file_dir.join(import_path_str),
-        root_path,
-        package_json_seen,
-      ));
-      let full_path = root_path.join(&resolved).clean();
-      if fs::metadata(&full_path).is_ok() {
-        return Ok(full_path);
-      }
-    } else {
-      for ext in EXTENSIONS.iter() {
-        let import_path_str_with_ext = format!("{}{}", import_path_str, ext);
-        let candidate_file_path = source_file_dir.join(&import_path_str_with_ext);
+  if let Some(path_from_root) = import_path_str.strip_prefix('/') {
+    let file = resolve_absolute_target(import_path_str, root_dir)
+      .or_else(|| {
+        targets
+          .iter()
+          .find_map(|target| resolve_absolute_target(target, root_dir))
+      })
+      .or_else(|| existing_file(&root_path.join(path_from_root.trim_start_matches('/'))));
 
-        if fs::metadata(&candidate_file_path).is_err() {
-          continue;
-        }
-
-        let resolved = PathBuf::from(resolve_path(
-          &candidate_file_path,
-          root_path,
-          package_json_seen,
-        ));
-        let full_path = root_path.join(&resolved).clean();
-        if fs::metadata(&full_path).is_ok() {
-          return Ok(full_path);
-        }
-      }
-    }
-
-    return Err(file_not_found_error(import_path_str));
-  }
-
-  // Handle absolute imports (starting with /)
-  if import_path_str.starts_with('/') {
-    let path_without_slash = import_path_str.trim_start_matches('/');
-
-    // First try aliased paths
-    for aliased_path in possible_aliased_paths(import_path_str, aliases) {
-      if let Some(resolved) = try_resolve_aliased_path(&aliased_path, root_dir) {
-        return Ok(resolved);
-      }
-    }
-
-    // Then try root path
-    let root_based_path = root_path.join(path_without_slash);
-    if let Some(resolved) = try_resolve_with_extensions(&root_based_path) {
-      return Ok(resolved);
+    if file.is_some() {
+      return file;
     }
   }
 
-  // Handle aliased imports (skip the first one which is the original path)
-  let aliased_paths = possible_aliased_paths(import_path_str, aliases);
-  for aliased_path in aliased_paths.iter().skip(1) {
-    if let Some(resolved) = try_resolve_aliased_path(aliased_path, root_dir) {
-      return Ok(resolved);
-    }
-
-    if let Some(resolved) = try_resolve_as_module(&RESOLVER, aliased_path, source_file_dir) {
-      return Ok(resolved);
-    }
-
-    if let Some(resolved) = try_resolve_as_module(&RESOLVER, aliased_path, root_path) {
-      return Ok(resolved);
-    }
-  }
-
-  // Use oxc_resolver for node_modules resolution
-  debug!(
-    "Resolving import '{}' from directory '{}'",
-    import_path_str,
-    source_file_dir.display()
-  );
-
-  if let Ok(resolution) = RESOLVER.resolve(source_file_dir, import_path_str) {
-    let resolved_path = resolution.full_path();
-
-    debug!("oxc_resolver resolved to: {}", resolved_path.display());
-
-    // Try to convert to pnpm path if applicable
-    let pnpm_path = try_resolve_pnpm_path(&resolved_path);
-    return Ok(pnpm_path.clean());
-  }
-
-  // Fallback: try resolving from root path as well
-  if let Ok(resolution) = RESOLVER.resolve(root_path, import_path_str) {
-    let resolved_path = resolution.full_path();
-
-    debug!(
-      "oxc_resolver resolved from root to: {}",
-      resolved_path.display()
-    );
-    // Try to convert to pnpm path if applicable
-    let pnpm_path = try_resolve_pnpm_path(&resolved_path);
-    return Ok(pnpm_path.clean());
-  }
-
-  Err(file_not_found_error(import_path_str))
+  targets
+    .iter()
+    .find_map(|target| resolve_absolute_target(target, root_dir).or_else(|| find_module(target)))
+    .or_else(|| find_module(import_path_str))
 }
 
 /// Tries to find the corresponding pnpm path for a resolved node_modules path.
@@ -518,9 +376,7 @@ fn resolve_exact_file_path(
 fn try_resolve_pnpm_path(resolved_path: &Path) -> PathBuf {
   let resolved_str = resolved_path.to_string_lossy();
 
-  // Check if the path contains node_modules (but not .pnpm, which means it's
-  // already a pnpm path)
-  if !resolved_str.contains("node_modules") || resolved_str.contains(".pnpm") {
+  if resolved_str.contains(".pnpm") {
     return resolved_path.to_path_buf();
   }
 
@@ -530,34 +386,18 @@ fn try_resolve_pnpm_path(resolved_path: &Path) -> PathBuf {
   };
 
   let after_nm = &resolved_str[nm_idx + "node_modules/".len()..];
-
-  // Skip if already in .pnpm
-  if after_nm.starts_with(".pnpm") {
-    return resolved_path.to_path_buf();
-  }
-
-  // Extract package name and rest of path (handle scoped packages like @org/pkg)
-  let (package_name, rest_path) = if after_nm.starts_with('@') {
-    // Scoped package: @org/pkg/file.js
-    let parts: Vec<&str> = after_nm.splitn(3, '/').collect();
-    if parts.len() >= 2 {
-      let pkg_name = format!("{}/{}", parts[0], parts[1]);
-      let rest = if parts.len() > 2 { parts[2] } else { "" };
-      (pkg_name, rest)
-    } else {
-      return resolved_path.to_path_buf();
-    }
-  } else {
-    // Regular package: pkg/file.js
-    let parts: Vec<&str> = after_nm.splitn(2, '/').collect();
-    let pkg_name = parts[0].to_string();
-    let rest = if parts.len() > 1 { parts[1] } else { "" };
-    (pkg_name, rest)
-  };
+  // The name of a scoped package has a slash in it: `@org/pkg`.
+  let slashes_in_name = usize::from(after_nm.starts_with('@'));
+  let (package_name, rest_path) = after_nm
+    .match_indices('/')
+    .nth(slashes_in_name)
+    .map_or((after_nm, ""), |(end, _)| {
+      (&after_nm[..end], &after_nm[end + 1..])
+    });
 
   // Construct the package directory path in node_modules
   let node_modules_base = &resolved_str[..nm_idx + "node_modules".len()];
-  let package_dir = Path::new(node_modules_base).join(&package_name);
+  let package_dir = Path::new(node_modules_base).join(package_name);
 
   // Check if .pnpm directory exists (indicating pnpm is being used)
   let pnpm_dir = Path::new(node_modules_base).join(".pnpm");
@@ -613,7 +453,7 @@ fn try_resolve_pnpm_path(resolved_path: &Path) -> PathBuf {
     let pnpm_package_path = pnpm_dir
       .join(format!("{}@{}", pnpm_pkg_name, version))
       .join("node_modules")
-      .join(&package_name)
+      .join(package_name)
       .join(rest_path);
 
     if pnpm_package_path.exists() {
@@ -629,132 +469,79 @@ fn try_resolve_pnpm_path(resolved_path: &Path) -> PathBuf {
   resolved_path.to_path_buf()
 }
 
-fn try_resolve_as_module(
-  resolver: &Resolver,
-  import_path: &Path,
-  base_dir: &Path,
-) -> Option<PathBuf> {
-  let import_path = import_path.to_str()?;
-  resolver
-    .resolve(base_dir, import_path)
-    .ok()
-    .map(|resolution| try_resolve_pnpm_path(&resolution.full_path()).clean())
+/// Finds a package, or a relative path of an alias, as Node.js does from `base_dir`.
+fn resolve_module(resolver: &Resolver, specifier: &str, base_dir: &Path) -> Option<PathBuf> {
+  let resolution = resolver.resolve(base_dir, specifier).ok()?;
+  let path = try_resolve_pnpm_path(&resolution.full_path()).clean();
+
+  debug!(
+    "resolved '{specifier}' from {} to {}",
+    base_dir.display(),
+    path.display()
+  );
+
+  Some(path)
 }
 
-/// Resolves a single aliased candidate path against the filesystem.
-///
-/// Aliases that expand to absolute filesystem paths or to Turbopack's `/ROOT/`
-/// placeholder are resolved directly against the filesystem rather than going
-/// through module resolution, which expects relative or module-style paths.
-fn try_resolve_aliased_path(aliased_path: &Path, root_dir: Option<&Path>) -> Option<PathBuf> {
-  let aliased_str = aliased_path.to_string_lossy();
-  let normalized_aliased_str = aliased_str.replace('\\', "/");
+/// Resolves an alias target that is an absolute path, or a path that starts with the
+/// `/ROOT/` placeholder of Turbopack. Such a path does not go through the module resolution,
+/// which expects a relative path or a package.
+fn resolve_absolute_target(target: &str, root_dir: Option<&Path>) -> Option<PathBuf> {
+  let normalized_target = target.replace('\\', "/");
 
-  // Handle /ROOT/ placeholder paths (used by Turbopack).
-  // Replace /ROOT/ with the configured rootDir.
-  if let Some(rest) = normalized_aliased_str.strip_prefix("/ROOT/") {
-    let Some(root_dir) = root_dir else {
-      // The placeholder cannot be rewritten without a configured `rootDir`. The
-      // literal `/ROOT/...` path will not exist on disk, so resolution fails;
-      // log it so the cause is visible rather than a silent NotFound.
-      debug!(
-        "skipping /ROOT/ aliased path {}: no rootDir configured in \
-         unstable_module_resolution",
-        aliased_str
-      );
-      return None;
-    };
+  let Some(rest) = normalized_target.strip_prefix("/ROOT/") else {
+    let path = Path::new(target);
 
-    let real_path = root_dir.join(rest);
-    let real_path_display = real_path.display().to_string();
+    return path.is_absolute().then(|| existing_file(path)).flatten();
+  };
+
+  let Some(root_dir) = root_dir else {
+    // No file on the disk has such a path, so the import has no file. The log gives the
+    // cause.
     debug!(
-      "rewrote /ROOT/ aliased path {} -> {}",
-      aliased_str, real_path_display
+      "skipping /ROOT/ aliased path {target}: no rootDir configured in \
+       unstable_module_resolution"
     );
-    return try_resolve_with_extensions(&real_path);
-  }
+    return None;
+  };
 
-  if aliased_path.is_absolute() {
-    return try_resolve_with_extensions(aliased_path);
-  }
+  let path = root_dir.join(rest);
+  debug!("rewrote /ROOT/ aliased path {target} -> {}", path.display());
 
-  None
+  existing_file(&path)
 }
 
-/// Tries to resolve a path by checking various file extensions.
-/// Handles three cases:
-/// 1. Path already has a valid extension (e.g., `.js`, `.ts`) - use as-is, or
-///    with a different code extension
-/// 2. Path has a partial extension (e.g., `.stylex`) - append additional
-///    extensions
-/// 3. Path has no extension - try each extension
-///
-/// Returns `Some(path)` if a valid file is found, `None` otherwise.
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn try_resolve_with_extensions(base_path: &Path) -> Option<PathBuf> {
-  // First check if the path exists as-is
-  if fs::metadata(base_path).is_ok() {
-    return Some(base_path.to_path_buf().clean());
-  }
+/// Finds the real path of a file, as it is written or with another extension.
+fn existing_file(path: &Path) -> Option<PathBuf> {
+  with_each_extension(&path.to_string_lossy())
+    .find_map(|path| real_file(&PathBuf::from(path).clean()))
+}
 
-  let path_str = base_path.to_string_lossy();
+/// The targets of each alias that agrees with the import.
+// JS-parity: `possibleAliasedPaths`.
+pub(crate) fn alias_targets(import_path_str: &str, aliases: &Aliases) -> Vec<String> {
+  let mut result = vec![];
 
-  for ext in EXTENSIONS.iter() {
-    // Skip if the path already ends with this extension (we already checked it
-    // above)
-    if path_str.ends_with(ext) {
+  for (alias, targets) in aliases {
+    let Some((before, rest)) = alias.split_once('*') else {
+      if alias == import_path_str {
+        result.extend(targets.iter().cloned());
+      }
       continue;
-    }
-
-    let path_to_check = if let Some(existing_ext) = base_path.extension() {
-      let existing_ext_str = existing_ext.to_string_lossy();
-      // Check if this is already a valid extension
-      if EXTENSIONS
-        .iter()
-        .any(|e| e.ends_with(existing_ext_str.as_ref()))
-      {
-        // Already has a valid extension and was checked above. The file can still have a
-        // different code extension.
-        return paths_with_other_extension(&path_str)
-          .map(PathBuf::from)
-          .find(|path| fs::metadata(path).is_ok())
-          .map(|path| path.clean());
-      } else {
-        // Has a partial extension like .stylex, append the new extension
-        PathBuf::from(format!("{}{}", base_path.display(), ext))
-      }
-    } else {
-      // No extension, append one
-      PathBuf::from(format!("{}{}", base_path.display(), ext))
     };
+    // Babel ignores the text after a second star.
+    let after = rest.split_once('*').map_or(rest, |(after, _)| after);
 
-    if fs::metadata(&path_to_check).is_ok() {
-      return Some(path_to_check.clean());
-    }
-  }
+    if import_path_str.starts_with(before) && import_path_str.ends_with(after) {
+      // The two parts can use the same characters. Nothing is then left for the star.
+      let end = (import_path_str.len() - after.len()).max(before.len());
+      let replacement = &import_path_str[before.len()..end];
 
-  None
-}
-
-pub(crate) fn possible_aliased_paths(import_path_str: &str, aliases: &Aliases) -> Vec<PathBuf> {
-  let mut result = vec![PathBuf::from(import_path_str)];
-
-  if aliases.is_empty() {
-    return result;
-  }
-
-  for (alias, values) in aliases.iter() {
-    if let Some((before, after)) = alias.split_once('*') {
-      if let Some(replacement_string) = import_path_str
-        .strip_prefix(before)
-        .and_then(|rest| rest.strip_suffix(after))
-      {
-        for value in values {
-          result.push(PathBuf::from(value.replace('*', replacement_string)));
-        }
-      }
-    } else if alias == import_path_str {
-      result.extend(values.iter().map(PathBuf::from));
+      result.extend(
+        targets
+          .iter()
+          .map(|target| target.replace('*', replacement)),
+      );
     }
   }
 

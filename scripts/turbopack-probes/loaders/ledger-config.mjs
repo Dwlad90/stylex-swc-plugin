@@ -1,7 +1,7 @@
 /**
- * Makes the Next.js config of the ledger fixture. The config wrapper of the
- * feature does the same work: it reads the ledger id, or makes the ledger with
- * a new id.
+ * Makes the Next.js config of the ledger fixture. It reads the ledger id, or
+ * makes the ledger with a new id, and gives the id to each loader as an option.
+ * The plugin does not do that: its loaders watch a file with the id.
  */
 
 import { randomUUID } from 'node:crypto';

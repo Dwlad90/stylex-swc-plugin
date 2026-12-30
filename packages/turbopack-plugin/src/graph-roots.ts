@@ -6,11 +6,13 @@
  * only. This file loads no compiler.
  */
 
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
 import type * as FastGlob from 'fast-glob';
+
+import { isFile } from './file-state';
 
 /**
  * The files of the App Router that can render an element, without extension.
@@ -50,14 +52,9 @@ export interface GraphRoots {
   readonly unusedGlobs: readonly string[];
 }
 
-/** Tells whether a path is a file, or a link to one. A link that goes in a circle is not. */
-function isFile(file: string): boolean {
-  try {
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
+/** Tells whether a file is in a private folder, such as `_drafts`, which has no routes. */
+const isPrivate = (file: string): boolean =>
+  file.split(path.sep).some(part => part.startsWith('_'));
 
 /** Lists the files of a route directory whose name matches the pattern. */
 function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: RegExp): string[] {
@@ -73,12 +70,29 @@ function listRouteFiles(projectDir: string, name: 'app' | 'pages', fileName: Reg
   return (
     readdirSync(directory, { recursive: true, encoding: 'utf8' })
       .filter(file => fileName.test(path.basename(file)))
+      // The Pages Router has no private folders.
+      .filter(file => name === 'pages' || !isPrivate(file))
       .map(file => path.join(directory, file))
       // A directory can have such a name, for the route `/docs/next.js`. A link can go to a file
       // that is absent, and Next.js skips it too.
       .filter(isFile)
   );
 }
+
+/** The extensions that Turbopack tries for an import, in its order, if the config has no others. */
+const MODULE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.mjs'];
+
+/**
+ * Finds the components that Next.js uses for each MDX file. The compiled MDX file imports
+ * them, and the user does not write this import. As for each import, a file is before a
+ * directory with an `index` file.
+ */
+const listMdxComponents = (projectDir: string): string[] =>
+  ['mdx-components', path.join('src', 'mdx-components')]
+    .flatMap(name => [name, path.join(name, 'index')])
+    .flatMap(name => MODULE_EXTENSIONS.map(extension => path.join(projectDir, name + extension)))
+    .filter(isFile)
+    .slice(0, 1);
 
 /**
  * The directory where the search of a glob starts: the part before its first pattern. An
@@ -149,7 +163,21 @@ function listExtractionRoots(projectDir: string, globs: readonly string[]): Glob
   });
 }
 
-/** Lists the route files of both routers, and the files of `extractionRoots`. */
+/**
+ * The real path of a file, with the letter case of the disk.
+ *
+ * On macOS and Windows, a glob can name a directory in a different case. Only the native
+ * function corrects this, but on Windows it can also give the network path of a drive. The
+ * JavaScript loader does not get that path.
+ */
+function realPathOf(file: string): string {
+  const real = realpathSync(file);
+  const native = realpathSync.native(file);
+
+  return native.toLowerCase() === real.toLowerCase() ? native : real;
+}
+
+/** Lists the route files of both routers, the MDX components, and the files of `extractionRoots`. */
 export function listGraphRoots({
   projectDir,
   pageExtensions = DEFAULT_PAGE_EXTENSIONS,
@@ -164,13 +192,14 @@ export function listGraphRoots({
     ),
     // Each file in this directory is a route, or a file such as `_app`.
     ...listRouteFiles(projectDir, 'pages', new RegExp(extension)),
+    ...listMdxComponents(projectDir),
   ];
   const extra = listExtractionRoots(projectDir, extractionRoots);
 
   return {
     // The JavaScript loader gets the real path of a module, and the two must agree.
     files: Array.from(
-      new Set([...routes, ...extra.flatMap(({ files }) => files)].map(file => realpathSync(file)))
+      new Set([...routes, ...extra.flatMap(({ files }) => files)].map(realPathOf))
     ).sort(),
     unusedGlobs: extra.filter(({ files }) => files.length === 0).map(({ glob }) => glob),
   };

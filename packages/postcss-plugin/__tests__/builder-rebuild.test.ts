@@ -167,6 +167,13 @@ describe('PostCSS builder file results', () => {
 
     expect(watchedWith([['a-plugin', {}]])).toEqual([]);
 
+    // Nothing writes a record in the `cwd` directory now, so one there is old.
+    const oldRecord = path.join(cwd, '.stylexswc', 'swc-plugins');
+
+    fs.mkdirSync(path.dirname(oldRecord), { recursive: true });
+    fs.writeFileSync(oldRecord, 'hash');
+    expect(watchedWith([['a-plugin', {}]])).toEqual([]);
+
     fs.mkdirSync(path.dirname(record), { recursive: true });
     fs.writeFileSync(record, 'hash');
     expect(watchedWith([['a-plugin', {}]])).toEqual([{ type: 'dependency', file: record }]);

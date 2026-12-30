@@ -2,11 +2,11 @@
 
 import { inspect } from 'node:util';
 
-import type { StyleXPluginOption } from '@stylexswc/webpack-plugin';
+import { writeRegExpAsJson } from '@stylexswc/plugin-shared/regexp';
 import nextPackage from 'next/package.json';
 
-import { PLUGIN_NAME, WEBPACK_ONLY_OPTIONS } from './turbopack-options';
-import type { StyleXTurbopackOptions } from './turbopack-options';
+import { PLUGIN_NAME } from './turbopack-options';
+import type { StyleXTurbopackOptions, WebpackOnlyOption } from './turbopack-options';
 
 /**
  * The oldest Next.js release that the CI tests. The minor release 16.4 is the first one that
@@ -29,6 +29,20 @@ function assertList(name: 'extractionPackages' | 'extractionRoots', value: unkno
   }
 }
 
+/**
+ * Refuses a config function and a promise of a config. A spread of these gives an empty object,
+ * with no error, so the build would lose the config of the user.
+ *
+ * @param correctCall - How to call the plugin in a config function, for the message.
+ */
+export function assertConfigObject(nextConfig: unknown, correctCall: string): void {
+  if (typeof nextConfig === 'function' || nextConfig instanceof Promise) {
+    throw new TypeError(
+      `${PLUGIN_NAME}: give the Next.js config as an object, not as a function or a promise. In a config function, write: phase => ${correctCall}.`
+    );
+  }
+}
+
 /** A wrong word, such as `'frist'`, would select the default with no message. */
 export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'missingStyles'>(
   name: Name,
@@ -42,19 +56,37 @@ export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'miss
   }
 }
 
+/** A value in the options that JSON cannot hold. */
+interface LostValue {
+  readonly name: string;
+  /** What the value is, for a message. */
+  readonly kind: string;
+}
+
+/** Tells what the value is if JSON drops it, or writes `null` in its place, with no message. */
+function lostKindOf(value: unknown): string | undefined {
+  if (typeof value === 'function') {
+    return 'a function';
+  }
+
+  return typeof value === 'number' && !Number.isFinite(value) ? String(value) : undefined;
+}
+
 /**
- * Gives the name of each option that is or contains a function. Turbopack gets the options of
- * a loader as JSON. It drops a function with no message, or writes `null` in an array.
+ * Finds the functions, and the numbers such as `Infinity`, in the options. Turbopack gets the
+ * options of a loader as JSON.
  */
-function functionNamesIn(options: object): string[] {
+function lostValuesIn(options: object): LostValue[] {
   // The loop goes through the values that it adds. A value can contain itself.
   const pending: Array<[name: string, value: unknown]> = Object.entries(options);
   const seen = new Set<unknown>();
-  const names: string[] = [];
+  const found: LostValue[] = [];
 
   for (const [name, value] of pending) {
-    if (typeof value === 'function') {
-      names.push(name);
+    const kind = lostKindOf(value);
+
+    if (kind !== undefined) {
+      found.push({ name, kind });
     } else if (typeof value === 'object' && value !== null && !seen.has(value)) {
       seen.add(value);
 
@@ -64,64 +96,183 @@ function functionNamesIn(options: object): string[] {
     }
   }
 
-  return names;
+  return found;
 }
 
-/** Refuses a function in the options of the carrier setup. */
-export function assertNoFunctions(
+/** Refuses a value that JSON cannot hold in the options of the carrier setup. */
+export function assertNoLostValues(
   options: Pick<
     StyleXTurbopackOptions,
     'extractionPackages' | 'rsOptions' | 'stylexImports' | 'useCSSLayers'
   >
 ): void {
-  const [name] = functionNamesIn(options);
+  const [lost] = lostValuesIn(options);
 
-  if (name !== undefined) {
+  if (lost !== undefined) {
     throw new TypeError(
-      `${PLUGIN_NAME}: ${name} is a function, and Next.js cannot give a function to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
+      `${PLUGIN_NAME}: ${lost.name} is ${lost.kind}, and Next.js cannot give this value to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
     );
   }
 }
 
 /**
- * Writes a warning for the functions in the options of the PostCSS setup. An error would stop
- * a build that worked before this check.
+ * Writes a warning for the values in the options of the PostCSS setup that JSON cannot hold. An
+ * error would stop a build that worked before this check.
  */
-export function warnAboutFunctions(
+export function warnAboutLostValues(
   options: Pick<StyleXTurbopackOptions, 'rsOptions' | 'stylexImports'>
 ): void {
-  const names = functionNamesIn(options);
+  const names = lostValuesIn(options).map(({ name }) => name);
 
   if (names.length > 0) {
     console.warn(
-      `${PLUGIN_NAME}: Next.js cannot give a function to a Turbopack loader, so the loader does not get these values: ${names.join(', ')}. Use values that JSON can hold, or remove the functions.`
+      `${PLUGIN_NAME}: Next.js gives the options to a Turbopack loader as JSON, which cannot hold a function, NaN or Infinity. The loader does not get these values: ${names.join(', ')}. Use values that JSON can hold, or remove them.`
+    );
+  }
+}
+
+/** Tells whether JSON can hold the value. It cannot hold a circle, a BigInt or very many levels. */
+function canWrite(value: unknown): boolean {
+  try {
+    JSON.stringify(value, writeRegExpAsJson);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The first property of the value that JSON cannot hold. */
+const unwritablePartOf = (value: unknown): [name: string, part: unknown] | undefined =>
+  typeof value === 'object' && value !== null
+    ? Object.entries(value).find(([, part]) => !canWrite(part))
+    : undefined;
+
+/**
+ * Refuses an option that `JSON.stringify` cannot write. Next.js would report it much later in the
+ * build, and not against this plugin.
+ */
+export function assertWritable(options: Partial<StyleXTurbopackOptions>): void {
+  const [option, value] = unwritablePartOf(options) ?? [];
+
+  if (option !== undefined) {
+    // Two levels are sufficient, for example `rsOptions.env`. A circle has no last level.
+    const [part] = unwritablePartOf(value) ?? [];
+    const name = part === undefined ? option : `${option}.${part}`;
+
+    throw new TypeError(
+      `${PLUGIN_NAME}: ${name} cannot be written as JSON, which Next.js needs in order to give it to a Turbopack loader. Use a value that JSON can hold, or remove the option.`
+    );
+  }
+}
+
+/**
+ * What to do with each option that this entry does not have: those of the webpack and Rspack
+ * plugins, and those of the official plugins.
+ */
+const REMEDIES: Readonly<Record<OfficialOption | RspackOption | WebpackOnlyOption, string>> = {
+  nextjsMode: 'Remove it.',
+  nextjsAppRouterMode: 'Remove it. The two routers need no option.',
+  extractCSS: "Remove it. To make the CSS with PostCSS, set cssExtraction: 'postcss'.",
+  cacheGroup: 'Remove it.',
+  stylexPackages: "Use extractionPackages, with names such as '@my-org/*'.",
+  rspackServerPersistentCache: 'Remove it.',
+  importSources: 'Use stylexImports.',
+  include: 'Use rsOptions.include.',
+  exclude: 'Use rsOptions.exclude.',
+  babelConfig: 'Remove it. This plugin does not use Babel.',
+};
+
+type RspackOption = 'rspackServerPersistentCache';
+type OfficialOption = 'babelConfig' | 'exclude' | 'importSources' | 'include';
+
+/** With `true`, these options ask for what the carrier setup always does. */
+const ALWAYS_ON = new Set(['extractCSS', 'nextjsAppRouterMode', 'nextjsMode']);
+
+/** The options that the PostCSS setup reads too. */
+type SharedOption = 'cssExtraction' | 'loaderOrder' | 'rsOptions' | 'stylexImports';
+
+/** The options that only the carrier setup reads. The type makes the list complete. */
+const CARRIER_ONLY_OPTIONS: Readonly<
+  Record<Exclude<keyof StyleXTurbopackOptions, SharedOption>, true>
+> = {
+  useCSSLayers: true,
+  carrierCss: true,
+  extractionPackages: true,
+  extractionRoots: true,
+  missingStyles: true,
+  cleanBeforeBuild: true,
+  swcPluginsKeepImports: true,
+  transformCss: true,
+};
+
+/**
+ * Writes a warning for the options that the PostCSS setup does not read. A config of the webpack
+ * plugin that gets only the new import path has such options, and then nothing makes the CSS.
+ */
+export function warnAboutUnusedOptions(options: object): void {
+  const unused = new Set(Object.keys({ ...REMEDIES, ...CARRIER_ONLY_OPTIONS }));
+  const names = Object.entries(options)
+    // `false` turns off what this setup does not do.
+    .filter(([name, value]) => unused.has(name) && value !== undefined && value !== false)
+    .map(([name]) => name);
+
+  if (names.length > 0) {
+    console.warn(
+      `${PLUGIN_NAME}: cssExtraction: 'postcss', the default, does not use these options: ${names.join(', ')}. In this setup, only @stylexswc/postcss-plugin in your PostCSS config makes the CSS. If you do not have it there, set cssExtraction: 'carrier'.`
+    );
+  }
+}
+
+/** Refuses the options that the carrier setup does not have, with the remedy for each one. */
+function assertKnownOptions(options: StyleXTurbopackOptions): void {
+  // A JavaScript config has no type check.
+  const given = new Map<string, unknown>(Object.entries(options));
+  const refused = Object.entries(REMEDIES).filter(([name]) => {
+    const value = given.get(name);
+
+    return value !== undefined && !(value === true && ALWAYS_ON.has(name));
+  });
+
+  if (refused.length > 0) {
+    throw new Error(
+      [
+        `${PLUGIN_NAME}: cssExtraction: 'carrier' does not have these options:`,
+        ...refused.map(([name, remedy]) => `  - ${name}: ${remedy}`),
+      ].join('\n')
+    );
+  }
+}
+
+/**
+ * The name of a package, without a path in the package. A `*` can be in the part after the scope,
+ * and a name with no scope needs one more character, or it would select each package. The other
+ * characters of a glob have no effect here, so they are an error.
+ */
+const PACKAGE_NAME = /^(?!\*+$)(?:@[^\\/@*{}?[\]!]+\/)?[^\\/@.{}?[\]!][^\\/{}?[\]!]*$/;
+
+/** The `stylexPackages` of webpack accept a part of a path, such as `@my-org/`. */
+function assertPackageNames(names: readonly unknown[]): void {
+  const wrong = names.findIndex(name => typeof name !== 'string' || !PACKAGE_NAME.test(name));
+
+  if (wrong !== -1) {
+    throw new TypeError(
+      `${PLUGIN_NAME}: extractionPackages must have the names of packages, such as '@my-org/ui' or '@my-org/*', but it has ${inspect(names[wrong])}.`
     );
   }
 }
 
 /** Stops with an error if the carrier setup cannot work here. */
 export function assertCarrierSetup(options: StyleXTurbopackOptions): void {
-  const { loaderOrder = 'first', extractionPackages, extractionRoots } = options;
+  const { loaderOrder = 'first', extractionPackages = [], extractionRoots } = options;
 
   assertOneOf('missingStyles', options.missingStyles, ['error', 'warn']);
 
   assertList('extractionPackages', extractionPackages);
   assertList('extractionRoots', extractionRoots);
 
-  // A config that comes from a different bundler can have one of these options.
-  const given: StyleXPluginOption = options;
-  const webpackOption = WEBPACK_ONLY_OPTIONS.find(name => given[name] !== undefined);
-
-  if (webpackOption !== undefined) {
-    const remedy =
-      webpackOption === 'stylexPackages'
-        ? 'Use extractionPackages for the names of the packages.'
-        : 'Remove it.';
-
-    throw new Error(
-      `${PLUGIN_NAME}: cssExtraction: 'carrier' does not use ${webpackOption}. ${remedy}`
-    );
-  }
+  assertPackageNames(extractionPackages);
+  assertKnownOptions(options);
 
   if (!isSupportedNextVersion(nextPackage.version)) {
     throw new Error(

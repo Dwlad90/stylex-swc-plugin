@@ -3,6 +3,7 @@
 import { copyFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { readInstalledNext } from '../../lib/next.mjs';
 import { runPnpm } from '../../lib/process.mjs';
 
 const REPOSITORY = path.join(import.meta.dirname, '..', '..', '..');
@@ -25,8 +26,6 @@ const PACKAGE_DIRS = {
 };
 
 const COMMAND_TIMEOUT_MS = 300_000;
-
-const versionOf = dir => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).version;
 
 async function pnpm(args, cwd) {
   const { code, output } = await runPnpm(args, { cwd, timeoutMs: COMMAND_TIMEOUT_MS });
@@ -68,7 +67,12 @@ export async function installApplication(root, version) {
   }
 
   // The repository root has no StyleX. This is the version that the examples use.
-  const stylex = path.join(REPOSITORY, 'apps/nextjs-example/node_modules/@stylexjs/stylex');
+  const { version: stylexVersion } = JSON.parse(
+    readFileSync(
+      path.join(REPOSITORY, 'apps/nextjs-example/node_modules/@stylexjs/stylex/package.json'),
+      'utf8'
+    )
+  );
 
   writeFileSync(
     path.join(root, 'package.json'),
@@ -76,7 +80,7 @@ export async function installApplication(root, version) {
       private: true,
       dependencies: {
         ...packed,
-        '@stylexjs/stylex': versionOf(stylex),
+        '@stylexjs/stylex': stylexVersion,
         '@types/node': '24',
         '@types/react': '19',
         next: version,
@@ -102,16 +106,9 @@ export async function installApplication(root, version) {
 
   await pnpm(['install'], root);
 
-  const packageDir = name => path.join(root, 'node_modules', name);
-
   for (const addon of addons) {
-    copyFileSync(path.join(COMPILER, addon), path.join(packageDir(COMPILER_NAME), addon));
+    copyFileSync(path.join(COMPILER, addon), path.join(root, 'node_modules', COMPILER_NAME, addon));
   }
 
-  return {
-    appDir: path.join(root, 'app'),
-    nextVersion: versionOf(packageDir('next')),
-    reactVersion: versionOf(packageDir('react')),
-    nextBin: path.join(packageDir('next'), 'dist', 'bin', 'next'),
-  };
+  return { appDir: path.join(root, 'app'), ...readInstalledNext(root) };
 }

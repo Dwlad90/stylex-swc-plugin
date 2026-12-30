@@ -1162,6 +1162,56 @@ export const styles = stylex.create({
     }
   });
 
+  // The first page is not complete when the second one asks, so no name is known yet.
+  test('gives one name to pages that ask at the same time while the rules change', async () => {
+    const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    const waiting = answers.map(({ promise }) => promise);
+    // Each later call ends immediately.
+    const transformCss = vi.fn<(css: string) => Promise<string>>(
+      css => waiting.shift() ?? Promise.resolve(css)
+    );
+    const root = await writeFixtureRoot('.stylex-vite-names-', {
+      ...linkFixtureFiles,
+      'late.js': buildFixtureSource.replace("'red'", "'blue'"),
+    });
+    const server = await createServer({
+      configFile: false,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      plugins: linkFixturePlugins(true, { fileName: 'stylex.[hash].css', transformCss }),
+      root,
+      server: { middlewareMode: true, preTransformRequests: false, watch: NO_FILE_EVENTS },
+    });
+    const hrefOf = async () =>
+      /href="([^"]+)"/.exec(await server.transformIndexHtml('/index.html', buildFixtureHtml))?.[1];
+
+    try {
+      await server.transformRequest('/main.js');
+
+      const first = hrefOf();
+
+      await vi.waitFor(() => expect(transformCss).toHaveBeenCalledTimes(1));
+      await server.transformRequest('/late.js');
+
+      const second = hrefOf();
+
+      await vi.waitFor(() => expect(transformCss).toHaveBeenCalledTimes(2));
+      // The request that started last ends first.
+      answers[1]?.resolve('.newer{}');
+
+      const name = await second;
+
+      answers[0]?.resolve('.older{}');
+
+      expect(name).toMatch(/^\/stylex\.[0-9a-f]+\.css$/);
+      expect(await first).toBe(name);
+      expect(await hrefOf()).toBe(name);
+    } finally {
+      for (const { resolve } of answers) resolve('');
+      await server.close();
+    }
+  });
+
   // The build must get the edit, and not what the dev server knew.
   test('builds the newest rules after its dev server closed', async () => {
     const root = await writeFixtureRoot('.stylex-vite-dev-build-', {

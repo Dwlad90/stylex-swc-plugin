@@ -1054,16 +1054,19 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
 
         // The dev server answers to one name, also if the name has a hash and the rules change.
         // Thus only the first HTML needs the CSS for the name.
-        const linkedFileName = (isDev && cssFileName) || (await stylesheetPath());
+        const ownFileName = (isDev && cssFileName) || (await stylesheetPath());
 
-        if (!linkedFileName) return reportTags;
+        if (!ownFileName) return reportTags;
 
         // Deliberately the base-less path, unlike the href below. It is sent
         // as an HMR path, which is base-less, and matched against request
         // URLs, which still carry the base: the middleware is registered from
         // `configureServer`, so it runs ahead of Vite's own base middleware.
         // Hence the substring match there rather than an exact one.
-        if (isDev) cssFileName ??= linkedFileName;
+        if (isDev) cssFileName ??= ownFileName;
+
+        // A different page can have set the name while this one waited for its own.
+        const linkedFileName = (isDev && cssFileName) || ownFileName;
 
         return [
           {

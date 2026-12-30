@@ -92,27 +92,28 @@ export type PackageLookups = Map<string, Package | undefined>;
 export function nearestPackageOf(file: string, lookups?: PackageLookups): Package | undefined {
   const directory = path.dirname(file);
 
+  // Nothing is above the root of the disk.
+  if (directory === file) {
+    return undefined;
+  }
+
   if (lookups?.has(directory)) {
     return lookups.get(directory);
   }
 
-  const found = findPackage(file, directory, lookups);
+  const found = findPackage(directory, lookups);
 
   lookups?.set(directory, found);
 
   return found;
 }
 
-function findPackage(
-  file: string,
-  directory: string,
-  lookups?: PackageLookups
-): Package | undefined {
+function findPackage(directory: string, lookups?: PackageLookups): Package | undefined {
   const manifest = path.join(directory, 'package.json');
   const state = fileStateOf(manifest);
 
   if (state === undefined) {
-    return directory === file ? undefined : nearestPackageOf(directory, lookups);
+    return nearestPackageOf(directory, lookups);
   }
 
   const known = packages.get(manifest);
@@ -151,9 +152,10 @@ export function namedPackageOf(file: string, lookups?: PackageLookups): Package 
  */
 export function packagesAbove(file: string, lookups?: PackageLookups): Package[] {
   const found = nearestPackageOf(file, lookups);
-  const modules = `${path.sep}node_modules${path.sep}`;
+  // The directory that holds the last `node_modules`, with a separator at its end.
+  const holder = file.slice(0, file.lastIndexOf(`${path.sep}node_modules${path.sep}`) + 1);
 
-  return found === undefined || found.directory.length <= file.lastIndexOf(modules)
+  return found === undefined || holder.startsWith(found.directory)
     ? []
     : [found, ...packagesAbove(found.directory, lookups)];
 }

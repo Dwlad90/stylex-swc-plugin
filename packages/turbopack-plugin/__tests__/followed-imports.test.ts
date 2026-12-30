@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { beforeEach, describe, expect, test } from 'vitest';
 
+import { namedPackageOf, packagesAbove } from '../src/package-of';
+import type { Package } from '../src/package-of';
 import { runRulesGraph, styled, writeFiles } from './run-rules-graph';
 import { makeTemporaryDirectory } from './temporary-directory';
 
@@ -405,6 +407,30 @@ describe('the imports whose rules are in the stylesheet', () => {
     writePackage('app/node_modules/ui', 'ui');
 
     expect(await searchesFor('ui/x', `app/node_modules/ui/${levels}x.js`)).toBe(1);
+  });
+
+  // The project of a container can be at the root of the disk, where a test writes no file.
+  test('a package below the root of the disk does not have the package of the root', () => {
+    const { root } = path.parse(workspace);
+    const directory = path.join(root, 'node_modules', 'ui');
+    const project: Package = {
+      directory: root,
+      manifest: path.join(root, 'package.json'),
+      version: '1',
+      hasBrowserMap: false,
+      selectsByRuntime: true,
+      hasRuntimeImports: false,
+    };
+    const lookups = new Map([
+      [directory, project],
+      [path.join(root, 'src'), project],
+      [root, project],
+    ]);
+
+    expect(packagesAbove(path.join(directory, 'index.js'), lookups)).toEqual([]);
+    expect(packagesAbove(path.join(root, 'src', 'index.js'), lookups)).toEqual([project]);
+    // The project has no name, and no package is above it.
+    expect(namedPackageOf(path.join(root, 'src', 'index.js'), lookups)).toBeUndefined();
   });
 
   test('take five searches for an alias to a different package', async () => {

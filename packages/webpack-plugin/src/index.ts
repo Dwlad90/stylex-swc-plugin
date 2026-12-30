@@ -60,7 +60,7 @@ export default class StyleXPlugin {
     core.resolveDevOption(compiler.options.mode);
 
     const carrierPattern = core.getCarrierPattern();
-    const chunkHashMeta = core.buildChunkHashMeta(PACKAGE_NAME);
+    const updateChunkHash = core.createChunkHashUpdater(PACKAGE_NAME, chunkName);
     const loaderHash = core.buildLoaderHash();
     // Without a name, webpack writes the options as JSON for each module, and
     // stops at an option that JSON cannot hold.
@@ -96,9 +96,7 @@ export default class StyleXPlugin {
 
       // Plugin options change the generated CSS without any module changing;
       // mix them into chunk hashes so long-term caching notices.
-      compilation.hooks.chunkHash.tap(PLUGIN_NAME, (_chunk, hash) => {
-        hash.update(chunkHashMeta);
-      });
+      compilation.hooks.chunkHash.tap(PLUGIN_NAME, updateChunkHash);
 
       // Apply loader to JS modules.
       NormalModule.getCompilationHooks(compilation).loader.tap(

@@ -189,6 +189,12 @@ new StylexPlugin({
 In a watch build, the plugin calls this function again only if the StyleX CSS
 changed.
 
+With `[chunkhash]` in the file name, a change of the source of this function gives
+the stylesheet a new name. A change of a value that the function reads from
+outside, such as a different version of a PostCSS plugin, does not. Use
+`[contenthash]` with `optimization.realContentHash`, which is on in production,
+to get a new name for each change of the CSS.
+
 ### `extractCSS`
 
 - Type: `boolean`

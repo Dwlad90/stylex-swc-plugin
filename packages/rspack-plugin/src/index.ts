@@ -103,16 +103,14 @@ export default class StyleXPlugin {
       }
     );
 
-    const chunkHashMeta = Buffer.from(core.buildChunkHashMeta(PACKAGE_NAME));
+    const updateChunkHash = core.createChunkHashUpdater(PACKAGE_NAME, chunkName);
 
     const { Compilation } = compiler.webpack;
 
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, compilation => {
       // Plugin options change the generated CSS without any module changing;
       // mix them into chunk hashes so long-term caching notices.
-      compilation.hooks.chunkHash.tap(PLUGIN_NAME, (_chunk, hash) => {
-        hash.update(chunkHashMeta);
-      });
+      compilation.hooks.chunkHash.tap(PLUGIN_NAME, updateChunkHash);
 
       // rspack rule transport: rebuild the rules map from the dummy-import
       // queries embedded in module identifiers, then publish for the Next.js

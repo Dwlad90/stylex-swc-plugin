@@ -566,6 +566,36 @@ export function describeBundler<Plugin>(name: string, bundler: Bundler<Plugin>):
     expect(css).toContain('color:red');
   });
 
+  // The function runs after the bundler makes the names, so its source must be in the hash.
+  test(`${name}: a different transformCss changes only the chunk hash of the stylesheet`, async () => {
+    const project = createProject({
+      'entry.js': entryOf('box'),
+      'box.js': styledModule('box', "color: 'red'"),
+    });
+    const namesWith = async (transformCss?: StyleXPluginOption['transformCss']) => {
+      const { files } = await project.build({
+        filename: '[name].[chunkhash].js',
+        plugin: bundler.createPlugin({ rsOptions: RS_OPTIONS, transformCss }),
+      });
+      const names = Object.keys(files);
+
+      return {
+        sheet: names.find(file => file.endsWith('.css')),
+        entry: names.find(file => file.startsWith('main.')),
+      };
+    };
+    const plain = await namesWith();
+    const first = await namesWith(css => `${css}/* 1 */`);
+    const second = await namesWith(async css => Buffer.from(`${css}/* 2 */`));
+
+    expect(plain.sheet).toBeDefined();
+    expect(new Set([plain.sheet, first.sheet, second.sheet]).size).toBe(3);
+    expect(await namesWith(css => `${css}/* 1 */`)).toEqual(first);
+    expect(await namesWith()).toEqual(plain);
+    expect(plain.entry).toBeDefined();
+    expect([first.entry, second.entry]).toEqual([plain.entry, plain.entry]);
+  });
+
   test(`${name}: a new rule changes the content hash of the stylesheet`, async () => {
     const project = createProject({
       'entry.js': entryOf('box'),

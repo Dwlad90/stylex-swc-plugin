@@ -322,6 +322,30 @@ export class StyleXPluginCore {
   }
 
   /**
+   * Makes the function that adds the options to the hash of a chunk. `transformCss` runs after
+   * the bundler makes the names of the files, so its source is in the hash of the stylesheet. It
+   * is not in the other chunks, because it does not change them.
+   */
+  createChunkHashUpdater(
+    packageName: string,
+    chunkName: string
+  ): (chunk: { readonly name?: string | null }, hash: { update(data: Buffer): unknown }) => void {
+    const meta = Buffer.from(this.buildChunkHashMeta(packageName));
+    const transformMeta =
+      this.transformCss === identityTransform
+        ? undefined
+        : Buffer.from(writeOptionsAsText({ transformCss: this.transformCss }));
+
+    return ({ name }, hash) => {
+      hash.update(meta);
+
+      if (transformMeta !== undefined && name === chunkName) {
+        hash.update(transformMeta);
+      }
+    };
+  }
+
+  /**
    * A hash of all that decides the result of the loader for a source file: the options, the
    * order of the loaders, the file filters and the versions. A bundler that keeps modules on
    * the disk must not use a module that has a different hash. Call it after resolveDevOption().

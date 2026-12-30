@@ -7,9 +7,12 @@ use std::{
   time::{SystemTime, UNIX_EPOCH},
 };
 
+use path_clean::PathClean;
 use stylex_utils::collections::Aliases;
 
-use crate::resolvers::{alias_targets, file_not_found_error, resolve_file_path};
+use crate::resolvers::{
+  alias_targets, file_not_found_error, resolve_file_path, without_verbatim_prefix,
+};
 
 fn fixture_root(name: &str) -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -448,4 +451,71 @@ fn without_verbatim_prefix_gives_the_usual_path() {
       PathBuf::from(expected)
     );
   }
+}
+
+/// A development server is one long process, and the resolvers keep what they read. A file that
+/// got another extension must thus not have its old path.
+#[test]
+fn resolve_file_path_follows_a_file_that_gets_another_extension() {
+  let dir = temp_dir("renamed ü 😀");
+  let source_file = dir.join("pages/home.js");
+  let package = dir.join("node_modules/tokens");
+
+  fs::create_dir_all(dir.join("pages")).unwrap();
+  fs::create_dir_all(&package).unwrap();
+  // macOS keeps its temporary directory behind a symbolic link.
+  let real_dir = fs::canonicalize(&dir).unwrap();
+
+  let relative_alias = Aliases::from_iter([("@/*".to_string(), vec!["../*".to_string()])]);
+
+  for (import_path, directory, aliases) in [
+    ("@/colors.stylex", ".", &relative_alias),
+    (
+      "tokens/colors.stylex",
+      "node_modules/tokens",
+      &Aliases::default(),
+    ),
+  ] {
+    let file_with = |extension: &str| {
+      real_dir
+        .join(directory)
+        .join(format!("colors.stylex.{extension}"))
+        .clean()
+    };
+    let resolve = || {
+      resolve_file_path(
+        import_path,
+        source_file.to_str().unwrap(),
+        dir.to_str().unwrap(),
+        aliases,
+        None,
+      )
+      .map(|file| without_verbatim_prefix(fs::canonicalize(&file).unwrap_or(file)))
+      .ok()
+    };
+
+    fs::write(file_with("ts"), "").unwrap();
+
+    // The second round goes back to files that the resolvers know as absent.
+    for (old, new) in [
+      ("ts", "tsx"),
+      ("tsx", "js"),
+      ("js", "ts"),
+      ("ts", "jsx"),
+      ("jsx", "ts"),
+    ] {
+      assert_eq!(resolve(), Some(without_verbatim_prefix(file_with(old))));
+      fs::rename(file_with(old), file_with(new)).unwrap();
+      assert_eq!(
+        resolve(),
+        Some(without_verbatim_prefix(file_with(new))),
+        "{import_path}: {old} to {new}"
+      );
+    }
+
+    fs::remove_file(file_with("ts")).unwrap();
+    assert_eq!(resolve(), None);
+  }
+
+  fs::remove_dir_all(dir).unwrap();
 }

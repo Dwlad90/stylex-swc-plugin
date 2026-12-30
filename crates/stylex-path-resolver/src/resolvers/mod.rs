@@ -127,19 +127,24 @@ pub fn resolve_file_path(
   } else {
     let root_path = Path::new(root_path);
     let root_dir = root_dir.map(Path::new);
-    let resolved = resolve_with_kept_files(
-      import_path_str,
-      source_file_dir,
-      root_path,
-      aliases,
-      root_dir,
-    );
+    let search = || {
+      resolve_with_kept_files(
+        import_path_str,
+        source_file_dir,
+        root_path,
+        aliases,
+        root_dir,
+      )
+    };
 
-    if resolved.is_none() {
-      forget_kept_files();
+    match search() {
+      Some(file) if file.exists() => Some(file),
+      // The resolvers can have kept a file that the user moved, so it needs a second search.
+      kept_file => {
+        forget_kept_files();
+        kept_file.and_then(|_| search())
+      },
     }
-
-    resolved
   };
 
   resolved.ok_or_else(|| file_not_found_error(import_path_str))
@@ -179,7 +184,8 @@ fn resolve_with_kept_files(
 /// Makes the next search read the disk again.
 ///
 /// The resolvers also keep that a file does not exist. A development server must find such a
-/// file after the user adds it. An import with no file stops the compile, so this is rare.
+/// file after the user adds it, or after the user gives it another extension. An import with no
+/// file stops the compile, so this is rare.
 fn forget_kept_files() {
   let _no_search = KEPT_FILES.write();
 

@@ -314,6 +314,51 @@ describe('StyleXPluginCore work for each rebuild', () => {
     expect(core.getStyleXCSS()).toBe('.x1abcd{color:red}');
   });
 
+  test.each([
+    'null',
+    '1',
+    '"text"',
+    '{}',
+    '{"length":1}',
+    'true',
+    '{"__proto__":[]}',
+    '[1]',
+    '[null]',
+    '',
+  ])('ignores a query whose rules are %s and not a list of rules', async rules => {
+    const core = createCore();
+    const { search } = new URL(
+      `stylex-virtual.css?${new URLSearchParams({ stylex: rules })}`,
+      'x:/'
+    );
+
+    core.collectFromIdentifiers([
+      { identifier: () => `css|/dist/stylex-virtual.css${search}|0` },
+      ...modules,
+    ]);
+
+    expect(core.stylexRules.size).toBe(1);
+    expect(await finalize(core)).toBe('.x1abcd{color:red}');
+  });
+
+  test('reads a query with an empty list and one with very many rules', () => {
+    const core = createCore();
+    const many = Array.from({ length: 20_000 }, (_rule, index) => [
+      `x${index}`,
+      { ltr: `.x${index}{content:"🎨"}`, rtl: null },
+      3000,
+    ]);
+
+    core.collectFromIdentifiers(
+      [[], many].map(rules => ({
+        identifier: () =>
+          `css|/dist/stylex-virtual.css?${new URLSearchParams({ stylex: JSON.stringify(rules) })}|0`,
+      }))
+    );
+
+    expect(Array.from(core.stylexRules.values(), rules => rules.length)).toEqual([0, 20_000]);
+  });
+
   test('calls transformCss again only for a new sheet or a new asset name', async () => {
     const transformCss = vi.fn(async (css: string) => `${css}/* done */`);
     const core = createCore({ transformCss });

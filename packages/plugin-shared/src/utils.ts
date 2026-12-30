@@ -82,7 +82,10 @@ export function dummyImportQueryOf(identifier: string): string | undefined {
   return /stylex-virtual\.css\?([^|]+)/.exec(identifier)?.[1];
 }
 
-/** Reads the rules from the query of a dummy import. */
+/**
+ * Reads the rules from the query of a dummy import. A different tool can make a query that has
+ * no list of rules, and such a query gives `null`.
+ */
 export function parseStylexRulesFromQuery(query: string): StyleXRule[] | null {
   const stylex = new URLSearchParams(query).get('stylex');
 
@@ -91,7 +94,9 @@ export function parseStylexRulesFromQuery(query: string): StyleXRule[] | null {
   }
 
   try {
-    return JSON.parse(stylex) as StyleXRule[];
+    const rules: unknown = JSON.parse(stylex);
+
+    return Array.isArray(rules) && rules.every(Array.isArray) ? (rules as StyleXRule[]) : null;
   } catch {
     return null;
   }

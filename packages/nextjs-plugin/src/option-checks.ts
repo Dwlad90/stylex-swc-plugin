@@ -29,6 +29,20 @@ function assertList(name: 'extractionPackages' | 'extractionRoots', value: unkno
   }
 }
 
+/**
+ * Refuses a config function and a promise of a config. A spread of these gives an empty object,
+ * with no error, so the build would lose the config of the user.
+ *
+ * @param correctCall - How to call the plugin in a config function, for the message.
+ */
+export function assertConfigObject(nextConfig: unknown, correctCall: string): void {
+  if (typeof nextConfig === 'function' || nextConfig instanceof Promise) {
+    throw new TypeError(
+      `${PLUGIN_NAME}: give the Next.js config as an object, not as a function or a promise. In a config function, write: phase => ${correctCall}.`
+    );
+  }
+}
+
 /** A wrong word, such as `'frist'`, would select the default with no message. */
 export function assertOneOf<Name extends 'cssExtraction' | 'loaderOrder' | 'missingStyles'>(
   name: Name,

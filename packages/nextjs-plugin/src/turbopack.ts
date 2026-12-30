@@ -22,6 +22,7 @@ import type {
 import { checkStylesAfterCompile, warnWithoutSheet } from './missing-styles';
 import {
   assertCarrierSetup,
+  assertConfigObject,
   assertNoLostValues,
   assertOneOf,
   assertWritable,
@@ -289,7 +290,11 @@ function withStyleX(
     assertWritable({ rsOptions, stylexImports });
     warnAboutUnusedOptions(options);
 
-    return (nextConfig = {}) => withPostcssSetup(options, nextConfig);
+    return (nextConfig = {}) => {
+      assertConfigObject(nextConfig, 'withStyleX(options)(config(phase))');
+
+      return withPostcssSetup(options, nextConfig);
+    };
   }
 
   const loaderOptions = { rsOptions, stylexImports, useCSSLayers, extractionPackages };
@@ -298,13 +303,8 @@ function withStyleX(
   assertWritable(loaderOptions);
 
   return (nextConfig = {}) => {
-    // A spread of a function gives an empty object, with no error. In a phase that
-    // compiles nothing, Next.js would get the function in the place of the config.
-    if (typeof nextConfig === 'function') {
-      throw new TypeError(
-        `${PLUGIN_NAME}: with cssExtraction: 'carrier', give the Next.js config as an object, not as a function. If your config is a function, write: phase => withStyleX(options)(config(phase))(phase).`
-      );
-    }
+    // Next.js would get the function in the place of the config in a phase that compiles nothing.
+    assertConfigObject(nextConfig, 'withStyleX(options)(config(phase))(phase)');
 
     return refuseCopy(phase =>
       PHASES_WITHOUT_COMPILE.has(phase) ? nextConfig : withCarrierSetup(options, nextConfig, phase)

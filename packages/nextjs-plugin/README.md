@@ -163,6 +163,11 @@ same modules again for the CSS.
    import './stylex.css';
    ```
 
+This plugin accepts the Next.js config only as an object. If your config is a
+function, write `phase => withStylexTurbopack(options)(config(phase))`. If that
+function is async, wait for its result first:
+`async phase => withStylexTurbopack(options)(await config(phase))`.
+
 The PostCSS plugin finds your source files and your direct dependencies that use
 StyleX. If you set its `include` option, add the files of your packages there
 too.

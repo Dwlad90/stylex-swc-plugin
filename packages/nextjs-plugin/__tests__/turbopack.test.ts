@@ -99,6 +99,29 @@ describe('turbopack rules', () => {
     );
   });
 
+  // The spread of a function is an empty object, so the build would lose each option of the user.
+  test.each<[string, unknown]>([
+    ['a function', (): NextConfig => ({ reactStrictMode: true })],
+    ['an async function', (): Promise<NextConfig> => Promise.resolve({ reactStrictMode: true })],
+    ['a promise', Promise.resolve({ reactStrictMode: true })],
+    ['the result of the carrier setup', withStyleX({ cssExtraction: 'carrier' })()],
+  ])('refuses %s as the config, and names the form that works', (_name, config) => {
+    expect(() => withStyleX()(config as NextConfig)).toThrow(
+      /give the Next\.js config as an object, .*phase => withStyleX\(options\)\(config\(phase\)\)\.$/
+    );
+  });
+
+  // The form that the error gives.
+  test('works in a config function of the user', () => {
+    const config = (phase: string): NextConfig => ({ env: { PHASE: phase } });
+    const wrapped = (phase: string): NextConfig => withStyleX()(config(phase));
+
+    expect(wrapped('build')).toMatchObject({
+      env: { PHASE: 'build' },
+      turbopack: { rules: { '*.tsx': { loaders: [stylexLoader()] } } },
+    });
+  });
+
   test('accepts a config whose turbopack field is absent', () => {
     expect(ruleAt(buildRules({ reactStrictMode: true }), '*.mjs').loaders).toEqual([
       stylexLoader(),

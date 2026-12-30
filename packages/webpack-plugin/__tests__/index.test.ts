@@ -126,6 +126,8 @@ function createMockCompiler() {
 
       return mod.loaders;
     },
+    /** Runs the `loader` hook for one module, as webpack does in each of its builds. */
+    buildModule: (mod: { resource: string; loaders: unknown[] }) => loaderCallback?.({}, mod),
   };
 }
 
@@ -390,5 +392,36 @@ describe('@stylexswc/webpack-plugin', () => {
     expect(loadersOf(inNodeModules('my-design-system', 'tokens.js'))).toHaveLength(1);
     expect(loadersOf(inNodeModules('my-design-system-extra', 'tokens.js'))).toHaveLength(0);
     expect(loadersOf(inNodeModules('react', 'index.js'))).toHaveLength(0);
+  });
+
+  // With its unsafe cache, webpack builds the same module object again in a rebuild.
+  test.each(['page.tsx', 'stylex-virtual.css?from=page.tsx'])(
+    'adds a loader only one time to %s, which webpack builds again',
+    name => {
+      const { compiler, buildModule } = createMockCompiler();
+      const other = { loader: 'other-loader' };
+      const mod = { resource: path.join(path.sep, 'project', name), loaders: [other] };
+
+      new StyleXPlugin().apply(compiler as unknown as webpack.Compiler);
+
+      for (let build = 0; build < 3; build += 1) buildModule(mod);
+
+      expect(mod.loaders).toHaveLength(2);
+      expect(mod.loaders[0]).toBe(other);
+    }
+  );
+
+  test('adds the loader of each plugin instance, also with the same options', () => {
+    const first = createMockCompiler();
+    const second = createMockCompiler();
+    const mod = { resource: path.join(path.sep, 'project', 'page.tsx'), loaders: [] };
+
+    for (const { compiler, buildModule } of [first, second]) {
+      new StyleXPlugin().apply(compiler as unknown as webpack.Compiler);
+      buildModule(mod);
+      buildModule(mod);
+    }
+
+    expect(mod.loaders).toHaveLength(2);
   });
 });

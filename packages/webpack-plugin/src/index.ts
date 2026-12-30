@@ -22,6 +22,30 @@ const PACKAGE_NAME = '@stylexswc/webpack-plugin';
 const LOADER_HASH_KEY = `${PACKAGE_NAME} loader`;
 const DEFAULT_CARRIER_PATH = require.resolve('./stylex.css');
 
+type LoaderItem = webpack.NormalModule['loaders'][number];
+
+/** The loader of each dummy import. It has no options, so all compilers use one item. */
+const VIRTUAL_CSS_LOADER: LoaderItem = {
+  loader: stylexVirtualCssLoaderPath,
+  options: {},
+  ident: null,
+  type: null,
+};
+
+/**
+ * Adds a loader to a module that does not have it. In a rebuild, the unsafe cache of webpack
+ * gives the same module again, with the loaders that the build before it added.
+ */
+function addLoaderOnce(
+  { loaders }: webpack.NormalModule,
+  loader: LoaderItem,
+  insertMethod: 'push' | 'unshift'
+): void {
+  if (!loaders.includes(loader)) {
+    loaders[insertMethod](loader);
+  }
+}
+
 export default class StyleXPlugin {
   constructor(private readonly options: StyleXPluginOption = {}) {}
 
@@ -41,6 +65,12 @@ export default class StyleXPlugin {
     // Without a name, webpack writes the options as JSON for each module, and
     // stops at an option that JSON cannot hold.
     const optionsName = `stylex-${loaderHash}`;
+    const stylexLoader: LoaderItem = {
+      loader: stylexLoaderPath,
+      options: core.loaderOption,
+      ident: optionsName,
+      type: null,
+    };
 
     compiler.hooks.normalModuleFactory.tap(PLUGIN_NAME, nmf => {
       // A pitch loader can import the other loaders again by their request, which
@@ -96,21 +126,9 @@ export default class StyleXPlugin {
 
             // Webpack runs loaders in reverse order, so `push` makes the
             // stylex-loader run before anything else ('first').
-            const insertMethod = core.loaderOrder === 'last' ? 'unshift' : 'push';
-
-            mod.loaders[insertMethod]({
-              loader: stylexLoaderPath,
-              options: core.loaderOption,
-              ident: optionsName,
-              type: null,
-            });
+            addLoaderOnce(mod, stylexLoader, core.loaderOrder === 'last' ? 'unshift' : 'push');
           } else if (VIRTUAL_STYLEX_CSS_DUMMY_IMPORT_PATTERN.test(modResource)) {
-            mod.loaders.push({
-              loader: stylexVirtualCssLoaderPath,
-              options: {},
-              ident: null,
-              type: null,
-            });
+            addLoaderOnce(mod, VIRTUAL_CSS_LOADER, 'push');
           }
         }
       );

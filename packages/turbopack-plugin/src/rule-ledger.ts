@@ -163,8 +163,15 @@ export function recoverLostLedger(ledger: RuleLedger): void {
  */
 function removeForeignLedger(ledger: RuleLedger): void {
   const directory = ledgerDirectory(ledger.stateDir);
+  let hasEntries = false;
+
   // A different process can make a new ledger now. It writes the id first, so this reads it last.
-  const hasEntries = entryNamesIn(directory).length > 0;
+  // If the process deletes the ledger, Windows can refuse the read, and the start must not stop.
+  // If the disk always refuses it, the loader of the stylesheet gives the error.
+  ignoreDiskError(() => {
+    hasEntries = entryNamesIn(directory).length > 0;
+  });
+
   const id = savedIdIn(ledgerIdFileOf(ledger.stateDir));
   const isForeign = id === undefined ? hasEntries : !id.endsWith(idEndOf(ledger));
 

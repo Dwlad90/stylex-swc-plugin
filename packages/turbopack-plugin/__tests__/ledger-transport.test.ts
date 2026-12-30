@@ -1,6 +1,7 @@
 /** The ledger transport: the JavaScript loader and the loader of the carrier stylesheet in dev. */
 
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   readFile,
@@ -876,6 +877,24 @@ describe('a ledger from different options', () => {
     }
   );
 });
+
+// Windows refuses to read a directory that a different process deletes at that moment. The dev
+// server must start then. The other systems need a directory with no permission for this.
+test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+  'the dev server starts if the disk refuses to read the ledger',
+  async () => {
+    await load('a.js', styled(1));
+    chmodSync(ledgerDirectory(), 0o311);
+
+    try {
+      expect(() => start()).not.toThrow();
+    } finally {
+      chmodSync(ledgerDirectory(), 0o755);
+    }
+
+    expect(marksIn((await makeSheet()).css)).toEqual([1]);
+  }
+);
 
 // A directory has the name of the entry, so the read fails on each system and for each user.
 test('an entry that the disk refuses to read gives an error that names it', async () => {

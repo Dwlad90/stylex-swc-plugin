@@ -83,7 +83,7 @@ void describe('run', () => {
   });
 
   void it('puts quotes around each argument with a character that cmd reads', () => {
-    const special = ['a|b', 'a<b', 'a>b', 'a^b', '(a)', 'a,b', 'a;b', '%A%', 'a!b', ''];
+    const special = ['a|b', 'a<b', 'a>b', 'a^b', '(a)', 'a,b', 'a;b', 'a!b', 'ü 😀', ''];
     const plain = ['--filter=@stylexswc/a', 'C:\\a_b\\c-1.tgz', './a.js'];
 
     assert.deepEqual(quoteArguments([...special, ...plain]), [
@@ -91,6 +91,24 @@ void describe('run', () => {
       ...plain,
     ]);
   });
+
+  void it('doubles the last backslashes, which would else keep the quote open', () => {
+    assert.deepEqual(quoteArguments(['C:\\My Files\\', 'a b\\\\', 'C:\\My Files\\a', 'C:\\a\\']), [
+      '"C:\\My Files\\\\"',
+      '"a b\\\\\\\\"',
+      '"C:\\My Files\\a"',
+      'C:\\a\\',
+    ]);
+  });
+
+  for (const arg of ['%A%', 'a%b', 'a"b', '" & calc & "', 'a\nb', 'a\rb']) {
+    void it(`refuses ${JSON.stringify(arg)}, which quotes do not protect`, () => {
+      assert.throws(() => quoteArguments(['pack', arg]), {
+        name: 'TypeError',
+        message: `Windows cannot get this argument safely: ${JSON.stringify(arg)}. Remove each %, double quote and line break.`,
+      });
+    });
+  }
 
   void it('runs pnpm with its arguments', async () => {
     const { code, output } = await runPnpm(['--version'], { timeoutMs: 60_000 });

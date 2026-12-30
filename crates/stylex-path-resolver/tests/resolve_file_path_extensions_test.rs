@@ -4,7 +4,7 @@
 
 use std::{
   fs,
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -21,6 +21,20 @@ fn temp_dir() -> PathBuf {
   let directory = std::env::temp_dir().join(name);
   fs::create_dir_all(&directory).unwrap();
   directory
+}
+
+/// The real path of a directory, without the prefix that Windows adds. A temporary directory can
+/// have a link or a short Windows name in its path.
+fn real_directory(directory: &Path) -> PathBuf {
+  let real_path = directory.canonicalize().unwrap();
+
+  match real_path
+    .to_str()
+    .and_then(|path| path.strip_prefix(r"\\?\"))
+  {
+    Some(path) => PathBuf::from(path),
+    None => real_path,
+  }
 }
 
 /// Writes `files` into a new project, and gives the path in the project of the file that
@@ -68,11 +82,8 @@ fn resolve_in_project(
     Some(root.to_str().unwrap()),
   )
   .map(|path| {
-    // The temporary directory can have a link or a short Windows name in its path.
     path
-      .canonicalize()
-      .unwrap()
-      .strip_prefix(root.canonicalize().unwrap())
+      .strip_prefix(real_directory(&root))
       .unwrap()
       .to_string_lossy()
       .replace('\\', "/")
@@ -523,4 +534,29 @@ fn gives_the_real_path_of_a_linked_file() {
     assert_eq!(path.as_ref(), Some(&file), "{import_path}");
   }
   assert_eq!(broken, [true; 4]);
+}
+
+/// Some disks ignore the letter case of a path. The hash of a variable name does not, so each
+/// import gives the letter case of the disk.
+#[test]
+fn gives_the_letter_case_of_the_disk() {
+  let files = ["shared/t.stylex.ts", "node_modules/pkg/t.stylex.ts"];
+  let ignores_case = resolve_in_project(&files, "./Shared/T.stylex", &[]).is_ok();
+
+  for (import_path, target, expected) in [
+    ("./Shared/T.stylex", "", files[0]),
+    ("@/T.stylex", "/ROOT/Shared/*", files[0]),
+    ("@/T.stylex", "./Shared/*", files[0]),
+    ("@/T.stylex", "pkg/*", files[1]),
+    ("pkg/T.stylex", "", files[1]),
+    ("/Shared/T.stylex", "", files[0]),
+  ] {
+    let resolved = resolve_in_project(&files, import_path, &[("@/*", &[target])]).ok();
+
+    assert_eq!(
+      resolved.as_deref(),
+      ignores_case.then_some(expected),
+      "{import_path} to {target}"
+    );
+  }
 }

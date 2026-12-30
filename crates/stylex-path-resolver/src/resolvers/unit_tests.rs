@@ -2,8 +2,9 @@
 //! and `alias_targets`.
 
 use std::{
+  cell::Cell,
   fs,
-  path::PathBuf,
+  path::{Path, PathBuf},
   time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,7 +12,7 @@ use path_clean::PathClean;
 use stylex_utils::collections::Aliases;
 
 use crate::resolvers::{
-  alias_targets, file_not_found_error, resolve_file_path, without_verbatim_prefix,
+  alias_targets, file_not_found_error, file_on_disk, resolve_file_path, without_verbatim_prefix,
 };
 
 fn fixture_root(name: &str) -> PathBuf {
@@ -518,4 +519,43 @@ fn resolve_file_path_follows_a_file_that_gets_another_extension() {
   }
 
   fs::remove_dir_all(dir).unwrap();
+}
+
+/// Yarn PnP keeps a package in an archive, which the file system does not open. Its virtual
+/// folders are not on the disk, but a file in one can move.
+#[test]
+fn file_on_disk_searches_again_only_for_a_file_that_can_move() {
+  let archive = "/app/.yarn/cache/ui-npm-1.0.0.zip/node_modules/ui/t.stylex.js";
+  let virtual_archive = "/app/.yarn/__virtual__/ui-1a/0/cache/ui.zip/node_modules/ui/t.stylex.js";
+  let virtual_folder = "/app/.yarn/__virtual__/ui-1a/1/packages/ui/t.stylex.js";
+  let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+  let real = without_verbatim_prefix(fs::canonicalize(manifest).unwrap());
+
+  for (path, second_result, expected, searches) in [
+    (archive, None, Some(archive), 0),
+    (virtual_archive, None, Some(virtual_archive), 0),
+    (real.to_str().unwrap(), None, real.to_str(), 0),
+    (
+      virtual_folder,
+      Some(virtual_folder),
+      Some(virtual_folder),
+      1,
+    ),
+    ("/app/moved/t.stylex.js", real.to_str(), real.to_str(), 1),
+    ("/app/deleted/t.zip.js", None, None, 1),
+    ("", None, None, 1),
+  ] {
+    let count = Cell::new(0);
+    let search = || {
+      count.set(count.get() + 1);
+      second_result.map(PathBuf::from)
+    };
+
+    assert_eq!(
+      file_on_disk(PathBuf::from(path), &search),
+      expected.map(PathBuf::from),
+      "{path}"
+    );
+    assert_eq!(count.get(), searches, "{path}");
+  }
 }

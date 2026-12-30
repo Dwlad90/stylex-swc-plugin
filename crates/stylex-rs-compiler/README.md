@@ -721,8 +721,8 @@ runtime does not need such an import. If your bundler uses the classic runtime,
 write the component in a `.jsx` file, or use the imported name in the code.
 
 The compiler makes the name of a variable from the path of the file that declares
-it. For a relative import, it uses the real path, with no symbolic link in it, as
-the Babel plugin does. If the bundler keeps the path of a link, a linked token
+it. For each import, it uses the real path, with no symbolic link in it. The Babel
+plugin does not do this for an alias with an absolute target. If the bundler keeps the path of a link, a linked token
 file gets one name where it is declared and a different name where it is used.
 Thus do not set `resolve.symlinks: false` in webpack or
 `resolve.preserveSymlinks: true` in Vite for a project with such links.

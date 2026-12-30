@@ -19,7 +19,7 @@ two names do not agree. This is a run of 0.19.2 with `src/tokens` as a link to
 | imports `./tokens/t.stylex` | `--xm8npsx`              | `--xm8npsx` |
 | imports `@/tokens/t.stylex` | `--xpchjko`              | `--xm8npsx` |
 
-**This compiler gives the real path for such an alias too.** The style of Babel
+**This compiler gives the real path for each import.** The style of Babel
 has no effect there, and no message tells the user. A link to a full package
 changes nothing, because the hash has only the name of the package and the path
 in it.
@@ -38,9 +38,15 @@ The output is different from the output of Babel in these cases:
 the module that declares the variable has the path of the link. A relative import
 already did not agree there, in the two compilers. Now an alias does the same.
 
-**An import with the wrong letter case can still fail.** An alias with a relative
-target keeps the letter case of the import. Such an import finds no file on
-Linux, so the text of the import is the error.
+**An import with the wrong letter case also agrees.** On a disk that ignores the
+letter case, Babel uses the text of the import, and a bundler uses the name on
+the disk. Here, each import gives the name on the disk. On Linux, such an import
+finds no file.
+
+**Yarn PnP keeps its paths.** A file in an archive, or below a virtual folder, is
+not on the disk. Its path stays as the resolver gives it. An archive does not
+change, but a file below a virtual folder can move, so each import of such a file
+gets a second search.
 
 **A folder is not a file.** Babel also accepts a folder with the name of a token
 file for such an alias. This compiler tries the next extension.

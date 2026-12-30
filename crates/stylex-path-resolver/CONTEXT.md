@@ -35,10 +35,9 @@ _Avoid_: store path
 
 **Real path**:
 The path of a file with no symbolic link in it, and with the letter case that
-the disk has. A relative import gives it, and an alias with an absolute target
-too. In Babel, such an alias does not, see [ADR
-0001](./docs/adr/0001-an-alias-gives-the-real-path.md). The names of the
-variables are made from this path.
+the disk has. Each import gives it, but not a path of Yarn PnP. In Babel, some
+imports do not, see [ADR 0001](./docs/adr/0001-an-alias-gives-the-real-path.md).
+The names of the variables are made from this path.
 _Avoid_: canonical path, which is the package name with the path in the package
 
 **First search, second search**:

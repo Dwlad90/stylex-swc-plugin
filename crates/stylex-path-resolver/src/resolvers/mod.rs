@@ -138,11 +138,10 @@ pub fn resolve_file_path(
     };
 
     match search() {
-      Some(file) if file.exists() => Some(file),
-      // The resolvers can have kept a file that the user moved, so it needs a second search.
-      kept_file => {
+      Some(file) => file_on_disk(file, &search),
+      None => {
         forget_kept_files();
-        kept_file.and_then(|_| search())
+        None
       },
     }
   };
@@ -204,7 +203,7 @@ fn resolve_relative_import(import_path_str: &str, source_file_dir: &Path) -> Opt
 ///
 /// A bundler uses this path too. It is in the hash of each variable name, so the module that
 /// declares a variable and the module that uses it must have the same one. Babel does not use
-/// it for an alias with an absolute target. See `docs/adr/0001`.
+/// it for each import. See `docs/adr/0001`.
 ///
 /// Some virtual drives of Windows cannot give a real path. The path of the file then stays as
 /// it is.
@@ -214,6 +213,32 @@ fn real_file(path: &Path) -> Option<PathBuf> {
   real_path
     .is_file()
     .then(|| without_verbatim_prefix(real_path))
+}
+
+/// Gives the real path of a file that a search found.
+///
+/// The resolvers can have kept a file that the user moved. If the disk does not have the file,
+/// this reads the disk again with a second search.
+///
+/// Yarn PnP also has paths that the disk does not have. An archive does not change, so a file in
+/// it needs no second search. For a virtual folder, the path of the second search stays as it is.
+fn file_on_disk(file: PathBuf, search: &dyn Fn() -> Option<PathBuf>) -> Option<PathBuf> {
+  if let Some(real_path) = real_file(&file) {
+    return Some(real_path);
+  }
+
+  if is_in_archive(&file) {
+    return Some(file);
+  }
+
+  forget_kept_files();
+  search().map(|file| real_file(&file).unwrap_or(file))
+}
+
+fn is_in_archive(path: &Path) -> bool {
+  path
+    .iter()
+    .any(|name| name.as_encoded_bytes().ends_with(b".zip"))
 }
 
 /// Removes the prefix that Windows adds to a real path. No other path of a project has it,

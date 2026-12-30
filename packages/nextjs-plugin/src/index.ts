@@ -68,9 +68,19 @@ const loadWebpack = (): StyleXBundler => {
  */
 const warnAboutTurbopack = ({ turbopack }: NextConfig): void => {
   const isCompiling = process.env.NODE_ENV === 'development' || process.argv.includes('build');
-  const hasRules = isTurbopackEntryUsed() || Object.keys(turbopack?.rules ?? {}).length > 0;
+  const hasRules = Object.keys(turbopack?.rules ?? {}).length > 0;
 
-  if (isTurbopackSelected() && isCompiling && !hasRules) {
+  if (!isTurbopackSelected() || !isCompiling || hasRules) {
+    return;
+  }
+
+  // A later statement of the config can use the entry for Turbopack, so this waits until the
+  // config is read.
+  setImmediate(() => {
+    if (isTurbopackEntryUsed()) {
+      return;
+    }
+
     warnOnce(
       [
         '@stylexswc/nextjs-plugin works with webpack, and Next.js uses Turbopack now.',
@@ -79,7 +89,7 @@ const warnAboutTurbopack = ({ turbopack }: NextConfig): void => {
         'or import the plugin from `@stylexswc/nextjs-plugin/turbopack`.',
       ].join(' ')
     );
-  }
+  });
 };
 
 const withStyleX =

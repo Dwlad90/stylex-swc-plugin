@@ -147,6 +147,14 @@ test.each([
   ['the entry for Turbopack is the outermost one', 'turbopack({})(webpack({})({}))'],
   ['the entry for webpack is the outermost one', 'webpack({})(turbopack({})({}))'],
   ['the carrier setup', "turbopack({ cssExtraction: 'carrier' })(webpack({})({}))"],
+  [
+    'the entry for webpack is in an earlier statement',
+    'const config = webpack({})({}); turbopack({})(config)',
+  ],
+  [
+    'the entry for webpack is in an earlier step of an async function',
+    '(async () => { const config = webpack({})({}); await null; turbopack({})(config); })()',
+  ],
 ])('a config with both entries gives no warning: %s', (_name, config) => {
   const output = outputOf(
     `const webpack = require('../dist/index'); const turbopack = require('../dist/turbopack'); ${config}`,
@@ -156,3 +164,19 @@ test.each([
   expect(output).toContain('config read');
   expect(output).not.toContain(WARNING);
 });
+
+// Nothing compiles StyleX then. A config can import both entries and select one of them.
+test.each([
+  ['one time', READ_CONFIG],
+  ['many times', `for (let i = 0; i < 100; i += 1) ${READ_CONFIG}`],
+])(
+  'a config that only imports the entry for Turbopack gives one warning, read %s',
+  (_name, code) => {
+    const output = outputOf(`require('../dist/turbopack'); ${code}`, {
+      NODE_ENV: 'development',
+      TURBOPACK: 'auto',
+    });
+
+    expect(output.split(WARNING)).toHaveLength(2);
+  }
+);

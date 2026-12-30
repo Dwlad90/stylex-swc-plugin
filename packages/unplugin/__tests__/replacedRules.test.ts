@@ -106,6 +106,20 @@ describe('the replaced rules', () => {
     expect(onDrop).toHaveBeenCalledOnce();
   });
 
+  // A call with this many arguments is more than the stack can hold.
+  test('releases the rules of a very large module', () => {
+    const replaced = createReplacedRules(() => {});
+    const rules = Array.from({ length: 200_000 }, (_, index) => rule(`x${index}`));
+
+    replaced.keep('a', rules);
+    replaced.release('a');
+
+    const names = namesIn(replaced.addTo({}));
+
+    expect(names).toHaveLength(200_000);
+    expect(names.at(-1)).toBe('x199999');
+  });
+
   test('drops nothing later if all rules are cleared', async () => {
     const onDrop = vi.fn<() => void>();
     const replaced = createReplacedRules(onDrop);

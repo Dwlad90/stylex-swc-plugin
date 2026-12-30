@@ -81,7 +81,12 @@ export default function createReplacedRules(onDrop: () => void): ReplacedRules {
       if (!rules) return;
 
       waiting.delete(id);
-      released.push(...rules.inBrowser, ...rules.beforeLastEdit);
+
+      // After one edit, the two lists are the same. A very large list is too long for the
+      // arguments of one call.
+      for (const rule of new Set([...rules.inBrowser, ...rules.beforeLastEdit])) {
+        released.push(rule);
+      }
 
       // A page can be some fast edits behind, so each release starts the time again.
       clearTimeout(timer);

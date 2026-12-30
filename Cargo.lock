@@ -2491,7 +2491,7 @@ dependencies = [
 
 [[package]]
 name = "postcss_value_parser"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "swc_malloc",
@@ -3088,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_ast"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "ctor",
@@ -3103,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_atoms"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "pretty_env_logger",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_constants"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "once_cell",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_css"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "ctor",
@@ -3145,7 +3145,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_css_parser"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "cssparser",
@@ -3161,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_diagnostics"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "ctor",
@@ -3181,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_enums"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "rustc-hash",
@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_evaluator"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "boa_engine",
@@ -3221,7 +3221,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_js"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "rustc-hash",
@@ -3235,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_logs"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "colored",
  "ctor",
@@ -3247,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_macros"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "colored",
  "log",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_nested_config"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "indexmap",
@@ -3270,7 +3270,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_path_resolver"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "indexmap",
@@ -3290,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_regex"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "fancy-regex",
  "once_cell",
@@ -3299,7 +3299,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_rs_compiler"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "log",
@@ -3333,7 +3333,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_state"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "anyhow",
  "criterion",
@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_state_index"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "pretty_env_logger",
@@ -3374,7 +3374,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_structures"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "once_cell",
@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_styleq"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "indexmap",
@@ -3404,7 +3404,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_stylesheet"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "aho-corasick",
  "criterion",
@@ -3424,7 +3424,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_test_parser"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "clap",
  "color-backtrace",
@@ -3441,7 +3441,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_transform"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "criterion",
  "ctor",
@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_types"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "ctor",
  "derive_more",
@@ -3494,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "stylex_utils"
-version = "0.20.4-rc.2"
+version = "0.20.4-rc.3"
 dependencies = [
  "indexmap",
  "murmur2",

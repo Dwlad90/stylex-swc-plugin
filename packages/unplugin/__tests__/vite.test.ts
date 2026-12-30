@@ -1162,6 +1162,27 @@ export const styles = stylex.create({
     }
   });
 
+  // Vite gives such a script the id `index.html?html-proxy&index=0.js`.
+  test('compiles StyleX in a script inside the HTML', async () => {
+    const root = await writeFixtureRoot('.stylex-vite-inline-', {
+      'index.html': `<!doctype html><html><head></head><body><script type="module">${buildFixtureSource}</script></body></html>`,
+    });
+    const outDir = path.join(root, 'dist');
+
+    await build({
+      configFile: false,
+      logLevel: 'silent',
+      root,
+      plugins: linkFixturePlugins(true),
+      build: { outDir },
+    });
+
+    const html = await readFile(path.join(outDir, 'index.html'), 'utf8');
+    const [stylesheet] = await readBuiltCss(outDir, html);
+
+    expect(stylesheet?.source).toMatch(/color:\s*red/);
+  });
+
   // The first page is not complete when the second one asks, so no name is known yet.
   test('gives one name to pages that ask at the same time while the rules change', async () => {
     const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];

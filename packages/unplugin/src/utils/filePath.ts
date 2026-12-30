@@ -9,9 +9,16 @@ export function normalizePath(file: string): string {
   return path.sep === '\\' ? file.replaceAll('\\', '/') : file;
 }
 
-/** The extension of a file or a module id, without the dot and the query. */
+/**
+ * The extension of a file or a module id, without the dot. A part of a file is a module too, and
+ * its query ends with an extension, as in `App.vue?vue&lang.ts` and
+ * `index.html?html-proxy&index=0.js`. The number at the end of `card.tsx?v=1.2` is not one.
+ */
 export function extensionOf(filePath: string): string {
-  return path.extname(filePath).slice(1).split('?', 1)[0] ?? '';
+  const [file = ''] = filePath.split('?', 1);
+  const queryExtension = path.extname(filePath.slice(file.length)).slice(1);
+
+  return /^[a-z]/i.test(queryExtension) ? queryExtension : path.extname(file).slice(1);
 }
 
 /**

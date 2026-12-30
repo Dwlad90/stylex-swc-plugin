@@ -67,6 +67,15 @@ function createSheet({ isBundled = false, hasMarker = false, onBundledRefresh = 
   });
 }
 
+/** The revision in the report of a stylesheet that is compiled now. */
+function revisionOf(sheet: ReturnType<typeof createSheet>, id: string): number | undefined {
+  const module = compiledModuleOf({}, id, undefined);
+
+  sheet.noteTransform(module);
+
+  return sheet.stylesheetRevisionOf(module);
+}
+
 type SendToPage = (payload: unknown) => void;
 
 /** Lets a test do what a page does: open its socket, and report its stylesheet. */
@@ -283,7 +292,7 @@ describe('the dev stylesheet', () => {
         server,
         sheet,
         ...page,
-        revision: sheet.stylesheetRevisionOf(id),
+        revision: revisionOf(sheet, id),
         /** Adds a module with StyleX and waits for the refresh. */
         addRules: async (name: string) => {
           const sent = vi.spyOn(server.ws, 'send');
@@ -318,7 +327,7 @@ describe('the dev stylesheet', () => {
 
       await addRules('a');
       sheet.noteStylesheetRules(id);
-      report({ id, revision: sheet.stylesheetRevisionOf(id) });
+      report({ id, revision: revisionOf(sheet, id) });
 
       expect(send).not.toHaveBeenCalled();
     });

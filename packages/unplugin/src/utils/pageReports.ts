@@ -11,6 +11,7 @@ import {
   isPageReport,
   isStylesheetReport,
 } from './stylesheetReport';
+import type { CompiledModule } from './viteEnvironment';
 
 /** The number of pages that the server knows. Each load of a page makes a new one. */
 const MAX_PAGES = 1000;
@@ -51,8 +52,10 @@ export interface PageReports {
   readonly noteStylesheetRules: (id: string) => void;
   /** Notes that a page has a stylesheet with the marker behind a `<link>`. */
   readonly noteLinkedStylesheet: (id: string) => void;
-  /** The revision of the rules in the newest answer for a marker stylesheet. */
-  readonly stylesheetRevisionOf: (id: string) => number | undefined;
+  /** Notes that the first transform hook gets a module, which is immediately after its load. */
+  readonly noteTransform: (module: CompiledModule) => void;
+  /** The revision of the rules that this compile of a marker stylesheet has. */
+  readonly stylesheetRevisionOf: (module: CompiledModule) => number | undefined;
   readonly isLinked: (id: string | null) => boolean;
   /** The ids of all marker stylesheets that a browser got. */
   readonly stylesheetIds: () => string[];
@@ -74,6 +77,9 @@ export default function createPageReports({
 }: PageReportsHost): PageReports {
   // The revision of the rules in the newest answer for each marker stylesheet, by module id.
   const stylesheetRevisions = new Map<string, number>();
+  // The same for each compile, by its context. A slow compile can end after a newer one, and its
+  // stylesheet then has the older rules.
+  const compiledRevisions = new WeakMap<object, number>();
   // The marker stylesheets that a page has behind a `<link>`, by module id.
   const linkedStylesheets = new Set<string>();
   // The number of the changed and deleted files. The first compile of a module also changes the
@@ -186,7 +192,12 @@ export default function createPageReports({
     noteStylesheetRules(id) {
       stylesheetRevisions.set(id, rulesRevision());
     },
+    noteTransform({ context, id }) {
+      const revision = stylesheetRevisions.get(id);
+
+      if (revision !== undefined) compiledRevisions.set(context, revision);
+    },
     stylesheetIds: () => [...stylesheetRevisions.keys(), ...linkedStylesheets],
-    stylesheetRevisionOf: id => stylesheetRevisions.get(id),
+    stylesheetRevisionOf: ({ context }) => compiledRevisions.get(context),
   };
 }

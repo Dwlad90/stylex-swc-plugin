@@ -16,6 +16,7 @@
 import type { HtmlTagDescriptor, Plugin } from 'vite';
 
 import { compiledModuleOf, isForBrowser } from './viteEnvironment';
+import type { CompiledModule } from './viteEnvironment';
 
 export const STYLESHEET_REPORT_EVENT = 'stylexswc:stylesheet';
 
@@ -62,15 +63,16 @@ export function isPageReport(data: unknown): data is PageReport {
  * Adds the report to the JavaScript that Vite makes from a stylesheet. A stylesheet with
  * the marker behind a `<link>` stays CSS, and the report of the page is for that one.
  */
-export function createStylesheetReporter(revisionOf: (id: string) => number | undefined): Plugin {
+export function createStylesheetReporter(
+  revisionOf: (module: CompiledModule) => number | undefined
+): Plugin {
   return {
     name: 'unplugin-stylex-rs:stylesheet-report',
     transform(code, id, hostOptions) {
-      const revision = revisionOf(id);
+      const module = compiledModuleOf(this, id, hostOptions);
+      const revision = revisionOf(module);
 
-      if (revision === undefined || !isForBrowser(compiledModuleOf(this, id, hostOptions))) {
-        return null;
-      }
+      if (revision === undefined || !isForBrowser(module)) return null;
 
       const report: StylesheetReport = { id, revision };
 

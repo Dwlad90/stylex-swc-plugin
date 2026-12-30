@@ -700,13 +700,23 @@ export const unpluginFactory: UnpluginFactory<UnpluginStylexRSOptions | undefine
       devCss = collectDevCss();
     }
 
-    // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
+    let revision = devSheet.rulesRevision();
+    let rules = await renderDevRules(devCss, module.id);
+
     if (isForPage) {
+      // Rules can come during a slow `transformCss`. Vite does not know a new stylesheet before
+      // this hook ends, so no refresh can remove the old rules from its cache.
+      while (revision !== devSheet.rulesRevision()) {
+        revision = devSheet.rulesRevision();
+        rules = await renderDevRules(collectDevCss(), module.id);
+      }
+
+      // Behind a `<link>`, the id has a query and the stylesheet is not JavaScript.
       if (module.id === cssFile) devSheet.noteStylesheetRules(module.id);
       else devSheet.noteLinkedStylesheet(module.id);
     }
 
-    return replaceFirstMarker(cssContent, marker, await renderDevRules(devCss, module.id));
+    return replaceFirstMarker(cssContent, marker, rules);
   }
 
   // One hook object, registered by both Rollup-style hosts below.

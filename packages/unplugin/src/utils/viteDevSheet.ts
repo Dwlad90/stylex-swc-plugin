@@ -286,6 +286,8 @@ export interface ViteDevSheet extends Pick<
   readonly waitForPage: (id: string) => Promise<void>;
   /** All rules and the ones that the last edits replaced, or `null` if no edit replaced a rule. */
   readonly rulesWithReplaced: () => StyleXRules | null;
+  /** A number that changes with the rules. */
+  readonly rulesRevision: () => number;
   /** Keeps the rules of a module, or drops them if it has none. */
   readonly recordRules: (id: string, moduleRules: StyleXMetadata['stylex'] | undefined) => void;
   /** Notes the start of a compile. Without it, an old compile can replace newer rules. */
@@ -820,10 +822,14 @@ export default function createViteDevSheet({
     noteBrowserCompile,
     noteLinkedStylesheet: pageReports.noteLinkedStylesheet,
     noteLoad: compileOrder.noteLoad,
-    noteTransform: compileOrder.noteTransform,
+    noteTransform(module) {
+      pageReports.noteTransform(module);
+      compileOrder.noteTransform(module);
+    },
     notePage: pageReports.notePage,
     noteStylesheetRules: pageReports.noteStylesheetRules,
     recordRules,
+    rulesRevision: () => rulesRevision,
     rulesWithReplaced: () => replacedRules.addTo(rules),
     stopIfOnlyForRules(id) {
       if (compileOrder.isOnlyForRules(id)) {

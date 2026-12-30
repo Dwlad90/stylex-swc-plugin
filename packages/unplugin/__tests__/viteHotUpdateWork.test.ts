@@ -364,6 +364,92 @@ describe('Vite hot update', { concurrent: true, timeout: 60_000 }, () => {
       }
     });
 
+    // `transformCss` runs in the load hook, before Vite knows the stylesheet.
+    test('gives the rules that come while the first stylesheet is slow', async () => {
+      const start = Promise.withResolvers<true>();
+      const end = Promise.withResolvers<true>();
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'late.js': styled('green') },
+        {
+          options: {
+            useCssPlaceholder: placeholder,
+            async transformCss(css) {
+              start.resolve(true);
+              await end.promise;
+              return css;
+            },
+          },
+        }
+      );
+
+      try {
+        await hot.server.transformRequest('/main.js');
+
+        const slow = hot.server.transformRequest('/global.css');
+
+        await start.promise;
+        await hot.server.transformRequest('/late.js');
+        // The refresh for the new rules finds no stylesheet.
+        await hot.quiet();
+        end.resolve(true);
+
+        expect((await slow)?.code).toMatch(/color:\s*green/);
+        expect((await hot.server.transformRequest('/global.css'))?.code).toMatch(/color:\s*green/);
+      } finally {
+        end.resolve(true);
+        await hot.close();
+      }
+    });
+
+    // The page with the old rules missed the update, and only its report shows this.
+    test('reports the rules that a slow stylesheet has, and not the newest ones', async () => {
+      const start = Promise.withResolvers<true>();
+      const end = Promise.withResolvers<true>();
+      let isHeld = false;
+      // Between the load of the stylesheet and the plugin that adds the report.
+      const holdStylesheet: Plugin = {
+        name: 'hold-stylesheet',
+        async transform(_code, id) {
+          if (isHeld || !id.endsWith('/global.css')) return null;
+
+          isHeld = true;
+          start.resolve(true);
+          await end.promise;
+          return null;
+        },
+      };
+      const hot = await startHotServer(
+        { 'main.js': styled('red'), 'late.js': styled('green') },
+        { options: { useCssPlaceholder: placeholder }, plugins: [holdStylesheet] }
+      );
+      const revisionIn = (code = '') => Number(/"revision":(\d+)/.exec(code)?.[1]);
+
+      try {
+        await hot.server.transformRequest('/main.js');
+
+        const slow = hot.server.transformRequest('/global.css');
+
+        await start.promise;
+        await hot.server.transformRequest('/late.js');
+        await vi.waitFor(() => expect(hot.updatedPaths()).toContain('/global.css'), {
+          timeout: 10_000,
+        });
+
+        const newest = await hot.server.transformRequest('/global.css');
+
+        end.resolve(true);
+
+        const old = await slow;
+
+        expect(newest?.code).toMatch(/color:\s*green/);
+        expect(old?.code).not.toMatch(/color:\s*green/);
+        expect(revisionIn(old?.code)).toBeLessThan(revisionIn(newest?.code));
+      } finally {
+        end.resolve(true);
+        await hot.close();
+      }
+    });
+
     // The page must not show its content before its styles.
     test('gives the rules of a slow module in the first stylesheet', async () => {
       const hot = await startHotServer(

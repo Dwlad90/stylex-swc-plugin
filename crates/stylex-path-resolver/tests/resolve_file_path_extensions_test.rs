@@ -68,10 +68,11 @@ fn resolve_in_project(
     Some(root.to_str().unwrap()),
   )
   .map(|path| {
-    // The module resolver gives the real path of a file.
+    // The temporary directory can have a link or a short Windows name in its path.
     path
-      .strip_prefix(&root)
-      .or_else(|_| path.strip_prefix(root.canonicalize().unwrap()))
+      .canonicalize()
+      .unwrap()
+      .strip_prefix(root.canonicalize().unwrap())
       .unwrap()
       .to_string_lossy()
       .replace('\\', "/")
@@ -452,12 +453,12 @@ fn tries_a_path_from_the_root_before_the_aliases() {
 /// A folder can have the name of a token file.
 #[test]
 fn takes_only_a_file() {
-  for import_path in ["./t.stylex", "./t.stylex.js"] {
+  for import_path in ["./t.stylex", "./t.stylex.js", "@/t.stylex", "/t.stylex"] {
     assert_eq!(
       resolve_in_project(
         &["t.stylex/index.js", "t.stylex.js/index.js", "t.stylex.ts"],
         import_path,
-        &[]
+        &[("@/*", &["/ROOT/*"])]
       )
       .unwrap(),
       "t.stylex.ts",
@@ -479,13 +480,22 @@ fn gives_the_real_path_of_a_linked_file() {
   std::os::unix::fs::symlink(directory.join("real"), directory.join("folder")).unwrap();
   std::os::unix::fs::symlink("absent.ts", directory.join("broken.stylex.ts")).unwrap();
 
+  // Babel gives the path of the link for the three aliases, so its two names do not agree.
+  let aliases = [
+    ("@absolute/*", directory.join("*").to_str().unwrap()),
+    ("@root/*", "/ROOT/*"),
+    ("@relative/*", "./*"),
+  ]
+  .map(|(alias, target)| (alias.to_string(), vec![target.to_string()]))
+  .into_iter()
+  .collect();
   let resolve = |import_path: &str| {
     resolve_file_path(
       import_path,
       directory.join("page.js").to_str().unwrap(),
       directory.to_str().unwrap(),
-      &Default::default(),
-      None,
+      &aliases,
+      directory.to_str(),
     )
   };
   let resolved = [
@@ -493,12 +503,24 @@ fn gives_the_real_path_of_a_linked_file() {
     "./link.stylex.js",
     "./folder/t.stylex",
     "./folder/../real/t.stylex",
+    "@absolute/link.stylex",
+    "@absolute/link.stylex.js",
+    "@absolute/folder/t.stylex",
+    "@root/link.stylex",
+    "@root/folder/t.stylex",
+    "@relative/link.stylex",
+    "@relative/folder/t.stylex",
+    "/folder/t.stylex",
+    directory.join("folder/t.stylex").to_str().unwrap(),
   ]
-  .map(|import_path| resolve(import_path).ok());
-  let broken = resolve("./broken.stylex");
+  .map(|import_path| (import_path.to_string(), resolve(import_path).ok()));
+  let broken = ["./", "@absolute/", "@root/", "/"]
+    .map(|start| resolve(&format!("{start}broken.stylex")).is_err());
 
   fs::remove_dir_all(&directory).unwrap();
 
-  assert!(resolved.iter().all(|path| path.as_ref() == Some(&file)));
-  assert!(broken.is_err());
+  for (import_path, path) in resolved {
+    assert_eq!(path.as_ref(), Some(&file), "{import_path}");
+  }
+  assert_eq!(broken, [true; 4]);
 }

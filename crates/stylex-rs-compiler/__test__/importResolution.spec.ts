@@ -313,12 +313,22 @@ describe.skipIf(process.platform === 'win32')('a symbolic link to a token file',
     { importPath: './linked/t.stylex.js' },
     { importPath: './linked/directory/t.stylex' },
     { importPath: '@/t.stylex', aliases: () => ({ '@/*': ['./linked/*'] }) },
-    { importPath: '@/t.stylex', aliases: () => ({ '@/*': [path.join(root, 'linked/*')] }) },
-    { importPath: '@/t.stylex', aliases: () => ({ '@/*': ['/ROOT/linked/*'] }) },
   ])('gives the names of Babel for $importPath', ({ importPath, aliases }) => {
     const { ours, babel: reference } = rulesOf(importPath, { aliases: aliases?.() });
 
     expect(ours).toEqual(reference);
+  });
+
+  // Babel uses the path of the link here, so its style reads a variable that no module declares.
+  // See ADR 0001 of the path resolver.
+  test.each<{ target: string; targetOf: () => string }>([
+    { target: 'an absolute path', targetOf: () => path.join(root, 'linked/*') },
+    { target: 'a /ROOT/ path', targetOf: () => '/ROOT/linked/*' },
+  ])('gives the names of the real file for an alias to $target', ({ targetOf }) => {
+    const { ours, babel: reference } = rulesOf('@/t.stylex', { aliases: { '@/*': [targetOf()] } });
+
+    expect(ours).toEqual(rulesOfFile('c/t.stylex.js'));
+    expect(reference).not.toEqual(ours);
   });
 });
 

@@ -197,14 +197,14 @@ fn forget_kept_files() {
 /// This reads the disk each time and does not use a resolver, because a resolver keeps its
 /// answers, and a development server must see that a file moved.
 fn resolve_relative_import(import_path_str: &str, source_file_dir: &Path) -> Option<PathBuf> {
-  with_each_extension(import_path_str)
-    .find_map(|import_path| real_file(&source_file_dir.join(import_path).clean()))
+  existing_file(&source_file_dir.join(import_path_str))
 }
 
 /// Gives the path of a file with no symbolic link in it, or nothing if there is no such file.
 ///
-/// A bundler and Babel use this path too. It is in the hash of each variable name, so the
-/// module that declares a variable and the module that uses it must have the same one.
+/// A bundler uses this path too. It is in the hash of each variable name, so the module that
+/// declares a variable and the module that uses it must have the same one. Babel does not use
+/// it for an alias with an absolute target. See `docs/adr/0001`.
 ///
 /// Some virtual drives of Windows cannot give a real path. The path of the file then stays as
 /// it is.
@@ -330,7 +330,7 @@ fn resolve_other_import(
           .iter()
           .find_map(|target| resolve_absolute_target(target, root_dir))
       })
-      .or_else(|| existing_path(&root_path.join(path_from_root.trim_start_matches('/'))));
+      .or_else(|| existing_file(&root_path.join(path_from_root.trim_start_matches('/'))));
 
     if file.is_some() {
       return file;
@@ -467,7 +467,7 @@ fn resolve_absolute_target(target: &str, root_dir: Option<&Path>) -> Option<Path
   let Some(rest) = normalized_target.strip_prefix("/ROOT/") else {
     let path = Path::new(target);
 
-    return path.is_absolute().then(|| existing_path(path)).flatten();
+    return path.is_absolute().then(|| existing_file(path)).flatten();
   };
 
   let Some(root_dir) = root_dir else {
@@ -483,15 +483,13 @@ fn resolve_absolute_target(target: &str, root_dir: Option<&Path>) -> Option<Path
   let path = root_dir.join(rest);
   debug!("rewrote /ROOT/ aliased path {target} -> {}", path.display());
 
-  existing_path(&path)
+  existing_file(&path)
 }
 
-/// Finds the path on the disk, as it is written or with another extension.
-fn existing_path(path: &Path) -> Option<PathBuf> {
+/// Finds the real path of a file, as it is written or with another extension.
+fn existing_file(path: &Path) -> Option<PathBuf> {
   with_each_extension(&path.to_string_lossy())
-    .map(PathBuf::from)
-    .find(|path| path.exists())
-    .map(|path| path.clean())
+    .find_map(|path| real_file(&PathBuf::from(path).clean()))
 }
 
 /// The targets of each alias that agrees with the import.

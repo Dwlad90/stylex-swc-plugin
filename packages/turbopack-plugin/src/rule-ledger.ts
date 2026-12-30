@@ -157,12 +157,19 @@ export function recoverLostLedger(ledger: RuleLedger): void {
  * options or a different version of the compiler, which can give one class name a different
  * rule. The new ledger has a new id, so each loader writes its entry again, also if the user
  * restores old options and Turbopack has the old results in its cache.
+ *
+ * Entries with no id are foreign too. They remain if the process stops during this removal, and
+ * nothing tells which options made them.
  */
 function removeForeignLedger(ledger: RuleLedger): void {
+  const directory = ledgerDirectory(ledger.stateDir);
+  // A different process can make a new ledger now. It writes the id first, so this reads it last.
+  const hasEntries = entryNamesIn(directory).length > 0;
   const id = savedIdIn(ledgerIdFileOf(ledger.stateDir));
+  const isForeign = id === undefined ? hasEntries : !id.endsWith(idEndOf(ledger));
 
-  if (id !== undefined && !id.endsWith(idEndOf(ledger))) {
-    removeState(ledgerDirectory(ledger.stateDir));
+  if (isForeign) {
+    removeState(directory);
   }
 }
 

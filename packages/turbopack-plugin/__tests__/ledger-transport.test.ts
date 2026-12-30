@@ -824,6 +824,33 @@ describe('a ledger from different options', () => {
 
     expect(savedEntries()).toEqual([]);
   });
+
+  // The id is deleted first. If the process stops there, nothing tells which options made the
+  // entries that remain. The system can also leave an empty file.
+  test.each(['absent', 'empty'])(
+    'a ledger with entries is removed if its id is %s',
+    async state => {
+      const idFile = path.join(ledgerDirectory(), 'id');
+
+      await load('a.js', styled(1));
+      await load('b.js', styled(2));
+
+      if (state === 'absent') {
+        rmSync(idFile);
+      } else {
+        writeFileSync(idFile, '');
+      }
+
+      start({ debug: true });
+      expect(savedEntries()).toEqual([]);
+      expect(marksIn((await makeSheet({ debug: true })).css)).toEqual([]);
+
+      // The next start finds a complete ledger.
+      await load('a.js', styled(1), { rsOptions: { debug: true } });
+      start({ debug: true });
+      expect(savedEntries()).toHaveLength(1);
+    }
+  );
 });
 
 // A directory has the name of the entry, so the read fails on each system and for each user.

@@ -164,12 +164,12 @@ _Avoid_: rule store, rule cache, manifest
 A random text, a hash of the options and versions that make the rules, and the
 path of the project. It is in the rule ledger and also in `.stylexswc/id`. The
 start of the dev server removes a ledger with the hash of different options, or
-with the path of a different project, which came with a copy. The JavaScript
-loader of each module watches the second file. A loader that finds a ledger with
-no id gives both files a new id, and Turbopack then runs each loader again.
-Without the id, Turbopack would use its cache, no loader would write its entry,
-and the stylesheet would lose rules.
-_Avoid_: version, session id, hash
+with the path of a different project, which came with a copy. It also removes
+entries that have no id, which remain if the process stops during a removal. The
+JavaScript loader of each module watches the second file. A loader that finds a
+ledger with no id gives both files a new id, and Turbopack then runs each loader
+again. Without the id, Turbopack would use its cache, no loader would write its
+entry, and the stylesheet would lose rules. _Avoid_: version, session id, hash
 
 **Change stamp**:
 The generated file `.stylexswc/stamp` in the root of the project, for dev. The

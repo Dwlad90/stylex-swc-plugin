@@ -74,8 +74,29 @@ describe('the swcPlugins pre-pass', () => {
 
   const realSwc = require(swcCore) as {
     version: string;
+    parseSync: (code: string, options: unknown) => unknown;
     transformSync: (code: string, options: PrePassOptions) => { code: string; map?: string };
   };
+
+  /** Runs `use` while a stand-in is in the place of `@swc/core`. */
+  function withStandIn<T>(standIn: typeof realSwc, use: () => T): T {
+    const previous = require.cache[swcCore];
+    require.cache[swcCore] = {
+      id: swcCore,
+      filename: swcCore,
+      loaded: true,
+      exports: standIn,
+    } as NodeJS.Module;
+    try {
+      return use();
+    } finally {
+      if (previous) {
+        require.cache[swcCore] = previous;
+      } else {
+        Reflect.deleteProperty(require.cache, swcCore);
+      }
+    }
+  }
 
   /** Runs `transform` with a plugin list, and gives its code and the parser options of the pre-pass. */
   function transformWithPlugins(
@@ -85,6 +106,7 @@ describe('the swcPlugins pre-pass', () => {
   ): { code: string; parser: unknown } {
     const handed: PrePassOptions[] = [];
     const standIn = {
+      ...realSwc,
       version,
       transformSync(code: string, options: PrePassOptions) {
         handed.push(options);
@@ -92,28 +114,59 @@ describe('the swcPlugins pre-pass', () => {
         return realSwc.transformSync(code, { ...options, jsc: { ...options.jsc, experimental } });
       },
     };
-    const previous = require.cache[swcCore];
-    require.cache[swcCore] = {
-      id: swcCore,
-      filename: swcCore,
-      loaded: true,
-      exports: standIn,
-    } as NodeJS.Module;
-    try {
+
+    return withStandIn(standIn, () => {
       const { code } = transform(filename, source, {
         ...COMPILER_OPTIONS,
         swcPlugins: [['a-plugin', {}]],
       });
       expect(handed).toHaveLength(1);
       return { code, parser: handed[0]?.jsc.parser };
-    } finally {
-      if (previous) {
-        require.cache[swcCore] = previous;
-      } else {
-        Reflect.deleteProperty(require.cache, swcCore);
-      }
-    }
+    });
   }
+
+  /**
+   * Runs `transform` with a plugin that fails, and gives each error of the plugin. As in SWC, the
+   * plugin runs only if the parser accepts the module.
+   */
+  function pluginErrorsOf(source: string): { errors: string[]; reported: string } {
+    const errors: string[] = [];
+    const standIn = {
+      ...realSwc,
+      transformSync(code: string, { jsc }: PrePassOptions): never {
+        realSwc.parseSync(code, { ...(jsc.parser as object), target: 'es2022' });
+        errors.push(`failure ${errors.length + 1}`);
+        throw new Error(errors.at(-1));
+      },
+    };
+
+    return withStandIn(standIn, () => {
+      try {
+        transform('/abs/path/a.ts', source, {
+          ...COMPILER_OPTIONS,
+          swcPlugins: [['a-plugin', {}]],
+        });
+      } catch (error) {
+        return { errors, reported: (error as Error).message };
+      }
+
+      return { errors, reported: 'no error' };
+    });
+  }
+
+  test.each([
+    ['no at sign', 'const a = 1;'],
+    ['an address in a string', "const mail = 'a@b.c';"],
+    ['a decorator in a string', "const text = '\\n@A class B {}';"],
+    ['a decorator in a template', 'const text = `\n@A class B {}`;'],
+    ['a tag in a comment', '/** @type {number} */\nconst a = 1; // @ts-check'],
+    ['an at sign in a pattern', 'const at = /@(a)/;'],
+    ['a very long text', `const text = '${'@(a) '.repeat(200_000)}';`],
+    ['a decorator', '@A class B {}'],
+    ['a decorator in a class', 'class B { @A static x = 1; f(@A a) {} }'],
+  ])('runs a plugin that fails one time for a module with %s', (_name, source) => {
+    expect(pluginErrorsOf(source)).toEqual({ errors: ['failure 1'], reported: 'failure 1' });
+  });
 
   test('parses a `.ts` module as TypeScript without JSX, as the native transform then does', () => {
     expect(transformWithPlugins('/abs/path/styles.ts').parser).toEqual({
@@ -315,6 +368,10 @@ export const App = () => { console.log(React); return <div {...stylex.props(styl
       '/* a */@A class B {}',
       '@ A class B {}',
       '@\u00FC class B {}',
+      'export default @A class {}',
+      'class B { a = 1;@A static b = 2 }',
+      'class B { a() {}@A\nb() {} }',
+      'class B { constructor(private a,@A readonly b) {} }',
     ])('finds the decorator in %s', decorated => {
       const { code } = transform('/abs/path/a.ts', decorated, {
         ...COMPILER_OPTIONS,

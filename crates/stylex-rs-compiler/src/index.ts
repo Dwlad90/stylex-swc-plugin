@@ -227,6 +227,9 @@ function loadSwcCore(): typeof import('@swc/core') {
   return swc;
 }
 
+/** Each parse for the SWC plugins must read a module in the same way. */
+const PRE_PASS_TARGET = 'es2022';
+
 /** Finds an `@` before a parenthesis, or before a comment that can hide one. */
 const POSSIBLE_PARENTHESIS = /@\s*[(/]/;
 
@@ -242,7 +245,7 @@ function decoratorSpans(
   let body: ModuleItem[];
 
   try {
-    ({ body } = parseSync(text, { ...parser, target: 'es2022' }));
+    ({ body } = parseSync(text, { ...parser, target: PRE_PASS_TARGET }));
   } catch {
     // The run of the plugins reports the syntax error, with the name of the file.
     return [];
@@ -310,6 +313,28 @@ function doubleDecoratorParentheses(
   return doubled + bytes.toString('utf8', position);
 }
 
+/**
+ * Tells whether the parser that accepts no decorator refuses a module. The `@` alone does not
+ * tell this, because it can also be in a text or in a comment.
+ */
+function needsDecoratorParser(
+  { parseSync }: typeof import('@swc/core'),
+  code: string,
+  parser: ParserConfig
+): boolean {
+  if (!code.includes('@')) {
+    return false;
+  }
+
+  try {
+    parseSync(code, { ...parser, target: PRE_PASS_TARGET });
+
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** Puts the text of the user back into a source map that was made from changed code. */
 function withAuthoredSource(output: Output, changed: string, code: string): Output {
   if (!output.map || changed === code) {
@@ -351,7 +376,7 @@ function runSwcPlugins(
       jsc: {
         parser: { ...parser, ...(withDecorators ? { decorators: true } : {}) },
         // A newer target does not keep a `using` declaration: SWC lowers it for each target.
-        target: 'es2022',
+        target: PRE_PASS_TARGET,
         // This pass must change only what the plugins change. By default, SWC also compiles
         // JSX to `React.createElement`, but most modules do not import `React`. With the JSX
         // kept, the import of a JSX runtime looks unused, and SWC would remove it.
@@ -371,7 +396,8 @@ function runSwcPlugins(
   try {
     return run(code, false);
   } catch (error) {
-    if (!code.includes('@')) {
+    // A plugin that failed must not run again, or the user gets its second error.
+    if (!needsDecoratorParser(swc, code, parser)) {
       throw error;
     }
 

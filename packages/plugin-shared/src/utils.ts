@@ -54,11 +54,6 @@ export function shouldProcessFile(
     }
   }
 
-  // Each module comes here, and most projects have no filter.
-  if (!options.include?.length && !options.exclude?.length) {
-    return true;
-  }
-
   return shouldTransformFile(resourcePath, options.include, options.exclude);
 }
 

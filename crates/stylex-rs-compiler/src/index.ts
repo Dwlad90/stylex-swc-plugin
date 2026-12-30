@@ -155,6 +155,11 @@ export function shouldTransformFile(
   include?: Array<string | RegExp> | null,
   exclude?: Array<string | RegExp> | null
 ): boolean {
+  // A bundler asks for each module, and most projects have no pattern.
+  if (!include?.length && !exclude?.length) {
+    return true;
+  }
+
   const relativePath = path.relative(process.cwd(), filePath).split(path.sep).join('/');
 
   if (include && include.length > 0) {

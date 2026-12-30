@@ -11,6 +11,7 @@ import { escapeRegExp } from '@stylexswc/plugin-shared/regexp';
 import { namedPackageOf, packageNameIn, packagesAbove } from './package-of';
 import type { Package, PackageLookups } from './package-of';
 import type { ResolvedImport } from './resolve-imports';
+import { isBelow } from './utils';
 
 /** What decides which imports the rules graph follows, for one loader run. */
 export interface FollowScope {
@@ -117,9 +118,6 @@ const JAVASCRIPT_EXTENSION = /\.[cm]?jsx?$/;
 const isFileAt = (file: string, requested: string): boolean =>
   file === requested ||
   [requested, requested.replace(JAVASCRIPT_EXTENSION, '')].includes(withoutExtension(file));
-
-const isBelow = (file: string, directory: string): boolean =>
-  file.startsWith(`${directory}${path.sep}`);
 
 /** The packages that select the file for the import of a directory. */
 const packagesOfDirectory = (directory: string, { lookups }: FollowScope): Package[] =>

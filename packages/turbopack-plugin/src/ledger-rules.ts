@@ -27,7 +27,7 @@ import { countSearches, createRunCounts, writeRunSummary } from './run-summary';
 import type { RunCounts } from './run-summary';
 import { noteSheet } from './sheet-watch';
 import type { LedgerLoaderOptions } from './types';
-import { compilerOptionsOf } from './utils';
+import { compilerOptionsOf, isBelow } from './utils';
 
 /** What this file needs from the loader context of Turbopack. */
 export type LedgerContext = Pick<
@@ -162,7 +162,7 @@ function findNeighbour(file: string): string | undefined {
 function sharedDirectoryOf(projectDir: string, file: string): string | undefined {
   let directory = projectDir;
 
-  while (!file.startsWith(`${directory}${path.sep}`)) {
+  while (!isBelow(file, directory)) {
     const parent = path.dirname(directory);
 
     if (parent === directory) {

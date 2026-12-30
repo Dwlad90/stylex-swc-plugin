@@ -574,6 +574,30 @@ describe('the stylesheet in dev', () => {
     expect(marksIn((await makeSheet()).css)).toEqual([1]);
   });
 
+  // For example `/app` and `/packages/ui` in a container.
+  test('has the rules of a module that shares only the root of the disk when it is back', async () => {
+    const { root } = path.parse(projectDir);
+    // `false` for a relative path, as on Windows with two drives.
+    const isOtherTree = path.relative(projectDir, __dirname).startsWith('..');
+    const file = path.join(__dirname, 'absent', 'a.js');
+
+    await load('a.js', styled(1));
+
+    // The test must write no file outside its directory, so the entry gets a different path.
+    const [name = ''] = savedEntries();
+    const entry = path.join(ledgerDirectory(), name);
+
+    writeFileSync(entry, JSON.stringify({ ...JSON.parse(readFileSync(entry, 'utf8')), file }));
+    turbopackRoot = root;
+
+    const { css, watched } = await makeSheet();
+
+    expect(marksIn(css)).toEqual([]);
+    expect(watched.includes(path.relative(projectDir, file).replaceAll(path.sep, '/'))).toBe(
+      isOtherTree
+    );
+  });
+
   test('keeps the rules of a module after an edit that changes no rule', async () => {
     await load('a.js', styled(1));
 

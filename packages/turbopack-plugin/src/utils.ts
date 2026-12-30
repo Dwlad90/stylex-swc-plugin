@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { DEFAULT_STYLEX_IMPORTS } from '@stylexswc/plugin-shared/constants';
 import { memoized } from '@stylexswc/plugin-shared/memoized';
 import { withStylexImports } from '@stylexswc/plugin-shared/module-selection';
@@ -54,3 +56,7 @@ export const isListOfTexts = (value: unknown): value is string[] =>
 /** The message of a value that was thrown. */
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/** Tells whether a file is in a directory, at any depth. The path of a disk root ends with a separator. */
+export const isBelow = (file: string, directory: string): boolean =>
+  file.startsWith(directory.endsWith(path.sep) ? directory : `${directory}${path.sep}`);

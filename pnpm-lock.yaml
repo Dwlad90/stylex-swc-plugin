@@ -392,8 +392,8 @@ catalogs:
       specifier: ^14.2.8
       version: 14.2.8
     tinybench:
-      specifier: ^6.2.5
-      version: 6.2.5
+      specifier: ^6.2.6
+      version: 6.2.6
     vitest:
       specifier: ^5.1.2
       version: 5.1.2
@@ -2325,7 +2325,7 @@ importers:
         version: 9.1.0
       tinybench:
         specifier: catalog:testing
-        version: 6.2.5
+        version: 6.2.6
       tsx:
         specifier: catalog:tooling
         version: 4.23.15
@@ -12115,6 +12115,10 @@ packages:
 
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
+    engines: {node: '>=20.0.0'}
+
+  tinybench@6.2.6:
+    resolution: {integrity: sha512-0VTuwLCnhglnPcrN1N4QAE2OIjYP25YJy6/o5YEYG6I9vrJ+z60WX4tLgozOyxo4M5P0XwLO/SnwPfH+mlR/Yg==}
     engines: {node: '>=20.0.0'}
 
   tinyclip@0.1.15:
@@ -22598,6 +22602,8 @@ snapshots:
   tiny-invariant@1.3.3: {}
 
   tinybench@6.2.5: {}
+
+  tinybench@6.2.6: {}
 
   tinyclip@0.1.15: {}
 

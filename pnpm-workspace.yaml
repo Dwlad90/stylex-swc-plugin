@@ -330,8 +330,8 @@ catalogs:
     '@types/picomatch': '^4.0.3'
     '@types/react': '^19.3.0'
     '@types/react-dom': '^19.3.0'
-    'oxlint-tsgolint': '7.0.2009'
-    'typescript': '7.0.2'
+    'oxlint-tsgolint': '7.1.2000'
+    'typescript': '7.1.2'
 
 overrides:
   '@babel/core@<7.26.10': '>=7.26.10'

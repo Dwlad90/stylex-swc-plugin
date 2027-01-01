@@ -291,36 +291,36 @@ catalogs:
     'vitest': '^5.1.2'
 
   tooling:
-    '@arethetypeswrong/cli': '^0.18.5'
+    '@arethetypeswrong/cli': '^0.18.6'
     '@arethetypeswrong/core': '^0.18.5'
-    '@commitlint/cli': '^21.2.4'
+    '@commitlint/cli': '^21.3.0'
     # `tooling` rather than `runtime`, despite the name: no code we ship
     # imports this. It exists only because `@napi-rs/cli` pins it as an
     # *exact* optional peer, so it belongs beside the CLI that pins it, and
     # its range is exact for the same reason -- a caret here would not
     # satisfy the pin.
-    '@emnapi/runtime': '2.0.0-beta.5'
-    '@napi-rs/cli': '^3.11.1'
+    '@emnapi/runtime': '2.0.0-rc.2'
+    '@napi-rs/cli': '^3.13.0'
     '@taplo/cli': '^0.7.0'
     'commitizen': '^4.3.2'
     'cz-conventional-changelog': '^3.3.0'
     'del-cli': '^8.0.1'
     'eslint-plugin-react-hooks': '^7.1.1'
-    'eslint-plugin-storybook': '^10.6.9'
-    'eslint-plugin-turbo': '^2.11.13'
+    'eslint-plugin-storybook': '^11.1.2'
+    'eslint-plugin-turbo': '^2.11.18'
     'esno': '^4.7.0'
-    'knip': '^6.49.0'
-    'lefthook': '^2.2.4'
+    'knip': '^6.59.0'
+    'lefthook': '^2.3.3'
     'npm-run-all2': '^9.1.0'
-    'oxfmt': '^0.80.0'
-    'oxlint': '^1.95.0'
+    'oxfmt': '^0.85.0'
+    'oxlint': '^1.100.0'
     'postcss-value-parser': '^4.2.0'
     'publint': '^0.3.25'
-    'rimraf': '^6.1.4'
+    'rimraf': '^6.1.7'
     'scripty': '3.0.0'
     'shellcheck': '^4.1.0'
-    'syncpack': '^15.3.4'
-    'tsx': '^4.23.15'
+    'syncpack': '^15.6.0'
+    'tsx': '^4.23.16'
 
   types:
     '@types/babel__core': '^7.20.5'

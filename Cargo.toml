@@ -161,7 +161,7 @@ serial_test = { version = "4.0.1" }
 # Already in the graph through SWC, which uses it for the same reason: a list
 # that is a handful of items in every real case does not need the heap. Named
 # here so the span cache key can sort its names on the stack.
-smallvec = { version = "1.15.1" }
+smallvec = { version = "2.0.0" }
 # Already in the graph through swc_ecma_parser, which grows the stack for the same
 # reason: a recursive walk over a nested expression must not be bounded by the
 # thread's stack. Named here so the evaluator can depend on it directly.
